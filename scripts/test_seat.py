@@ -227,6 +227,236 @@ class Decisions(unittest.TestCase):
         self.assertEqual(acts, [("stop", "ada")])
         self.assertIsNone(s["holder"])
 
+    def test_a_holder_waiting_on_an_answer_who_goes_off_leaves_no_mark(self):
+        self.seat("ada")
+        S.turn_ended(self.s, "ada", self.t)
+        self.assertIn("ada", self.s["waiting"])
+        s, acts = S.step(self.s, {"ada": "off"}, self.t + M)
+        self.assertEqual(acts, [])
+        self.assertIsNone(s["holder"])
+        self.assertEqual(s["waiting"], {})
+
+    def test_a_holder_stood_down_done_leaves_no_mark(self):
+        self.seat("ada")
+        S.yielded(self.s, "ada", "", self.t)
+        self.s["waiting"]["ada"] = self.t  # however it got there
+        s, acts = S.step(self.s, {"ada": "idle"}, self.t + M)
+        self.assertEqual(acts, [("stop", "ada")])
+        self.assertEqual(s["waiting"], {})
+
+    def test_a_stale_mark_goes_at_the_next_move_and_changes_nothing_else(self):
+        self.s["waiting"]["ada"] = self.t - 17 * 60 * M  # no holder at all
+        s, acts = S.step(self.s, {}, self.t)
+        self.assertEqual((acts, s["waiting"], s["holder"]), ([], {}, None))
+        # one naming another than the one seated goes too; the holder's stays
+        self.seat("bob")
+        self.s["waiting"] = {"ada": self.t, "bob": self.t}
+        S.want(self.s, "cy", "no1", self.t)
+        s, acts = S.step(self.s, {"bob": "blocked"}, self.t + M)
+        self.assertEqual(s["waiting"], {"bob": self.t})
+        self.assertEqual((acts, s["holder"]["name"], queued(s)), ([], "bob", ["cy"]))
+
+    # pinned (docs/design/job-queue.md, "Pinned engineers"): outside the seat
+    def test_a_pinned_holder_leaves_the_seat_at_work_or_not_unstopped(self):
+        for f in ("working", "idle", "blocked", "stuck"):
+            self.seat("ada")
+            s, acts = S.step(self.s, {"ada": f}, self.t, {"ada"})
+            self.assertEqual((acts, s["holder"]), ([], None), f)
+
+    def test_the_line_never_waits_on_one_pinned_at_work(self):
+        self.seat("ada")
+        S.want(self.s, "bob", "no1", self.t)
+        s, acts = S.step(self.s, {"ada": "working", "bob": "off"}, self.t, {"ada"})
+        self.assertEqual(acts, [("start", "bob")])
+        self.assertEqual(s["holder"]["name"], "bob")
+
+    def test_one_pinned_leaves_the_line_and_the_next_is_served(self):
+        S.want(self.s, "ada", "captain", self.t)
+        S.want(self.s, "bob", "no1", self.t)
+        s, acts = S.step(self.s, {"ada": "idle", "bob": "off"}, self.t, {"ada"})
+        self.assertEqual((acts, queued(s)), ([("start", "bob")], []))
+        self.assertEqual(s["holder"]["name"], "bob")
+
+    def test_a_hold_goes_with_the_pinned_holder(self):
+        self.seat("ada")
+        self.assertTrue(S.pair_renew(self.s, "ada", self.t))
+        s, _ = S.step(self.s, {"ada": "idle"}, self.t, {"ada"})
+        self.assertIsNone(s["pair"])
+
+    def test_another_s_pin_changes_nothing_for_the_one_seated(self):
+        self.seat("ada")
+        S.want(self.s, "bob", "no1", self.t)
+        _, acts = S.step(self.s, {"ada": "idle", "bob": "off"}, self.t, {"cy"})
+        self.assertEqual(acts, [("stop", "ada"), ("start", "bob")])
+
+    def test_a_pinned_one_s_job_asks_the_job_line_only(self):
+        S.want(self.s, "bob", "no1", self.t)
+        job = {"id": "ada-1", "name": "ada", "label": "x", "cmd": "x"}
+        self.assertEqual(S.job_submit(self.s, job, self.t, True), "inline")
+        self.assertEqual(S.job_submit(self.s, dict(job, id="ada-2", name="cy"), self.t, True), "queued")
+        self.assertTrue(self.s["jobs"]["queue"][0]["hold"])
+
+    # the pair hold (docs/design/code-pairing.md 2.5)
+    def held(self, name="ada"):
+        self.seat(name)
+        self.assertTrue(S.pair_renew(self.s, name, self.t))
+        S.want(self.s, "bob", "captain", self.t)
+
+    def test_a_pair_hold_keeps_the_seat_past_a_turn_s_end(self):
+        self.held()
+        S.turn_ended(self.s, "ada", self.t + 60)
+        s, acts = S.step(self.s, {"ada": "idle"}, self.t + 60)
+        self.assertEqual(acts, [])
+        self.assertEqual(s["holder"]["name"], "ada")
+        self.assertEqual([e["name"] for e in s["queue"]], ["bob"])
+
+    def test_a_pair_hold_keeps_the_seat_past_a_yield(self):
+        self.held()
+        S.yielded(self.s, "ada", None, self.t + 60)
+        s, acts = S.step(self.s, {"ada": "idle"}, self.t + 60)
+        self.assertEqual(acts, [])
+        self.assertEqual(s["holder"]["name"], "ada")
+
+    def test_ten_minutes_with_no_ask_and_the_next_is_served(self):
+        self.held()
+        s, acts = S.step(self.s, {"ada": "idle"}, self.t + S.PAIR_TURN - 1)
+        self.assertEqual(acts, [])
+        s, acts = S.step(s, {"ada": "idle"}, self.t + S.PAIR_TURN)
+        self.assertEqual(acts, [("stop", "ada"), ("start", "bob")])
+        self.assertEqual(s["holder"]["name"], "bob")
+        self.assertIsNone(s["pair"])
+
+    def test_each_ask_renews_ten_minutes_from_now(self):
+        self.held()
+        self.assertTrue(S.pair_renew(self.s, "ada", self.t + 500))
+        self.assertEqual(self.s["pair"]["until"], self.t + 500 + S.PAIR_TURN)
+        self.assertEqual(self.s["pair"]["start"], self.t)
+        s, acts = S.step(self.s, {"ada": "idle"}, self.t + 500 + S.PAIR_TURN - 1)
+        self.assertEqual(acts, [])
+
+    def test_an_hour_at_most_however_often_he_asks_and_the_others_are_served(self):
+        self.held()
+        t = self.t
+        while t < self.t + S.PAIR_CAP - 1:
+            t += 300
+            S.pair_renew(self.s, "ada", min(t, self.t + S.PAIR_CAP - 1))
+            self.assertLessEqual(self.s["pair"]["until"], self.t + S.PAIR_CAP)
+        end = self.t + S.PAIR_CAP
+        self.assertEqual(self.s["pair"]["until"], end)
+        s, acts = S.step(self.s, {"ada": "idle"}, end - 1)
+        self.assertEqual(acts, [])
+        # run out, and asked again before any move: no second hour
+        self.assertFalse(S.pair_renew(s, "ada", end))
+        s2, acts = S.step(s, {"ada": "idle"}, end)
+        self.assertEqual(acts, [("stop", "ada"), ("start", "bob")])
+        self.assertEqual(s2["holder"]["name"], "bob")
+
+    def test_a_hold_run_out_mid_turn_is_not_renewed_and_the_turn_s_end_passes(self):
+        self.held()
+        end = self.t + S.PAIR_TURN
+        s, acts = S.step(self.s, {"ada": "working"}, end + 5)
+        self.assertEqual(acts, [])  # a working turn is never cut
+        self.assertFalse(S.pair_renew(s, "ada", end + 10))
+        self.assertFalse(S.pair_on(s, end + 10))
+        s, acts = S.step(s, {"ada": "idle"}, end + 20)
+        self.assertEqual(acts, [("stop", "ada"), ("start", "bob")])
+
+    def test_after_the_hold_ada_asks_and_bob_keeps_his_turn(self):
+        self.held()
+        s, _ = S.step(self.s, {"ada": "idle"}, self.t + S.PAIR_TURN)
+        self.assertTrue(S.pair_renew(s, "ada", self.t + S.PAIR_TURN + 1))  # marked, not held
+        S.want(s, "ada", "captain", self.t + S.PAIR_TURN + 1)
+        s2, acts = S.step(s, {"bob": "working"}, self.t + S.PAIR_TURN + 2)
+        self.assertEqual(acts, [])
+        self.assertEqual(s2["holder"]["name"], "bob")
+        s2, acts = S.step(s2, {"bob": "idle"}, self.t + S.PAIR_TURN + 900)
+        self.assertEqual(acts, [("stop", "bob"), ("start", "ada")])
+        self.assertTrue(S.pair_on(s2, self.t + S.PAIR_TURN + 900))  # starts when seated
+        self.assertEqual(s2["pair"]["until"], self.t + S.PAIR_TURN + 900 + S.PAIR_TURN)
+
+    def test_another_s_ask_cannot_erase_the_mark_of_a_hold_run_out(self):
+        self.held()
+        end = self.t + S.PAIR_TURN
+        s, _ = S.step(self.s, {"ada": "working"}, end + 5)
+        self.assertFalse(S.pair_renew(s, "cy", end + 6))
+        self.assertFalse(S.pair_end(s, "ada", end + 6))
+        self.assertFalse(S.pair_renew(s, "ada", end + 7))
+        self.assertFalse(S.pair_on(s, end + 7))
+        s, acts = S.step(s, {"ada": "idle"}, end + 8)
+        self.assertEqual(acts, [("stop", "ada"), ("start", "bob")])
+
+    def test_a_yield_under_a_hold_is_spent_and_the_next_turn_is_its_own(self):
+        self.held()
+        S.yielded(self.s, "ada", None, self.t + 10)
+        S.turn_ended(self.s, "ada", self.t + 20)
+        self.assertNotIn("yielded", self.s["holder"])
+        self.assertNotIn("ada", self.s["waiting"])
+        S.turn_ended(self.s, "ada", self.t + 60)  # a follow-up, ended on a question
+        self.assertIn("ada", self.s["waiting"])
+        self.s["queue"] = []
+        s, acts = S.step(self.s, {"ada": "idle"}, self.t + S.PAIR_TURN + 1)
+        self.assertEqual(acts, [])  # a question is not stood down with the hold
+        self.assertEqual(s["holder"]["name"], "ada")
+
+    def test_a_held_seat_is_not_taken_by_another_s_ask(self):
+        self.held()
+        self.assertFalse(S.pair_renew(self.s, "bob", self.t + 5))
+        self.assertEqual(self.s["pair"]["name"], "ada")
+
+    def test_the_captain_s_order_passes_a_hold(self):
+        self.held()
+        S.relieve(self.s, "bob", self.t + 5)
+        s, acts = S.step(self.s, {"ada": "idle"}, self.t + 5)
+        self.assertEqual(s["holder"]["name"], "bob")
+        self.assertIsNone(s["pair"])
+
+    def test_a_hold_does_not_shield_a_question_or_a_stuck_holder(self):
+        self.held()
+        self.s["holder"]["blocked"] = self.t - S.SLICE
+        s, acts = S.step(self.s, {"ada": "blocked"}, self.t + 1)
+        self.assertEqual(acts[0][0], "relieve")
+        self.setUp()
+        self.held()
+        s, acts = S.step(self.s, {"ada": "stuck"}, self.t + 1)
+        self.assertEqual(acts[0][0], "relieve")
+        self.assertIsNone(s["pair"])
+
+    def test_queue_ends_a_hold_and_the_next_is_served(self):
+        self.held()
+        self.assertTrue(S.pair_end(self.s, "ada", self.t + 5))
+        self.assertFalse(S.pair_end(self.s, "ada", self.t + 5))
+        s, acts = S.step(self.s, {"ada": "idle"}, self.t + 5)
+        self.assertEqual(acts, [("stop", "ada"), ("start", "bob")])
+
+    def test_one_who_left_takes_the_hold_with_them(self):
+        self.held()
+        s, _ = S.step(self.s, {}, self.t + 5)
+        self.assertEqual(s["holder"]["name"], "bob")
+        self.assertIsNone(s["pair"])
+
+    def test_a_mark_for_one_never_seated_lapses(self):
+        self.seat("bob")
+        S.pair_renew(self.s, "ada", self.t)
+        s, _ = S.step(self.s, {"bob": "working"}, self.t + S.PAIR_CAP - 1)
+        self.assertEqual(s["pair"]["name"], "ada")
+        s, _ = S.step(s, {"bob": "working"}, self.t + S.PAIR_CAP)
+        self.assertIsNone(s["pair"])
+
+    def test_nobody_waiting_a_lapsed_hold_starts_afresh(self):
+        self.seat("ada")
+        S.pair_renew(self.s, "ada", self.t)
+        s, _ = S.step(self.s, {"ada": "idle"}, self.t + S.PAIR_TURN)
+        self.assertIsNone(s["pair"])
+        self.assertTrue(S.pair_renew(s, "ada", self.t + S.PAIR_TURN + 1))
+
+    def test_a_hold_survives_the_entry_and_a_hand_edit_cannot_break_it(self):
+        self.held()
+        back = S.normal(json.loads(json.dumps(self.s)))
+        self.assertEqual(back["pair"], self.s["pair"])
+        self.assertIsNone(S.normal(dict(self.s, pair="ada"))["pair"])
+        self.assertIsNone(S.normal(dict(self.s, pair={"name": "ada"}))["pair"])
+        self.assertIn("Held for pairing", S.render(back, self.t + 1)[1])
+
     def test_a_handover_goes_first(self):
         self.seat("ada")
         S.want(self.s, "bob", "no1", self.t)
@@ -572,6 +802,20 @@ class Engineer(unittest.TestCase):
         self.assertTrue(s["holder"]["yielded"])
         self.assertEqual(s["waiting"], {})
 
+    def test_a_refresh_s_handover_turn_is_done_not_waiting(self):
+        """torres-c37, 2026-11-01: a handover turn that ended without a clear
+        was held "waiting on an answer" with nothing asked; refresh_seat_on's
+        "done" ends it as a yield would. Without it the rule stands."""
+        for done, waiting in (("", True), ("done", False)):
+            with S.changing(E.STATE) as s:
+                s["holder"] = {"name": "ada", "since": 1, "by": "no1"}
+                s["waiting"] = {}
+            with mock.patch.object(E, "seat_move"), mock.patch.object(E.time, "sleep"):
+                self.call(E.cmd_seat_turn_ended, "ada", "0", done)
+            _, s = S.read()
+            self.assertEqual("ada" in s["waiting"], waiting, done)
+            self.assertEqual(bool(s["holder"].get("yielded")), not waiting, done)
+
     def test_a_deploy_s_outcome_into_a_running_turn_is_that_turn_s(self):
         with S.changing(E.STATE) as s:
             s["holder"] = {"name": "ada", "since": 1, "by": "no1"}
@@ -649,6 +893,21 @@ class Engineer(unittest.TestCase):
         with S.changing(E.STATE) as s:
             s["holder"] = {"name": holder, "since": 1, "by": "start"}
             s["queue"] = [{"name": n, "t": 1, "by": "no1"} for n in names]
+
+    def test_queue_pair_holds_shows_and_ends(self):
+        self.line("ada")
+        with mock.patch.object(E, "load", return_value={"title": "Hal"}):
+            code, r = self.call(E.queue_edit, "pair", "hal")
+            self.assertEqual((code, r["held"]), (0, True), r)
+            self.assertEqual(r["seat"]["pair"]["name"], "hal")
+            code, r = self.call(E.queue_edit, "pair", "ada")
+            self.assertEqual((code, r["held"]), (0, False), r)  # the seat is hal's
+            code, r = self.call(E.queue_edit, "unpair", "hal")
+            self.assertEqual((code, r["held"]), (0, False), r)
+            self.assertNotIn("pair", r["seat"])
+            self.assertEqual(self.call(E.queue_edit, "pair", "crew:ops")[0], 4)
+        with mock.patch.object(E, "load", return_value=None):
+            self.assertEqual(self.call(E.queue_edit, "pair", "nobody")[0], 4)
 
     def test_queue_move_and_a_stale_line_is_a_409(self):
         self.line("ada", "bob")
@@ -754,6 +1013,291 @@ class Engineer(unittest.TestCase):
             start.assert_called_once()
 
 
+class Pinned(unittest.TestCase):
+    """`pinned` in <name>.json: reap, the seat's strays and step leave them
+    running, a move finding them off starts them, the verbs. Engineer's
+    fixture by hand: a subclass would run its tests again."""
+
+    call = Engineer.call
+
+    def setUp(self):
+        Engineer.setUp(self)
+        self.running = {}  # name: status; the rest are off
+        self.closed = []
+        self.q = [mock.patch.object(E, "agent_info", side_effect=lambda n: (
+                      {"agent_status": self.running[n], "tab_id": "t-" + n} if n in self.running else None)),
+                  mock.patch.object(E, "seat_close", side_effect=self.closed.append),
+                  mock.patch.object(E, "engineer_tab", side_effect=lambda n: "t-" + n if n in self.running else None),
+                  mock.patch.object(E, "herdr", side_effect=self.herdr),
+                  mock.patch.object(E, "spawn"),
+                  mock.patch.object(E, "seat_start", return_value=True),
+                  mock.patch.object(E, "seat_deliver", return_value=True)]
+        self.m = [p.start() for p in self.q]
+        self.spawn = self.m[4]
+
+    def herdr(self, *a, **k):
+        if a[:2] == ("tab", "close"):
+            self.closed.append(a[2][2:])
+        return {}, ""
+
+    def tearDown(self):
+        for p in self.q:
+            p.stop()
+        Engineer.tearDown(self)
+
+    def pin(self, n="ada", at=1):
+        st = E.load(n)
+        st["pinned"] = at
+        E.save(n, st)
+
+    def seated_is(self, name):
+        with S.changing(E.STATE) as s:
+            s["holder"] = {"name": name, "since": 1, "by": "no1"} if name else None
+            s["queue"] = []
+
+    def reap(self, path=__file__):
+        with mock.patch.object(E, "reap_scratch", return_value=([], 0)), \
+                mock.patch.object(E, "reap_test_tmp", return_value=([], 0)), \
+                mock.patch.object(E, "reap_test_servers", return_value=[]), \
+                mock.patch.object(E, "no1_answers", return_value=[]), \
+                mock.patch.object(E, "no1_flush_later"), mock.patch.object(E, "launched_bare", return_value=False), \
+                mock.patch.object(E, "transcript", return_value=path), \
+                mock.patch.object(E.os.path, "getmtime", return_value=1), \
+                mock.patch.object(E, "reap_jobs", return_value=0), mock.patch.object(E, "job_dispatch", return_value={"jobs": {"running": [], "queue": []}}), \
+                mock.patch.object(E, "watch", return_value=[]), mock.patch.object(E, "metrics_census"):
+            return self.call(E.cmd_reap)[1]
+
+    def test_reap_stops_the_idle_and_keeps_the_pinned(self):
+        self.running = {"ada": "idle", "bob": "idle"}
+        self.seated_is("ada")
+        self.pin("ada")
+        self.pin("bob", 0)  # no pin: a zero is none
+        r = self.reap()
+        self.assertEqual(r["stopped"], ["bob"])
+        self.assertIn("ada", r["kept"])
+        self.assertNotIn("ada", self.closed)
+
+    def test_an_idle_pinned_stray_is_left_and_an_unpinned_one_closed(self):
+        self.running = {"ada": "idle", "bob": "idle"}
+        self.pin("ada")
+        self.seated_is(None)
+        E.seat_move()
+        self.assertEqual(self.closed, ["bob"])
+
+    def test_at_work_with_the_seat_empty_a_pinned_one_is_not_adopted(self):
+        self.running = {"ada": "working"}
+        self.pin("ada")
+        self.seated_is(None)
+        _, s = E.seat_move()
+        self.assertEqual((s["holder"], self.closed), (None, []))
+
+    def test_at_work_beside_the_holder_they_are_left_alone(self):
+        self.running = {"ada": "working", "bob": "working"}
+        self.pin("ada")
+        self.seated_is("bob")
+        _, s = E.seat_move()
+        self.assertEqual((s["holder"]["name"], self.closed), ("bob", []))
+
+    def test_the_move_takes_one_pinned_at_work_out_and_seats_the_next(self):
+        self.running = {"ada": "working"}
+        self.pin("ada")
+        self.seated_is("ada")
+        with S.changing(E.STATE) as s:
+            S.want(s, "bob", "no1", time.time())
+        E.seat_start.side_effect = lambda n: self.running.update({n: "working"}) or True
+        moved, s = E.seat_move()
+        self.assertEqual(moved[0], ("start", "bob"))
+        self.assertEqual(self.closed, [])
+        self.assertEqual(s["holder"]["name"], "bob")
+
+    def test_an_idle_pinned_one_is_handed_their_inbox_at_a_move(self):
+        self.running = {"ada": "idle", "bob": "working"}
+        self.pin("ada")
+        self.seated_is("bob")
+        S.inbox_add("ada", "seat", "[job] done")
+        E.seat_move()
+        E.seat_deliver.assert_any_call("ada")
+
+    def test_at_work_their_inbox_waits_for_the_turn_s_end(self):
+        self.running = {"ada": "working"}
+        self.pin("ada")
+        self.seated_is(None)
+        S.inbox_add("ada", "seat", "[job] done")
+        E.seat_move()
+        self.assertFalse(E.seat_deliver.called)
+
+    def test_a_pinned_one_found_off_is_started_once_per_retry(self):
+        self.pin("ada")
+        self.assertEqual(E.pins_wake(1000), ["ada"])
+        self.spawn.assert_called_once_with("pin-wake", "ada")
+        self.assertEqual(E.pins_wake(1000 + E.PIN_RETRY - 1), [])
+        self.assertEqual(E.pins_wake(1000 + E.PIN_RETRY), ["ada"])
+
+    def test_a_move_starts_a_pinned_one_found_off(self):
+        self.pin("ada")
+        self.seated_is(None)
+        E.seat_move()
+        self.spawn.assert_any_call("pin-wake", "ada")
+
+    def test_running_or_dismissed_nobody_is_started(self):
+        self.pin("ada")
+        self.pin("bob")
+        st = E.load("bob")
+        st["dismissed"] = 1
+        E.save("bob", st)
+        self.running = {"ada": "idle"}
+        self.assertEqual(E.pins_wake(1000), [])
+
+    def test_the_wake_starts_through_the_seat_s_start_and_only_if_still_pinned_and_off(self):
+        done = mock.Mock(returncode=0, stdout="{}", stderr="")
+        with mock.patch.object(E, "PIN_SETTLE", 0), mock.patch.object(E.subprocess, "run", return_value=done) as run:
+            E.seat_deliver.reset_mock()
+            E.cmd_pin_wake("ada")  # not pinned
+            self.pin("ada")
+            self.running = {"ada": "idle"}
+            E.cmd_pin_wake("ada")  # running
+            self.assertFalse(run.called)
+            self.running = {}
+            E.cmd_pin_wake("ada")
+        self.assertEqual(run.call_args[0][0][2:], ["seat-start", "ada"])
+        _, s = S.read()
+        self.assertIn("ada pinned, started again", str(s["log"]))
+        E.seat_deliver.assert_called_once_with("ada")
+
+    def test_a_start_that_fails_is_said_in_the_seat_s_log(self):
+        bad = mock.Mock(returncode=3, stdout='{"error": "only 100MB of memory free"}', stderr="")
+        self.pin("ada")
+        with mock.patch.object(E, "PIN_SETTLE", 0), mock.patch.object(E.subprocess, "run", return_value=bad):
+            E.cmd_pin_wake("ada")
+        _, s = S.read()
+        self.assertIn("could not be started: only 100MB", str(s["log"]))
+
+    def test_pin_and_unpin_the_flag_the_log_and_the_answer(self):
+        self.running = {"ada": "idle"}
+        code, r = self.call(E.cmd_pin, "ada", True)
+        self.assertEqual((code, r["starting"], r["remote_name"]), (0, False, "Ada"))
+        E.seat_move_later.assert_called()
+        self.assertTrue(E.load("ada")["pinned"])
+        self.assertFalse(self.spawn.called)
+        code, r = self.call(E.cmd_pin, "ada", False)
+        self.assertEqual((code, r["pinned"]), (0, 0))
+        self.assertNotIn("pinned", E.load("ada"))
+        _, s = S.read()
+        self.assertIn("ada pinned", str(s["log"]))
+        self.assertIn("ada unpinned", str(s["log"]))
+
+    def test_pinning_one_who_is_off_starts_them_and_undoes_a_dismissal(self):
+        st = E.load("ada")
+        st["dismissed"] = 5
+        E.save("ada", st)
+        code, r = self.call(E.cmd_pin, "ada", True)
+        self.assertTrue(r["starting"])
+        self.assertNotIn("dismissed", E.load("ada"))
+        self.spawn.assert_called_once_with("pin-wake", "ada")
+
+    def test_a_second_pin_keeps_the_first_s_time(self):
+        self.running = {"ada": "idle"}
+        self.pin("ada", 7)
+        self.assertEqual(self.call(E.cmd_pin, "ada", True)[1]["pinned"], 7)
+
+    def test_number_one_has_no_pin_and_nobody_is_no_engineer(self):
+        E.save(E.NO1, {"name": E.NO1, "session": "s"})
+        self.assertEqual(self.call(E.cmd_pin, E.NO1, True)[0], 2)
+        self.assertNotIn("pinned", E.load(E.NO1))
+        self.assertEqual(self.call(E.cmd_pin, "nobody", True)[0], 2)
+
+    def test_unpinned_the_next_move_closes_them_as_any(self):
+        self.running = {"ada": "idle"}
+        self.pin("ada")
+        self.seated_is(None)
+        E.seat_move()
+        self.assertEqual(self.closed, [])
+        self.call(E.cmd_pin, "ada", False)
+        E.seat_move()
+        self.assertEqual(self.closed, ["ada"])
+
+    def test_unpinned_reap_stops_them_past_the_idle_minutes(self):
+        self.running = {"ada": "idle"}
+        self.seated_is("ada")
+        self.pin("ada")
+        self.assertEqual(self.reap()["stopped"], [])
+        self.call(E.cmd_pin, "ada", False)
+        self.assertEqual(self.reap()["stopped"], ["ada"])
+
+    def test_a_member_with_no_transcript_yet_is_young_not_idle(self):
+        # 11-28: an agy member has no transcript until its first step; the
+        # reap read that as idle forever and stopped it 2 minutes in
+        self.running = {"ada": "idle"}
+        st = E.load("ada")
+        st["started_at"] = int(time.time())
+        E.save("ada", st)
+        self.assertEqual(self.reap(None)["stopped"], [])
+        st["started_at"] = int(time.time()) - E.IDLE_MINUTES * 60 - 5
+        E.save("ada", st)
+        self.assertEqual(self.reap(None)["stopped"], ["ada"])
+
+    def test_dismiss_clears_the_pin_and_says_so(self):
+        self.running = {"ada": "idle"}
+        self.pin("ada")
+        code, r = self.call(E.cmd_dismiss, "ada", False)
+        self.assertEqual((code, r.get("unpinned")), (0, True))
+        self.assertNotIn("pinned", E.load("ada"))
+        self.assertEqual(self.closed, ["ada"])
+        self.assertNotIn("unpinned", self.call(E.cmd_dismiss, "bob", False)[1])
+
+    def test_a_stop_clears_the_pin_or_the_next_move_would_undo_it(self):
+        self.running = {"ada": "idle"}
+        self.pin("ada")
+        code, r = self.call(E.cmd_stop, "ada")
+        self.assertEqual((code, r.get("unpinned")), (0, True))
+        self.running = {}
+        self.assertEqual(E.pins_wake(10 ** 10), [])
+
+    def test_list_and_poll_show_the_pin_and_the_app_s_name(self):
+        self.pin("ada", 9)
+        with mock.patch.object(E, "git_info", return_value={}):
+            code, r = self.call(E.cmd_list)
+        rows = {x["name"]: x for x in r["engineers"]}
+        self.assertEqual(rows["ada"]["pinned"], 9)
+        self.assertEqual(rows["ada"]["remote_name"], "Ada")
+        self.assertNotIn("pinned", rows["bob"])
+        self.assertEqual(E.pin_fields("x", {"harness": "agy", "title": "Y"})["remote_name"], "")
+
+    def test_a_word_to_a_pinned_one_beside_the_holder_is_typed_at_once(self):
+        self.running = {"ada": "idle", "bob": "working"}
+        self.pin("ada")
+        self.seated_is("bob")
+        with mock.patch("sys.stdin", io.StringIO("[No.1] fix the header")), \
+                mock.patch.object(E, "agent", return_value="pane"), mock.patch.object(E, "sync_to_base"), \
+                mock.patch.object(E, "submit_if_left"), mock.patch.object(E, "task_begins"):
+            code, r = self.call(E.cmd_say, "ada")
+        self.assertEqual(code, 0)
+        self.assertNotIn("queued", r)
+        self.assertEqual(S.inbox("ada"), [])
+
+    def test_a_job_from_outside_the_seat_goes_to_the_job_line(self):
+        self.running = {"ada": "working", "bob": "working"}
+        self.pin("ada")
+        self.seated_is("bob")
+        with S.changing(E.STATE) as s:
+            s["jobs"]["queue"].append({"id": "bob-1", "name": "bob", "label": "x", "cmd": "x", "t": 1, "hold": True})
+        with mock.patch.object(E, "wt", return_value=E.STATE), \
+                mock.patch.object(E, "tree_print", return_value=("h", "t")):
+            code, r = self.call(E.cmd_job, "ada", "--", "make", "lcars-one")
+            self.assertEqual(code, 0)
+            self.assertTrue(r["queued"].startswith("ada-"))
+            _, s = S.read()
+            self.assertEqual(s["holder"]["name"], "bob")
+            self.assertEqual(queued(s), [])
+            self.assertEqual([x["name"] for x in s["jobs"]["queue"]], ["bob", "ada"])
+            st = E.load("ada")
+            del st["pinned"]
+            E.save("ada", st)
+            with S.changing(E.STATE) as s:
+                s["jobs"]["queue"] = []
+            self.assertEqual(self.call(E.cmd_job, "ada", "--", "true")[0], 2)  # the rule for anyone else
+
+
 class Fresh(unittest.TestCase):
     """say --fresh: an order for a new task, into a cleared conversation -
     at once, or from the inbox when the seat comes to them."""
@@ -853,6 +1397,67 @@ class Fresh(unittest.TestCase):
         self.assertFalse(r["cleared"])
         self.assertIn("not cleared", r["warning"])
 
+    def test_an_order_is_not_typed_onto_a_clear_left_on_screen(self):
+        # okafor-c30, 2026-11-01: the order typed after a failed clear went
+        # into the dialog the clear had become, and was lost
+        res = {"ok": False, "cleared": False, "clean": False, "error": "not cleared: the /clear sits unsent"}
+        with mock.patch.object(E, "clear_session", return_value=(1, res)):
+            code, r = self.say("[No.1] new task", True, "idle")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.typed, [])
+        self.assertIn("the /clear sits unsent", r["error"])
+        self.assertIs(r["cleared"], False)
+        # and from the inbox: the rows wait, Number One is told
+        S.inbox_add("ada", "No.1", "[No.1] new task", fresh=True)
+        with mock.patch.object(E, "agent_info", return_value={"agent_status": "idle"}), \
+                mock.patch.object(E, "clear_session", return_value=(1, res)), \
+                mock.patch.object(E, "notify_no1") as told, mock.patch.object(E, "tell", return_value=True) as tell:
+            self.assertFalse(E.seat_deliver("ada", wait=1))
+        tell.assert_not_called()
+        self.assertIn("the /clear sits unsent", told.call_args[0][1])
+        self.assertEqual(len(S.inbox("ada")), 1)
+
+    def test_a_failed_clear_says_why_in_the_warning(self):
+        res = {"ok": False, "cleared": False, "clean": True, "error": "not cleared: Claude Code ran /x"}
+        with mock.patch.object(E, "clear_session", return_value=(1, res)):
+            code, r = self.say("[No.1] new task", True, "idle")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.typed, ["[No.1] new task"])
+        self.assertIn("Claude Code ran /x", r["warning"])
+
+    def test_a_restart_inside_a_move_does_not_wait_on_the_move(self):
+        # 11-28: seat_move held seat.run, an agy member's fresh order was
+        # cleared by session_restart, which took seat.run again: self-deadlock
+        done = []
+
+        def move():
+            with E.seat_run():
+                with mock.patch.object(E, "agent_info", return_value={"agent_status": "idle"}), \
+                        mock.patch.object(E, "seat_reopen", return_value=""):
+                    done.append(E.session_restart("ada"))
+        t = threading.Thread(target=move, daemon=True)
+        t.start()
+        t.join(10)
+        self.assertEqual(done, [""], "the restart waited on its own mover")
+        with E.seat_run(wait=1):  # and the lock is free again after
+            pass
+
+    def test_the_reap_s_bound_on_a_wedged_mover(self):
+        import fcntl
+        with open(os.path.join(E.STATE, "seat.run"), "a") as f:  # another process's hold, as flock sees it
+            fcntl.flock(f, fcntl.LOCK_EX)
+            out = []
+
+            def run():
+                try:
+                    E.seat_move(wait=1)
+                except E.SeatBusy:
+                    out.append("busy")
+            t = threading.Thread(target=run, daemon=True)
+            t.start()
+            t.join(10)
+        self.assertEqual(out, ["busy"])
+
     def test_one_at_work_is_not_cleared_mid_turn(self):
         with mock.patch.object(E, "clear_session") as clr:
             code, r = self.say("[No.1] new task", True, "working")
@@ -950,6 +1555,66 @@ class SyncToBase(unittest.TestCase):
                 self.assertRaises(SystemExit):
             E.cmd_say("ada")
         self.assertEqual(self.head(d=E.wt("ada")), before)
+
+
+class BorrowTools(unittest.TestCase):
+    """An existing worktree missing the live checkout's test tools gets
+    them linked (troi-c40's deploy, 16 Nov: "test/esbuild: not found"); a
+    dangling link is replaced, a real file or a working link left alone."""
+
+    def setUp(self):
+        self.live = os.path.join(TMP, "borrow-live")
+        self.d = os.path.join(TMP, "borrow-wt")
+        for x in (self.live, self.d):
+            shutil.rmtree(x, ignore_errors=True)
+            os.makedirs(os.path.join(x, "lcars-ui/test"))
+        for rel in E.BORROWED_TOOLS:
+            with open(os.path.join(self.live, rel), "w") as f:
+                f.write("tool")
+        self.p = mock.patch.object(E, "LIVE", self.live)
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+
+    def path(self, rel):
+        return os.path.join(self.d, rel)
+
+    def test_missing_tools_are_linked(self):
+        E.borrow_tools(self.d)
+        for rel in E.BORROWED_TOOLS:
+            self.assertEqual(os.readlink(self.path(rel)), os.path.join(self.live, rel))
+
+    def test_a_dangling_link_is_replaced_a_file_and_a_working_link_kept(self):
+        qjs, esb = E.BORROWED_TOOLS
+        os.symlink(os.path.join(TMP, "gone"), self.path(qjs))
+        with open(self.path(esb), "w") as f:
+            f.write("mine")
+        E.borrow_tools(self.d)
+        self.assertEqual(os.readlink(self.path(qjs)), os.path.join(self.live, qjs))
+        self.assertFalse(os.path.islink(self.path(esb)))
+        with open(self.path(esb)) as f:
+            self.assertEqual(f.read(), "mine")
+        os.unlink(self.path(esb))
+        other = os.path.join(TMP, "borrow-other")
+        open(other, "w").close()
+        os.symlink(other, self.path(esb))
+        E.borrow_tools(self.d)
+        self.assertEqual(os.readlink(self.path(esb)), other)
+
+    def test_ensure_worktree_borrows_for_an_existing_one(self):
+        with mock.patch.object(E, "wt", return_value=self.d), mock.patch.object(E, "git") as g:
+            self.assertEqual(E.ensure_worktree("ada"), self.d)
+        g.assert_not_called()
+        for rel in E.BORROWED_TOOLS:
+            self.assertTrue(os.path.exists(self.path(rel)))
+
+    def test_nothing_in_live_nothing_linked(self):
+        for rel in E.BORROWED_TOOLS:
+            os.unlink(os.path.join(self.live, rel))
+        E.borrow_tools(self.d)
+        for rel in E.BORROWED_TOOLS:
+            self.assertFalse(os.path.lexists(self.path(rel)))
 
 
 class Crew(unittest.TestCase):

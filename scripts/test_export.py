@@ -31,7 +31,9 @@ spec.loader.exec_module(X)
 FILES = {
     "README.md": "# lcars\n\n[![CI](https://github.com/someone/lcars/actions/workflows/c-cpp.yml/badge.svg)]"
                  "(https://github.com/someone/lcars/actions/workflows/c-cpp.yml)\n",
-    "lcars-ui/index.html": '<script>\nconst APP_VERSION = "1.2.3";\n</script>\n',
+    # a private host on a marked line: dropped, or every export hits the audit
+    "lcars-ui/index.html": '<script>\nconst APP_VERSION = "1.2.3";\nconst CSP_IMG = ["https://a.example",\n'
+                           '  "https://pics.zorblax.org",   // private host\n];\n</script>\n',
     "lcars.c": "int main(void) { return 0; }\n",
     "crew/yeoman.md": "Tidy the journal. The owner keeps a log.\n",
     "scripts/tool.py": "#!/usr/bin/env python3\nprint('he said')\n",
@@ -116,6 +118,37 @@ class Export(unittest.TestCase):
         self.assertFalse(X.excluded("scripts/metrics.py"), "a directory rule is not a prefix of a name")
         self.assertTrue(os.access(self.dest / "scripts/tool.py", os.X_OK), "the executable bit copied")
 
+    def test_the_tests_run_on_the_release_commit_and_a_failure_takes_it_back(self):
+        # the nightly suite's copy inside test_crew.py is DEST's committed
+        # HEAD: run before the commit it was the last release's tree
+        rc, out = self.export()
+        self.assertEqual(rc, 0, out)
+        first = sh(self.dest, "git", "rev-parse", "HEAD").strip()
+        self.commit_src("lcars.c", "int main(void) { return 1; }\n")
+        seen = []
+
+        def tests(src, dest, fail):
+            seen.append((sh(dest, "git", "log", "-1", "--format=%s").strip(),
+                         sh(dest, "git", "show", "HEAD:lcars.c"), sh(dest, "git", "status", "--porcelain")))
+            if fail:
+                sys.exit("export: make check failed in DEST: the Release commit taken back, nothing committed")
+        for fail in (True, False):
+            with unittest.mock.patch.object(X, "run_tests", lambda s, d: tests(s, d, fail)):
+                rc, out = run(str(self.dest), "--src", str(self.src), "--patterns", str(self.pat), "--version", "1.2.4")
+            self.assertTrue(seen, f"the tests ran ({rc}: {out})")
+            self.assertEqual(seen[-1], ("Release 1.2.4", "int main(void) { return 1; }\n", ""),
+                             "the tests see the release committed, the tree clean")
+            head = sh(self.dest, "git", "rev-parse", "HEAD").strip()
+            if fail:
+                self.assertIn("taken back", str(rc))
+                self.assertEqual(head, first, "a failure: the branch where it was")
+                self.assertIn("lcars.c", sh(self.dest, "git", "status", "--porcelain"), "the files left as written")
+                sh(self.dest, "git", "reset", "-q", "--hard")
+            else:
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(sh(self.dest, "git", "rev-parse", "HEAD~1").strip(), first, "a pass: one commit on top")
+                self.assertIn("committed Release 1.2.4", out)
+
     def test_a_link_kept_as_a_link(self):
         # scripts/omarchy/'s links to the plugin's omarchy/bin/: the public
         # tree's own tests run the installer through one
@@ -147,6 +180,9 @@ class Export(unittest.TestCase):
         self.assertNotIn("someone", readme)
         log = (self.dest / "CHANGELOG.md").read_text()
         self.assertRegex(log, r"\n## 1\.2\.3 — \d{4}-\d\d-\d\d\n\n- The first public release: ")
+        page = (self.dest / "lcars-ui/index.html").read_text()
+        self.assertEqual(page, '<script>\nconst APP_VERSION = "1.2.3";\nconst CSP_IMG = ["https://a.example",\n];\n</script>\n',
+                         "the private host's line dropped, nothing else")
         self.assertIn("## The release", (self.dest / "TODO.md").read_text(), "the fresh TODO's items")
         todo = (self.dest / "TODO.md").read_text()
         for done in ("one-file download", "Say what is off", "Kinds as roles"):

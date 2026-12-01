@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 sys.dont_write_bytecode = True
@@ -238,6 +238,12 @@ class Scratchpads(Box):
     session two days untouched, its shots deleted and its notes moved to
     research, both counted and said in the report."""
 
+    def test_the_memory_alarm_names_the_pinned(self):
+        m = {"mem": {"available_mb": 1, "swap_pct": 0, "swap_used_mb": 0}, "load": [0, 0, 0], "cpus": 4, "disks": [],
+             "tmp": {"unknown_mb": 0, "entries": []}, "swap": {"cgroups": [], "process_mb": 0}}
+        self.assertNotIn("pinned", H.alarms(dict(m, pinned=[]))[0])
+        self.assertIn("pinned, each kept running: ada, bob", H.alarms(dict(m, pinned=["bob", "ada"]))[0])
+
     def test_an_idle_engineers_scratch_is_split(self):
         ct = os.path.join(self.t, "claude-1")
         sid = "0b8e3c2a-1d4f-4e5a-9b6c-000000000001"
@@ -264,6 +270,144 @@ class Scratchpads(Box):
             self.assertEqual(f.read(), "# plan")
         self.assertIn("Moved 1 files", text)
         self.assertIn("research/{geordi-c1}/scratch-<date>/", text)
+
+
+class ShortOfRoom(Box):
+    """Past the swap or /tmp threshold: reap_scratch again at the pressed
+    size, before the measure, and the alarm only for what is still over.
+    The pressed size is a test's (a 64KB session stands for 100MB), the
+    rules the real ones."""
+
+    SIDS = ["0b8e3c2a-1d4f-4e5a-9b6c-00000000000%d" % i for i in range(1, 7)]
+
+    def setUp(self):
+        super().setUp()
+        self.ct = os.path.join(self.t, "claude-1")
+        self.jobs, self.held = [], set()
+        for p in (mock.patch.object(E, "CLAUDE_TMP", self.ct), mock.patch.object(E, "STATE", self.state),
+                  mock.patch.object(E, "ROOT", os.path.join(self.home, "lcars-eng")),
+                  mock.patch.object(E, "SCRATCH_PRESSED_MB", 0.03), mock.patch.object(E, "SCRATCH_BIG_MB", 1.0),
+                  mock.patch.object(E, "live_sessions", lambda: (set(self.held), set(), set())),
+                  mock.patch.object(E, "job_texts", lambda: self.jobs),
+                  mock.patch.object(H, "pressure", lambda: "swap 95%")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def pad(self, name, sid, kb=64, age=3 * 3600):
+        d = os.path.join(self.ct, E.claude_slug(os.path.join(self.home, "lcars-eng", name)), sid)
+        touch(os.path.join(d, "scratchpad", "hh", "lib.so"), b"x" * kb * 1024)
+        touch(os.path.join(d, "scratchpad", "plan.md"), b"# plan")
+        age_tree(d, age)
+        with open(os.path.join(self.state, name + ".json"), "w") as f:
+            json.dump({"name": name, "session": sid}, f)
+        return os.path.join(d, "scratchpad", "hh", "lib.so")
+
+    def m(self, swap_pct):
+        return {"mem": {"available_mb": 4000, "swap_pct": swap_pct, "swap_used_mb": 900, "swap_total_mb": 975,
+                        "total_mb": 8000},
+                "swap": {"cgroups": [], "processes": [], "process_mb": 0}, "load": (0, 0, 0), "cpus": 4, "disks": [],
+                "tmp": {"used_mb": 0, "total_mb": 0, "entries": [], "unknown_mb": 0}, "home": [],
+                "caches": {"cache": 0, "playwright": 0, "npm": 0, "npx": 0, "pip": 0}, "journald": {}, "worktrees": {},
+                "logs": {"count": 0, "mb": 0}}
+
+    def run_at(self, swap_pct, dry=False):
+        with mock.patch.object(H, "measure", lambda p, k: self.m(swap_pct)):
+            return H.run(dry)
+
+    def test_a_big_idle_scratch_goes_and_nothing_is_left_to_alert(self):
+        f = self.pad("geordi-c1", self.SIDS[0])
+        r = self.run_at(40)
+        self.assertFalse(os.path.exists(f))
+        self.assertEqual(r["alarms"], [])
+        self.assertGreaterEqual(r["early"]["bytes"], 64 * 1024)
+        self.assertIn("swap 95%: took", r["early"]["text"])
+        self.assertIn("geordi-c1", r["early"]["text"])
+        self.assertIn("Short of room", H.report(r))
+        import crew as C
+        with mock.patch.object(H, "run", lambda dry: r):
+            self.assertNotIn("no1", C.run_housekeeping({}, False)[3])
+
+    def test_the_notice_says_what_it_took_when_still_over(self):
+        self.pad("geordi-c1", self.SIDS[0])
+        r = self.run_at(90)
+        self.assertEqual(len(r["alarms"]), 1)
+        import crew as C
+        with mock.patch.object(H, "run", lambda dry: r):
+            no1 = C.run_housekeeping({}, False)[3]["no1"]
+        self.assertIn("swap 90% used", no1)
+        self.assertIn("First, swap 95%: took", no1)
+
+    def test_it_logs_what_it_took(self):
+        self.pad("geordi-c1", self.SIDS[0])
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.run_at(40)
+        self.assertIn("housekeeping: swap 95%: took", err.getvalue())
+
+    def test_no_pressure_takes_nothing_early(self):
+        f = self.pad("geordi-c1", self.SIDS[0])
+        with mock.patch.object(H, "pressure", lambda: ""):
+            r = self.run_at(40)
+        self.assertTrue(os.path.exists(f))
+        self.assertIsNone(r["early"])
+
+    def test_a_small_one_waits_its_day(self):
+        f = self.pad("geordi-c1", self.SIDS[0], kb=4)
+        r = self.run_at(90)
+        self.assertTrue(os.path.exists(f))
+        self.assertEqual(r["early"]["text"], "swap 95%: no big idle scratch to take")
+
+    def test_one_written_lately_is_kept(self):
+        f = self.pad("geordi-c1", self.SIDS[0], age=3600)
+        self.run_at(90)
+        self.assertTrue(os.path.exists(f))
+
+    def test_a_held_one_is_kept(self):
+        f = self.pad("geordi-c1", self.SIDS[0])
+        self.held = {self.SIDS[0]}
+        self.run_at(90)
+        self.assertTrue(os.path.exists(f))
+
+    def test_a_jobs_one_is_kept(self):
+        f = self.pad("geordi-c1", self.SIDS[0])
+        self.jobs = [json.dumps({"cmd": "python3 " + f})]
+        self.run_at(90)
+        self.assertTrue(os.path.exists(f))
+
+    def test_number_ones_is_kept(self):
+        f = self.pad(E.NO1, self.SIDS[0])
+        self.run_at(90)
+        self.assertTrue(os.path.exists(f))
+
+    def test_the_rest_is_moved_to_research(self):
+        self.pad("geordi-c1", self.SIDS[0])
+        r = self.run_at(40)
+        self.assertEqual([os.path.basename(m[0]) for m in r["sweep"]["moved"]], ["plan.md"])
+        self.assertTrue(os.path.exists(r["sweep"]["moved"][0][1]))
+
+    def test_a_dry_run_counts_a_session_once_and_takes_nothing(self):
+        # two days old: the sweep's own rule names it, and the early pass again
+        old = self.pad("geordi-c1", self.SIDS[0], age=2 * DAY)
+        big = self.pad("worf-c2", self.SIDS[1])
+        r = self.run_at(90, dry=True)
+        self.assertTrue(os.path.exists(old) and os.path.exists(big))
+        self.assertEqual(len(r["sweep"]["freed"]), 2)
+        self.assertEqual(len(r["sweep"]["moved"]), 2)
+        self.assertEqual(len(r["early"]["freed"]), 1)
+        self.assertIn("would take", r["early"]["text"])
+
+
+class Pressure(Box):
+    def at(self, swap_pct, tmp_mb):
+        with mock.patch.object(H, "meminfo", lambda: {"swap_pct": swap_pct}), \
+                mock.patch.object(H, "disk", lambda p: {"used_mb": tmp_mb}):
+            return H.pressure()
+
+    def test_swap_or_tmp(self):
+        self.assertEqual(self.at(H.SWAP_HIGH_PCT, H.TMP_USED_HIGH_MB), "")
+        self.assertEqual(self.at(95, 10), "swap 95%")
+        self.assertEqual(self.at(10, 2000), "/tmp 2000MB")
+        self.assertEqual(self.at(95, 2000), "swap 95% and /tmp 2000MB")
 
 
 class Measure(Box):

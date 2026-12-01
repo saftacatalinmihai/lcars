@@ -4,8 +4,9 @@
 // POST /chat - a question for Claude Code, answered as a live stream.
 //
 // The web UI's chat panel posts {"session_id": "...", "model": "...",
-// "message": "..."} and this runs `claude -p` (Sonnet unless the panel picked
-// another model, the lcars skill, the journal's own HTTP API behind it) as a
+// "effort": "...", "tools": "none"?, "message": "..."} and this runs `claude
+// -p` (Sonnet unless the panel picked another model, at the level it picked if
+// any, the lcars skill, the journal's own HTTP API behind it) as a
 // subprocess, relaying its `--output-format stream-json` lines to the client as
 // Server-Sent Events the moment they are written. The JSON is not interpreted
 // here: every line claude prints becomes one `data: <line>` event, and the page
@@ -217,9 +218,20 @@ static bool ChatPipe(int fds[2]) {
 // that is still good at reading a journal; the page defaults to it too.
 static const char *const g_chat_models[] = {"sonnet", "haiku", "opus", "fable"};
 #define CHAT_DEFAULT_MODEL "sonnet"
+// The reasoning level (an `effort` request field, the thread's chip): claude's
+// --effort, from this list only, for the same reason as the model. Empty or
+// absent passes no flag, so the model's own default stands.
+static const char *const g_chat_efforts[] = {"low", "medium", "high", "xhigh",
+                                             "max"};
 // The tools that exist in the session at all. Which *uses* of them are
 // allowed is the narrower --allowedTools list built in HandleChat.
 #define CHAT_TOOLS "Bash,Skill,WebSearch,WebFetch,Read"
+// A request's `tools` field can only narrow that: "none" is a turn with no
+// tool at all, the one other value taken (docs/design/recipes.md 4). A
+// recipe's run asks for it: its entries are in the message, and the rule
+// that nothing writes an entry until the captain taps is then the session's
+// shape, not a line of prompt that an entry's own text could argue with.
+#define CHAT_TOOLS_NONE "none"
 
 // The owner's name ($LCARS_OWNER) goes between the two halves, and the
 // voice prompt's, by ChatSystemPrompt and ChatVoicePrompt: a name is the
@@ -352,6 +364,9 @@ static const char g_chat_voice_prompt_cli[] =
     "also --since/--until \"YYYY-MM-DD HH:MM:SS\")\n"
     "  lcars-cli list --search \"word\" --content -n 20    substring search; "
     "--kind K, --done 0|1, --order created --dir desc\n"
+    "  lcars-cli list --tag running --since 2026-10-26   an entry's tags "
+    "(the words after its kind; --tag repeated: all of them; with --kind, "
+    "both); `lcars-cli tags` lists every tag\n"
     "  lcars-cli list --modified-since \"2026-10-06 08:00:00\"   what changed "
     "since\n"
     "  lcars-cli list --scheduled-date 2026-10-07       what is scheduled "
@@ -689,6 +704,22 @@ static const char *ChatModelFor(const char *name) {
   return NULL;
 }
 
+// The allowlisted spelling of the level `name`, "" for none (no flag), or
+// NULL for one off the list.
+static const char *ChatEffortFor(const char *name) {
+  assert(name != NULL);
+  if (name[0] == '\0') {
+    return "";
+  }
+  for (size_t i = 0; i < sizeof(g_chat_efforts) / sizeof(g_chat_efforts[0]);
+       i++) {
+    if (strcmp(name, g_chat_efforts[i]) == 0) {
+      return g_chat_efforts[i];
+    }
+  }
+  return NULL;
+}
+
 // The unit runs with systemd's bare PATH, which does not reach a claude
 // installed per-user (mise, the native installer). $LCARS_CLAUDE_BIN wins;
 // otherwise the usual per-user locations are tried before PATH.
@@ -972,6 +1003,23 @@ static int HandleChat(int client_fd, Arena *arena, const char *body,
                          "Unknown model \"%s\" (sonnet, haiku, opus, fable)",
                          model_req);
   }
+  char effort_req[16] = {0};
+  json_get_string(body, "effort", effort_req, sizeof(effort_req));
+  // a voice turn keeps its own low level: the ear waits on it
+  const char *effort = voice ? "" : ChatEffortFor(effort_req);
+  if (effort == NULL) {
+    return SendJSONError(
+        client_fd, 400, "Unknown effort \"%s\" (low, medium, high, xhigh, max)",
+        effort_req);
+  }
+  char tools_req[16] = {0};
+  json_get_string(body, "tools", tools_req, sizeof(tools_req));
+  if (tools_req[0] != '\0' && strcmp(tools_req, CHAT_TOOLS_NONE) != 0) {
+    return SendJSONError(client_fd, 400, "Unknown tools \"%s\" (none)",
+                         tools_req);
+  }
+  // /ask's clients never send it, and its prompt carries lcars-cli's commands
+  const bool no_tools = !voice && tools_req[0] != '\0';
   ChatAttachment *files = NULL;
   int file_count = 0;
   {
@@ -1056,6 +1104,10 @@ static int HandleChat(int client_fd, Arena *arena, const char *body,
     argv[argc++] = "stream-json";
     argv[argc++] = "--verbose"; // stream-json under -p requires it
     argv[argc++] = "--include-partial-messages"; // token-level text deltas
+    if (effort[0] != '\0') {
+      argv[argc++] = "--effort";
+      argv[argc++] = effort;
+    }
   }
   // Two tools exist, and only these uses of them are pre-approved: the lcars
   // skill, and Bash commands that are lcars-cli invocations (by bare name,
@@ -1066,35 +1118,44 @@ static int HandleChat(int client_fd, Arena *arena, const char *body,
   ChatCliDir(cli_dir, sizeof(cli_dir));
   char cli_rule[600];
   snprintf(cli_rule, sizeof(cli_rule), "Bash(%s/lcars-cli:*)", cli_dir);
-  argv[argc++] = "--tools";
-  argv[argc++] = CHAT_TOOLS;
-  argv[argc++] = "--allowedTools";
-  argv[argc++] = "Skill(lcars)";
-  argv[argc++] = "Bash(lcars-cli:*)";
-  argv[argc++] = cli_rule;
-  argv[argc++] = "WebSearch";
-  argv[argc++] = "WebFetch(domain:api.open-meteo.com)";
-  argv[argc++] = "WebFetch(domain:geocoding-api.open-meteo.com)";
-  // Read: the chat's files, and no other. The rule's path is absolute,
-  // which Claude Code spells with a leading "//" ("/path" would be relative
-  // to a settings file). And Read inside the working directory needs no
-  // rule at all - it is allowed even under dontAsk - while that directory
-  // is $HOME, with ~/.env in it: so the deny below, which wins over any
-  // allow. (A media root inside $HOME would be denied by it too; it is a
-  // mount, outside it.)
   char media_root[PATH_MAX];
   ChatMediaRootReal(media_root, sizeof(media_root));
   char read_rule[PATH_MAX + 32];
   snprintf(read_rule, sizeof(read_rule), "Read(/%s/" CHAT_MEDIA_DIR "/**)",
            media_root);
-  argv[argc++] = read_rule;
-  argv[argc++] = "--disallowedTools";
-  argv[argc++] = "Read(./**)";
-  // and the box's secrets by name, wherever LCARS_CHAT_DIR puts the
-  // working directory: ~/.env and the publisher's token files
-  // (social-publish.md 3.7). Bash needs no rule: it is lcars-cli only.
-  argv[argc++] = "Read(~/.env)";
-  argv[argc++] = "Read(~/.config/lcars/**)";
+  if (no_tools) {
+    // An empty list is no tool at all (POST /quick's way): nothing to allow,
+    // deny or fence. A --resume of a session that used tools still works,
+    // which is what lets a recipe run in a thread with a history (measured
+    // with claude 2.1 on the VPS, 2026-11-07).
+    argv[argc++] = "--tools";
+    argv[argc++] = "";
+  } else {
+    argv[argc++] = "--tools";
+    argv[argc++] = CHAT_TOOLS;
+    argv[argc++] = "--allowedTools";
+    argv[argc++] = "Skill(lcars)";
+    argv[argc++] = "Bash(lcars-cli:*)";
+    argv[argc++] = cli_rule;
+    argv[argc++] = "WebSearch";
+    argv[argc++] = "WebFetch(domain:api.open-meteo.com)";
+    argv[argc++] = "WebFetch(domain:geocoding-api.open-meteo.com)";
+    // Read: the chat's files, and no other. The rule's path is absolute,
+    // which Claude Code spells with a leading "//" ("/path" would be relative
+    // to a settings file). And Read inside the working directory needs no
+    // rule at all - it is allowed even under dontAsk - while that directory
+    // is $HOME, with ~/.env in it: so the deny below, which wins over any
+    // allow. (A media root inside $HOME would be denied by it too; it is a
+    // mount, outside it.)
+    argv[argc++] = read_rule;
+    argv[argc++] = "--disallowedTools";
+    argv[argc++] = "Read(./**)";
+    // and the box's secrets by name, wherever LCARS_CHAT_DIR puts the
+    // working directory: ~/.env and the publisher's token files
+    // (social-publish.md 3.7). Bash needs no rule: it is lcars-cli only.
+    argv[argc++] = "Read(~/.env)";
+    argv[argc++] = "Read(~/.config/lcars/**)";
+  }
   argv[argc++] = "--permission-mode";
   argv[argc++] = "dontAsk";
   // No MCP servers: the claude.ai connectors take seconds to start and add
@@ -1150,9 +1211,10 @@ static int HandleChat(int client_fd, Arena *arena, const char *body,
   close(err_pipe[1]);
   err_pipe[1] = -1;
 
-  printf("HTTP chat: claude pid %d %s%s%s%s (%zu bytes, %d files)\n", (int)pid,
-         voice ? "voice " : "", model, has_session ? " resume " : "",
-         has_session ? session_id : "", message_len, file_count);
+  printf("HTTP chat: claude pid %d %s%s%s%s%s (%zu bytes, %d files)\n",
+         (int)pid, voice ? "voice " : "", model, no_tools ? " no tools" : "",
+         has_session ? " resume " : "", has_session ? session_id : "",
+         message_len, file_count);
 
   // Below the pipe buffer (CHAT_MAX_MESSAGE_BYTES plus this preamble and
   // the files' lines, checked above), so no write can block. A failed write

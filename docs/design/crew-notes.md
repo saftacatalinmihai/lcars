@@ -32,6 +32,8 @@ and 0.155.0's "talk a role over in the Ask chat".
   `task_crew`, `task_no1` (a role's answer quoting `@yeoman` must not loop)
   or the frozen imports (`logseq_journal`, `capacities_journal`,
   `noteplan_journal`).
+  One report is the exception: `crew_review` takes `@review` and no other
+  role, for finding notes only (`ANSWERED_REPORTS`, weekly-review.md 3).
 - **Found by `/events`, not a timer.** A small watcher, `crew.py notes
   watch` (a user service, `lcars-crew-notes.service`, Restart=always, idle
   I/O), holds `GET /events` as the crew login (GET is allowed). On each
@@ -345,3 +347,10 @@ Number One and to the engineers, the way `@yeoman` works.
   Chats row; the crew's blocks drawn as the crew's, the created-by chip,
   the editor strip, Undo of an append and of a create, an edited block
   left alone, the spoken undo. `keyboard.py`: the reply box.
+
+## Standing instructions
+
+A note turn reads the role's standing instructions as a scheduled run does:
+docs/design/crew-instructions.md. A note is one order, answered once; an
+instruction lasts. `crew_instruction` is outside the notes (`crew_*`), and a
+note's CHANGES can neither make one nor move a row there.

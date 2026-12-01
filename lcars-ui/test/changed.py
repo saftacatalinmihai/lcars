@@ -37,9 +37,8 @@ ROOT = os.path.dirname(UI)
 
 LIST = ["scroll", "scroll-up", "scroll-desktop", "rail"]
 IDLE = ["idle", "idle-desktop"]
-EDIT = ["open", "type", "morph", "morph-desktop"]
+EDIT = ["open", "type", "morph", "morph-desktop", "split"]
 CHAT = ["chat-thread", "eng-thread"]
-DOCK = ["dock-stream", "dock-scroll"]
 ALL = "*"
 
 # section name -> the perf scenarios it can slow down (ALL: every one; []:
@@ -52,29 +51,38 @@ PERF = {
     "sound": [], "media": [], "the mirror": [], "offline: the outbox": [],
     "the other writers": IDLE, "server push": IDLE, "the cheap catch-up": IDLE,
     "what arrived while you were away": LIST, "activity heatmap": ["idle-desktop", "scroll-desktop"],
-    "filter + search": ["search"] + LIST, "day view + dialogs": [], "the list": LIST + ["search", "open", "morph", "morph-desktop"],
+    "filter + search": ["search"] + LIST, "day view + dialogs": [], "the list": LIST + ["search", "open", "morph", "morph-desktop", "split"],
     "date scrubber": LIST, "picking several entries": [], "editor": EDIT, "drafts": EDIT,
-    "stats": [], "the task board": [], "the media view": [], "the reports": ["coldload"], "the server's features": [], "the blog post's shares": [], "the Share sheet": [], "the calendar": [],
-    "topic trends": [], "templates": [], "measurements": [], "the series explorer": [],
+    "stats": [], "the task board": ["layout-switch"], "the media view": ["layout-switch"],
+    # the pane's switch and its layouts: showAs, the unlit filters, the Kind chips' counts
+    "the pane's layouts": LIST + ["search", "layout-switch"],
+    "the pane's layouts (docs/design/views-as-layouts.md)": LIST + ["search", "layout-switch"], "the reports": ["coldload"], "the server's features": [], "the blog post's shares": [], "the Share sheet": [], "the calendar": [],
+    "topic trends": [], "templates": [], "variables": ["open", "morph", "morph-desktop"], "measurements": [], "the series explorer": [],
     "quick capture": [], "saved views": [], "ambient mode": IDLE,
     "the rail's numbers": IDLE + ["rail"], "config dialog": [], "the app's own updates": [], "row swipe actions": LIST,
     "the stack": ["idle-desktop", "scroll-desktop", "open"], "moving a task on": [],
     "[[link]] autocomplete": ["type"], "#tag autocomplete": ["type"], "/command autocomplete": ["type"],
     "@role autocomplete": ["type"],
-    "link graph": [], "stellar cartography": ["stars-chart", "stars-pan", "open"],
-    "pickers": ["palette"], "voice": [], "reading aloud": [], "the computer": CHAT + DOCK,
-    "the chat dock": DOCK, "voice in the chats": ["chat-thread"], "speech queue": [], "hold to talk": ["chat-thread"],
-    "plot a course": ["course-zoom", "course-turn"], "crew reports": [], "crew notes": [], "open questions": CHAT, "crew notes, the rule": [], "the yeoman's proposals": [], "engineers": ["eng-thread", "rooms-room"],
+    "link graph": [], "stellar cartography": ["stars-chart", "stars-pan", "open", "stars3d-orbit", "stars3d-fly", "stars-grow", "stars3d-grow"],
+    "pickers": ["palette"], "voice": [], "reading aloud": [], "the computer": CHAT,
+    "recipes": [], "voice in the chats": ["chat-thread"], "speech queue": [], "hold to talk": ["chat-thread"],
+    "plot a course": ["course-zoom", "course-turn"], "crew reports": [], "crew notes": [], "open questions": CHAT, "crew notes, the rule": [], "the weekly review": [], "standing instructions": [], "the yeoman's proposals": [], "routines, the grammar": [], "routines: the view and the save sheet": [], "engineers": ["eng-thread", "rooms-room"],
     "alert conditions": IDLE,
     # Secret entries: its row flag and placeholder are drawn by the list, its chip by the editor
     "classified": LIST + EDIT,
     "keyboard": ["palette", "open"],
+    "the planner": ["planner", "planner-pan"], "the planner (css)": ["planner", "planner-pan"],
+    "the code view": [],
+    # the front door's call bar: drawn only while a call is up, which no
+    # scenario opens
+    "the front door": [], "the front door (docs/design/front-door.md)": [],
     # the style
     "scrollbars": ALL, "header": ALL, "layout": ALL, "collapsible columns": ALL, "focus mode": ALL,
-    "motion": ALL, "overlay": ALL, "phones / small tablets": ALL,
+    "motion": ALL, "overlay": ALL, "below the desk: the phone and the tablet": ALL,
+    "the phone: one pane": ALL, "the tablet: two panes (iPhone Duo slice C2)": ALL,
     "sidebar controls": ["idle-desktop", "scroll-desktop", "search"], "result list": LIST + ["search"],
-    "[[link]] autocomplete (css)": ["type"], "rendered markdown": EDIT + CHAT + DOCK, "the chat dock (css)": DOCK, "outline folding": EDIT,
-    "the task state table": EDIT, "read pane": EDIT, "the stopwatch": EDIT, "a task's CalDAV side": EDIT,
+    "[[link]] autocomplete (css)": ["type"], "rendered markdown": EDIT + CHAT, "outline folding": EDIT,
+    "the task state table": EDIT, "read pane": EDIT, "variables (css)": EDIT, "the stopwatch": EDIT, "a task's CalDAV side": EDIT,
     "backlinks": EDIT, "media & files": EDIT, "editor action bar": EDIT, "date + time picker": EDIT,
     "the stack: side panels": ["idle-desktop", "scroll-desktop", "open"], "confirm dialog": [],
     "keyboard cheat sheet": [], "task board": [], "the calendar (css)": [],
@@ -86,16 +94,23 @@ PERF = {
     "<head>": ALL, "markup": ALL, "<style>": ALL, "<script>": ALL,
 }
 # names the style shares with the script, told apart where they map differently
-CSS_ALIAS = {"[[link]] autocomplete": "[[link]] autocomplete (css)", "the calendar": "the calendar (css)"}
+CSS_ALIAS = {"[[link]] autocomplete": "[[link]] autocomplete (css)", "the calendar": "the calendar (css)",
+             "the planner": "the planner (css)"}
 
 # The Chromium checks outside run.sh that a section's change calls for
 # (CLAUDE.md lists them): said, not run - each builds a scratch server.
 ADVICE = {
-    "editor": ["test/editor.py"], "drafts": ["test/editor.py"], "editor action bar": ["test/editor.py"],
+    "quick capture": ["test/datechip.py"],
+    "editor": ["test/editor.py", "test/datechip.py"], "drafts": ["test/editor.py"], "editor action bar": ["test/editor.py"],
     "read pane": ["test/editor.py"],
     "plot a course": ["test/turn.py"],
+    "the planner": ["test/planner.py"], "the planner (css)": ["test/planner.py"],
+    "the code view": ["test/code_ui.py"],
+    "the front door": ["test/frontdoor_ui.py"],
+    "the front door (docs/design/front-door.md)": ["test/frontdoor_ui.py"],
     "[[link]] autocomplete": ["test/acplace.py"], "[[link]] autocomplete (css)": ["test/acplace.py"],
     "classified": ["test/classified.py"],
+    "stellar cartography": ["test/stars3d.py"],
     "the computer": ["test/back.py", "test/qa_chat.py"], "one chat": ["test/qa_chat.py"],
     "engineers": ["test/back.py", "test/qa_chat.py", "test/rooms_ui.py"], "voice in the chats": ["test/qa_chat.py"],
     "the computer's marks, shared": ["test/qa_chat.py"],
@@ -107,13 +122,14 @@ ADVICE = {
     "media": ["test/recording.py", "test/e2e.py"], "media & files": ["test/recording.py"],
     "voice": ["test/e2e.py"],
     "pages": ["test/buttons.py", "test/back.py"], "shareable state": ["test/back.py"], "wiring": ["test/buttons.py"],
-    "header": ["test/buttons.py"], "phones / small tablets": ["test/buttons.py"], "overlay": ["test/buttons.py"],
+    "header": ["test/buttons.py"], "below the desk: the phone and the tablet": ["test/buttons.py"], "the phone: one pane": ["test/buttons.py"],
+    "the tablet: two panes (iPhone Duo slice C2)": ["test/buttons.py", "test/duo.py --turn"], "overlay": ["test/buttons.py"],
     "confirm dialog": ["test/buttons.py"], "markup": ["test/buttons.py"],
     "the calendar": ["test/dates.sh"], "the calendar (css)": ["test/dates.sh"], "date scrubber": ["test/dates.sh"],
     "the rail's numbers": ["test/dates.sh"],
 }
 FILE_ADVICE = [
-    (r"^lcars-ui/sw\.js$", ["test/offline.py", "test/update.py"]),
+    (r"^lcars-ui/sw\.js$", ["test/offline.py", "test/update.py", "test/deckopen.py"]),
     (r"^lcars_media\.h$", ["test/recording.py"]), (r"^lcars_caldav\.h$", ["test/caldav.py"]),
     (r"^lcars_say\.h$", ["test/transcribe.py"]), (r"^lcars_metrics\.h$", ["test/metrics.py"]),
     (r"^lcars_ui_files\.h$", ["test/uigzip.py"]),
@@ -121,10 +137,11 @@ FILE_ADVICE = [
     (r"\.(c|h)$|^Makefile$", ["make check", "make lcars-cli"]),
     (r"^scripts/(crew|crew_tool)\.py$|^crew/", ["scripts/test_crew.py"]),
     (r"^scripts/seat\.py$", ["scripts/test_seat.py"]),
+    (r"^lcars_engineer\.h$", ["test/code.py"]),
     (r"^scripts/engineer\.py$", ["scripts/test_seat.py", "scripts/test_reap.py", "scripts/test_no1_inbox.py",
                                  "scripts/test_engineer_model.py", "scripts/test_queue.py",
                                  "scripts/test_brief.py", "scripts/test_ctx.py", "scripts/test_deploy_suite.py",
-                                 "scripts/test_events.py"]),
+                                 "scripts/test_events.py", "scripts/test_code.py"]),
     (r"^scripts/no1\.py$", ["scripts/test_no1.py"]),
 ]
 
@@ -193,7 +210,8 @@ def select(changes, page_lines=None):
         # and targets.py reads rules.py's CASE_OK
         elif path == "lcars-ui/test/rules.py":
             need("audit", "screens", reason=f"{path}: audit, and screens (targets.py reads CASE_OK)")
-        elif path in ("lcars-ui/test/audit.py", "docs/design/ui-rules.md"):
+        elif path in ("lcars-ui/test/audit.py", "docs/design/ui-rules.md",
+                      "lcars-ui/test/code_rules.py", "docs/design/code-rules.md"):
             need("audit", reason=f"{path}: audit")
         # targets.py and axe.py run on perf.py's fake API
         elif path == "lcars-ui/test/perf.py":
@@ -232,6 +250,12 @@ def select(changes, page_lines=None):
             # a Chromium or server check outside run.sh: itself, by hand
             adv.append(path[len("lcars-ui/"):])
             why.append(f"{path}: not a run.sh stage")
+        # the star chart in depth's library: the suite evaluates it (the
+        # layout, lay3), the chart in depth's scenarios draw with it
+        elif path == "lcars-ui/stars3.js":
+            need("behaviour", reason=f"{path}: behaviour, and the chart in depth's perf")
+            scen.update(["stars3d-orbit", "stars3d-fly", "stars3d-grow"])
+            adv.append("test/stars3d.py")
         elif path == "lcars-ui/sw.js":
             why.append(f"{path}: parsed with the page; offline.py and update.py test it")
         elif path.startswith("lcars-ui/") and path.endswith((".html", ".js")) and "/test/" not in path:

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Back up the LCARS journal into Logseq, one journal page per day.
 #
-# `lcars-cli logseq export` only ever *adds* `HH:MM [kind] text` blocks that
-# the day's page does not already have, so this script is safe to run as
+# `lcars-cli logseq export` only ever *adds* `HH:MM [kind] text` blocks (an
+# entry's tags as a `tags::` line under the first) that the day's page does
+# not already have, so this script is safe to run as
 # often as you like: a day that is already up to date costs a few queries and
 # writes nothing. That is what makes it a cron job rather than a chore.
 #

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCexample0000000000000000"/>
+ <id>yt:channel:example0000000000000000</id>
+ <yt:channelId>example0000000000000000</yt:channelId>
+ <title>Workshop Nine</title>
+ <entry>
+  <id>yt:video:aaaa0000001</id>
+  <yt:videoId>aaaa0000001</yt:videoId>
+  <title>Sharpening a chisel in ten minutes</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=aaaa0000001"/>
+  <published>2026-11-10T08:00:00+00:00</published>
+  <media:group>
+   <media:title>Sharpening a chisel in ten minutes</media:title>
+   <media:description>Stones, a guide, and a strop.</media:description>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:bbbb0000002</id>
+  <yt:videoId>bbbb0000002</yt:videoId>
+  <title>A mortise and tenon by hand</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=bbbb0000002"/>
+  <published>2026-11-12T08:00:00+00:00</published>
+  <media:group>
+   <media:title>A mortise and tenon by hand</media:title>
+   <media:description>Layout, chopping the mortise, sawing the tenon.</media:description>
+  </media:group>
+ </entry>
+</feed>

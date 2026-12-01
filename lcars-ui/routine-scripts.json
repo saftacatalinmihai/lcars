@@ -1,0 +1,25 @@
+[
+ {
+  "name": "price-watch",
+  "does": "reads a number from a shop's public product JSON and prints it as one item when it is under below",
+  "args": {
+   "url": {
+    "type": "https-url",
+    "hosts": [
+     "shop.example.net",
+     "shop.example.org"
+    ]
+   },
+   "field": {
+    "type": "word"
+   },
+   "below": {
+    "type": "number",
+    "lo": 0.0,
+    "hi": 1000000.0
+   }
+  },
+  "output": "items",
+  "timeout": 30
+ }
+]

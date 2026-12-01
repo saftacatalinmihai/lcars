@@ -162,10 +162,9 @@ Then the log:
 - **Captain's bubbles** right, `--panel2`, rounded 18/18/4/18, the delivery
   mark under the last one: `sending…` → `✓ delivered` → `✓✓ read` (person) /
   `⏳ queued · #2 for the seat` / `✕ not sent · tap to retry`. Number
-  One's thread chips (no1-threads.md, section 13: All, then each thread)
-  filter his conversation at the tap, with no fetch, and a bubble sent
-  with one picked carries that thread (the say's `thread`, typed under
-  a `[thread <id>]` line); its marks are any bubble's.
+  One's conversation shows every room's messages; a room of its own is
+  the Rooms page's (rooms.md; the thread chips that filtered it went in
+  the redesign's step 2, 2026-11-19).
 - **Their bubbles** left, black with a 4 px left bar in their colour
   (today's `.cm.a`), markdown, `#123` as a link chip to the entry.
 - **Tool steps** collapsed to one chip per turn: `⚙ 6 steps` (amber while one
@@ -181,7 +180,24 @@ Then the log:
 - **Question card** (engineer blocked / Number One asks): sticky above the
   composer, their screen in mono, a chip per numbered answer, plus ↑ ↓ ⏎ Esc
   in a row of minis. Answering it collapses the card into a captain bubble
-  (*"Answered: 1. Yes"*).
+  (*"Answered: 1. Yes"*). A boxed prompt's borders are taken off each line
+  before the chips are found; an "Always allow" line gets no chip; an empty
+  screen says it is waiting on an answer there, with the four keys.
+  Number One in Hermes, when the poll carries `ask` (its gateway's open
+  question as data, hermes-harness.md "Questions as data"), gets the card
+  by data instead, in the Open questions' classes:
+  | row | clarify | approval |
+  |---|---|---|
+  | head | *Number One asks, 2 of 3* | *Number One asks* |
+  | text | the question whole | the reason, the command in a code block |
+  | choices | a 44px button per choice, in its words; the first marked *recommended* when Hermes says so; a multi-select's pressed | *Allow once*, *Allow for this session*, *Deny*: none marked |
+  | field | a 16px field (Other, or the open answer) | none |
+  | actions | *Send* (a multi: *Done*); after a failure the reason and *Retry* | after a failure the reason and *Retry* |
+  An answer folds at once into *Answered: <words>* marked sending and the
+  next question shows; it goes as one POST to `/engineer/number-one/answer`
+  (never the outbox, never a key). A failure marks the line *not sent:
+  <why>* and brings the question back with the pick or the words kept;
+  a 409 is *already answered*.
 
 **Composer** — one row: `+` (attach), the text box (pill, grows 1–6 lines,
 16 px so iOS does not zoom, `enterkeyhint="send"`), the mic, and **Send**.
@@ -305,7 +321,8 @@ button. Existing orders keep working and open the new screens. New:
 | "stop the answer" ("stop answering", "stop working") | Stop |
 | "switch model to {*}" ("model {*}", "use model {*}") | the model picker's choice, by name |
 | "which model" | says and toasts the current model |
-| "answer {n}" ("option {n}", "choose {n}") | presses a numbered answer on a question card |
+| "answer {n}" ("option {n}", "choose {n}") | presses a numbered answer on a question card, or a choice by its words ("answer a new branch"); words matching no choice a toast naming them |
+| "send the answer" ("done with the answer") | the card by data's Send, or Done with the choices picked |
 | "read the last message" ("read it out") | speaks the newest reply |
 | "attach this entry" | the open entry as context |
 | "deploy {*}" (existing deploy flow) | the ⋯ Deploy of that engineer, with its confirm |

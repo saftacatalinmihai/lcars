@@ -18,6 +18,9 @@ from 0.161.1's rule (the keyboard is the browser's: iOS pans the page to the
 focused field, nothing in the page fits itself to the keys), and is marked
 *on the iPhone* where it needs a real device to confirm.
 
+A task's heading is read for a date as it is typed: its chip, and why an
+autosave sets nothing, are date-grammar.md.
+
 House style kept: `chat.md` §3 (immediate feedback, the table form),
 `chat.md` §2.3's point that a tap must not drop the keyboard, 0.161.1 (no
 keyboard fitting), `sweep-ui.md` item 8 (the picker → `datetime-local` is

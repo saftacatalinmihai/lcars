@@ -37,6 +37,13 @@
 #                           250k tokens, so ~1MB a token, ~350MB after a long
 #                           entry. Exiting when idle (above) is what hands it
 #                           back.
+#   -t 3                    three of the box's four cores, one left for the
+#                           server and the crew. The bake-off of 2026-11-01
+#                           (docs/design/star-chart-3d.md, B1) measured 2.7x
+#                           the entries a second of -t 1 (9.1 against 3.35:
+#                           31 minutes for the whole journal, not 85), with
+#                           vectors identical to -t 1's (lowest cosine
+#                           1.0000), so changing it re-embeds nothing.
 #   Nice=19                 indexing is background work; the API comes first
 #   -lv 2                   errors and warnings only: at info it logs every
 #                           request, which is every batch the indexer sends
@@ -55,7 +62,7 @@ EnvironmentFile=-%h/.config/lcars/embed.env
 # systemd's escape for a $ sh is to see)
 ExecStart=/bin/sh -c 'LD_LIBRARY_PATH="$${LCARS_LLAMA_DIR}" exec "$${LCARS_LLAMA_DIR}/llama-server" \
   -m "$${LCARS_EMBED_GGUF}" \
-  --embedding --pooling mean -c 512 -b 512 -ub 512 -np 1 -t 1 \
+  --embedding --pooling mean -c 512 -b 512 -ub 512 -np 1 -t 3 \
   --cache-ram 0 --host 127.0.0.1 --port 8092 -lv 2'
 # Started means answering: /health is 503 while the model loads, and the
 # proxy connects the moment this unit counts as up.

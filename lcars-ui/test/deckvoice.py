@@ -355,15 +355,16 @@ with sync_playwright() as p:
       const r = { id: 990001, kind: 'crew_room', title: 'Deck redesign', content: 'id:: deck\\nby:: captain', done_bool: 0, deleted: 0,
                   created_at_utc: at, last_modified_at_utc: at };
       st.all.unshift(r); st.byId.set(r.id, r); w.eval('rm.gen++'); })()""")
-    rmlog = "!!document.querySelector('#cframe').contentDocument.querySelector('#rmlog')"
-    rmlist = "!!document.querySelector('#cframe').contentDocument.querySelector('#rmlist')"
+    # a room is a thread of the chats since 6b (chat-rebuild.md 5.6), the rooms the list's section
+    rmlog = "document.querySelector('#cframe').contentWindow.rmOn() === 'deck'"
+    rmlist = "!!document.querySelector('#cframe').contentDocument.querySelector('#chrows [data-rmsec]')"
     order("take me to ten forward", f"{ROOM} === 'Ten Forward'", "(to Ten Forward first)", 60000)
     order("go to the ready room", f"window.__deck.deck() === 8 && {ROOM} === 'Ready room'", '"go to the ready room" is the deck\'s, not a room order', 60000)
     order("go to the deck redesign room", VIS.format("#console") + " && " + rmlog,
           '"go to the deck redesign room": the console sheet up at that room')
     check("and the deck stays where it was", ev(ROOM) == "Ready room")
     order("back to the deck", HID.format("#console"), '"back to the deck" from the room')
-    order("rooms", VIS.format("#console") + " && " + rmlist, '"rooms": the console sheet up at the Rooms page')
+    order("rooms", VIS.format("#console") + " && " + rmlist, '"rooms": the console sheet up at the chats\' Rooms')
     order("back to the deck", HID.format("#console"), '"back to the deck" from the rooms')
 
     # ---- not an order: a sentence said to somebody else moves nothing

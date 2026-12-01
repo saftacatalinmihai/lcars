@@ -14,15 +14,21 @@ After=lcars.service
 Type=oneshot
 WorkingDirectory=%h/lcars
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-# an agent run waits for the crew's one Claude Code seat (scripts/seat.py)
-ExecStart=/usr/bin/python3 %h/lcars/scripts/crew.py run %i
+# an agent run waits briefly for the crew's one Claude Code seat (scripts/seat.py)
+# and queues into crew_queue (`lcars-crew-queue.timer`) on a skip or transient failure
+ExecStart=/usr/bin/python3 %h/lcars/scripts/crew.py run --scheduled %i
 Nice=15
 IOSchedulingClass=idle
 CPUWeight=20
 # On the 8GB box (2026-10-14; 600M/800M on the 2GB one): an agent run peaks
-# at ~300MB, the qa suite at ~540MB, which sat just under the old MemoryHigh.
-# crew.py's default min_free_mb is MemoryHigh, so a run starts only into
-# room to grow to it.
+# at ~300MB. These are every role's bounds but one whose front matter has
+# memory_high/memory_max: `crew.py install` writes those into
+# lcars-crew@<role>.service.d/memory.conf, which overrides these two. qa
+# does (3584M/4G, the job line's for the same run.sh): its suite grew past
+# 1G with the screens stage (10-25), was swapped under it, and timed out
+# every night from 11-12. crew.py's default min_free_mb is MemoryHigh, and
+# a role with its own sets min_free_mb to at least that: a run starts only
+# into room to grow to it.
 MemoryHigh=1G
 MemoryMax=1500M
 # lock_wait (30 min) + the seat (lock_wait again) + mem_wait (10 min) +

@@ -1,0 +1,35 @@
+#!/usr/sbin/nft -f
+# The MCP door's node (tailscaled-mcp.service, docs/design/mcp-server.md 7,
+# "The door's own node"): its egress, for its unit's cgroup alone. Loaded by
+# the unit's ExecStartPost at each start (a cgroup match is resolved when the
+# rule is loaded) and deleted by its ExecStopPost.
+#
+# Why: a userspace-networking tailscaled forwards a tailnet connection to
+# its own IP, on any port it does not serve, to 127.0.0.1:<port> on the box
+# (tailscale 1.104.1, wgengine/netstack/netstack.go:1773-1774), and UDP the
+# same way. The journal's server lets loopback into /media/*, /ui/* and
+# /metrics without a login, so any tailnet peer could walk in through this
+# node's IP. Here: loopback only to the sidecar's 8090 (the Funnel's proxy),
+# no tailnet or private address (it has no routes to serve), and the
+# internet otherwise, as a tailscaled needs (control, DERP, STUN, Let's
+# Encrypt, its peers' UDP).
+table inet lcars_mcp_node
+delete table inet lcars_mcp_node
+table inet lcars_mcp_node {
+ chain out {
+  type filter hook output priority filter; policy accept;
+  socket cgroupv2 level 2 "system.slice/tailscaled-mcp.service" jump node
+ }
+ chain node {
+  ct state established,related accept
+  oifname "lo" tcp dport 8090 accept       # serve/Funnel's proxy to the sidecar
+  oifname "lo" counter drop                 # nothing else on loopback: not 8080, 8081, nor any other
+  udp dport 53 ip daddr 100.100.100.100 accept
+  tcp dport 53 ip daddr 100.100.100.100 accept
+  udp dport 53 ip6 daddr fd7a:115c:a1e0::53 accept
+  tcp dport 53 ip6 daddr fd7a:115c:a1e0::53 accept
+  ip daddr { 100.64.0.0/10, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } counter drop
+  ip6 daddr { fd7a:115c:a1e0::/48, fc00::/7, fe80::/10 } counter drop
+  accept
+ }
+}

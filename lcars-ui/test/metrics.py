@@ -18,7 +18,15 @@ drives a scratch build of the real server over an empty database and checks:
      stands under lcars_eng_metrics_timestamp_seconds, its mtime: missing
      (nothing appended, no timestamp), present, stale, without its final
      newline, over the size cap (skipped), LCARS_ENG_METRICS="" (off); and
-     a real render of eng_metrics.py passing through intact.
+     a real render of eng_metrics.py passing through intact;
+  7. the server's own requests (docs/ops/http-metrics.md), between the two:
+     every series declared with its type, a request counted under its
+     route, method and status, the histogram's buckets cumulative and the
+     one a request took moving, an unknown path as route "other", a 401
+     counted (route "unauthorized", lcars_http_auth_failures_total), a
+     refused connection, build_info and the start time - and the
+     cardinality bounded: a stranger's and the owner's random paths and
+     methods add no label value outside the fixed lists.
 
     python3 test/metrics.py            # builds the server first (~30s)
     LCARS_TEST_BIN=/path/to/lcars python3 test/metrics.py
@@ -151,11 +159,19 @@ def parse(text):
 
 
 ENG_TS = "# HELP lcars_eng_metrics_timestamp_seconds"
+HTTP_TS = "# HELP lcars_http_requests_total"
 
 
 def journal_part(text):
-    """The journal's own numbers: everything before the crew's file."""
-    return text.split(ENG_TS, 1)[0]
+    """The journal's own numbers: everything before the server's and the
+    crew's."""
+    return text.split(HTTP_TS, 1)[0].split(ENG_TS, 1)[0]
+
+
+def http_part(text):
+    """The server's own numbers: after the journal's, before the crew's."""
+    check(HTTP_TS in text, "the server's request metrics are there")
+    return HTTP_TS + text.split(HTTP_TS, 1)[1].split(ENG_TS, 1)[0] if HTTP_TS in text else ""
 
 
 def eng_part(text):
@@ -219,16 +235,243 @@ def eng_checks(s, tmp):
     eng.unlink()
 
 
+HTTP_TYPES = {
+    "lcars_http_requests_total": "counter",
+    "lcars_http_request_seconds": "histogram",
+    "lcars_http_in_flight": "gauge",
+    "lcars_http_connections_open": "gauge",
+    "lcars_http_connections_refused_total": "counter",
+    "lcars_http_auth_failures_total": "counter",
+    "lcars_build_info": "gauge",
+    "lcars_process_start_time_seconds": "gauge",
+}
+LES = ["0.001", "0.0025", "0.005", "0.01", "0.025", "0.05", "0.1", "0.25", "0.5",
+       "1", "2.5", "5", "10", "30", "+Inf"]
+METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND",
+           "REPORT", "MKCALENDAR", "other"}
+SAMPLE = re.compile(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})? (\S+)$')
+LABEL = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\\n]|\\[\\"n])*)"(?:,|$)')
+
+
+def parse_http(text):
+    """({name: type}, {name: {frozenset(labels.items()): value}}) of the
+    server's section; one check per scrape, naming every line the text
+    format does not allow, a sample outside its family's # TYPE, a family
+    typed twice or a label set given twice."""
+    out, types, current, bad = {}, {}, None, []
+    for line in text.splitlines():
+        if line.startswith("# HELP "):
+            continue
+        if line.startswith("# TYPE "):
+            _, _, name, typ = line.split(" ", 3)
+            if name in types:
+                bad.append(f"{name} typed twice")
+            types[name], current = typ, name
+            continue
+        m = SAMPLE.match(line)
+        if not m:
+            bad.append(f"not a sample: {line!r}")
+            continue
+        name, labels, value = m.groups()
+        fam = name
+        if types.get(current) == "histogram":
+            fam = re.sub(r"_(bucket|sum|count)$", "", name)
+        if fam != current:
+            bad.append(f"{name} outside its # TYPE ({current})")
+        pairs = LABEL.findall(labels or "")
+        if ",".join(f'{k}="{v}"' for k, v in pairs) != (labels or ""):
+            bad.append(f"{name}'s labels: {labels!r}")
+        key = frozenset(pairs)
+        if key in out.setdefault(name, {}):
+            bad.append(f"{name}{{{labels}}} twice")
+        out[name][key] = float(value)
+    check(not bad, "the server's section parses as the text format"
+          + (": " + "; ".join(bad[:5]) if bad else ""))
+    return types, out
+
+
+def lab(**kw):
+    return frozenset(kw.items())
+
+
+def scrape(s):
+    st, text, _ = s.req("GET", "/metrics", auth=None)
+    assert st == 200, st
+    return parse_http(http_part(text)), text
+
+
+def http_checks(s, binary, started):
+    print("\nthe server's requests")
+    (types, m), _ = scrape(s)
+    for name, typ in HTTP_TYPES.items():
+        check(types.get(name) == typ, f"{name} declared, a {typ} ({types.get(name)})")
+    one = lambda name: next(iter(m.get(name, {}).values()), None)  # noqa: E731
+    check(one("lcars_http_in_flight") is not None and one("lcars_http_in_flight") >= 1,
+          f"in flight: this scrape at least ({one('lcars_http_in_flight')})")
+    check((one("lcars_http_connections_open") or 0) >= 1,
+          f"connections open: this one at least ({one('lcars_http_connections_open')})")
+    out = subprocess.run([str(binary), "version"], capture_output=True, text=True).stdout.split()
+    version = out[1] if len(out) > 1 else "?"
+    check(m.get("lcars_build_info") == {lab(version=version): 1.0},
+          f"build_info: version {version}, value 1 ({m.get('lcars_build_info')})")
+    st_ = one("lcars_process_start_time_seconds") or 0
+    check(started - 2 <= st_ <= time.time() + 1,
+          f"the start time is this server's ({st_} vs {started:.0f})")
+
+    def req_count(m, **kw):
+        return m.get("lcars_http_requests_total", {}).get(lab(**kw), 0)
+
+    def hist(m, route, method):
+        b = m.get("lcars_http_request_seconds_bucket", {})
+        return [b.get(lab(route=route, method=method, le=le), 0) for le in LES]
+
+    # a request counted, and its bucket moving
+    s.make(kind="metrics_probe", title="one")
+    (_, m1), _ = scrape(s)
+    before = hist(m, "entries", "POST")
+    after = hist(m1, "entries", "POST")
+    check(req_count(m1, route="entries", method="POST", status="200")
+          == req_count(m, route="entries", method="POST", status="200") + 1,
+          "POST /entries counted once: route entries, method POST, status 200")
+    check(after == sorted(after), f"the buckets are cumulative ({after})")
+    check(after[-1] == before[-1] + 1, "the +Inf bucket moved by one")
+    cnt = m1.get("lcars_http_request_seconds_count", {}).get(lab(route="entries", method="POST"))
+    check(cnt == after[-1], f"_count equals the +Inf bucket ({cnt})")
+    check(after[LES.index("1")] == before[LES.index("1")] + 1,
+          "a create lands under a second (le=1 moved)")
+    total = m1.get("lcars_http_request_seconds_sum", {}).get(lab(route="entries", method="POST"), 0)
+    check(0 < total < 5, f"_sum is seconds ({total})")
+    every = set(m1.get("lcars_http_request_seconds_bucket", {}))
+    les = {dict(k)["le"] for k in every}
+    check(les <= set(LES) and les == set(LES), f"exactly the order's buckets ({sorted(les)})")
+
+    # a slow one: the request takes as long as its body takes to arrive
+    # (proc counts from the first byte), so a body sent 0.3 s late lands
+    # in the 0.5 bucket and not the 0.25
+    c = socket.create_connection(("127.0.0.1", s.port))
+    body = json.dumps({"kind": "metrics_probe", "title": "slow"}).encode()
+    auth = base64.b64encode(f"{USER}:{PASS}".encode()).decode()
+    c.sendall((f"POST /entries HTTP/1.1\r\nHost: x\r\nAuthorization: Basic {auth}\r\n"
+               f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+               "Connection: close\r\n\r\n").encode())
+    time.sleep(0.3)
+    c.sendall(body)
+    c.recv(4096)
+    c.close()
+    (_, m2), _ = scrape(s)
+    h2 = hist(m2, "entries", "POST")
+    check(h2[LES.index("0.25")] == after[LES.index("0.25")]
+          and h2[LES.index("0.5")] == after[LES.index("0.5")] + 1,
+          f"a 0.3 s request: le=0.5 moved, le=0.25 did not ({after} -> {h2})")
+
+    # unknown paths and methods, with the password
+    token = "zz9plural" + str(os.getpid())
+    st, _, _ = s.req("GET", f"/{token}/42")
+    check(st == 404, "an unknown path is 404")
+    s.req("BREW", "/entries")
+    # and a stranger's, with none: refused before any route
+    fails0 = (one("lcars_http_auth_failures_total") or 0)
+    st, _, _ = s.req("GET", f"/{token}/secret", auth=None)
+    check(st == 401, "no password: 401")
+    s.req("GET", "/entries", auth=(USER, "wrong"))
+    s.req("POST", "/titler/1")
+    (_, m3), text3 = scrape(s)
+    check(any("titler" in str(k) for k in m3.get("lcars_http_requests_total", {})),
+          "a suggestion asked for counted as route titler, the id in no label")
+    check(req_count(m3, route="other", method="GET", status="404")
+          == req_count(m2, route="other", method="GET", status="404") + 1,
+          "the unknown path counted as route other")
+    check(req_count(m3, route="entries", method="other", status="405") >= 1,
+          "an unknown method counted as method other")
+    check(req_count(m3, route="unauthorized", method="GET", status="401")
+          == req_count(m2, route="unauthorized", method="GET", status="401") + 2,
+          "the two 401s counted as route unauthorized, whatever the path")
+    a3 = next(iter(m3["lcars_http_auth_failures_total"].values()))
+    check(a3 == fails0 + 2, f"lcars_http_auth_failures_total moved by two ({fails0} -> {a3})")
+    check(token not in text3 and "BREW" not in text3, "nothing a client typed is a label")
+
+    # the cardinality: a scan of random paths and methods, both ways, adds
+    # at most a series per method and route it can reach (other, caldav for
+    # PROPFIND, unauthorized); and a second scan of other paths adds none
+    def nseries(m):
+        return (len(m["lcars_http_requests_total"])
+                + len(m["lcars_http_request_seconds_count"]))
+
+    def scan(tag):
+        for i in range(60):
+            meth = ["GET", "POST", "DELETE", f"X{i}", "PROPFIND"][i % 5]
+            s.req(meth, f"/{tag}{i}/{token}?q={i}", auth=None if i % 2 else (USER, PASS))
+        return scrape(s)
+
+    series0 = nseries(m3)
+    (_, m4), _ = scan("scan")
+    series1 = nseries(m4)
+    (_, m4), text4 = scan("sweep")
+    check(series1 - series0 <= 2 * 3 * len(METHODS),
+          f"60 random requests added {series1 - series0} series (at most a few per method)")
+    check(nseries(m4) == series1,
+          f"60 more on other paths added none ({series1} -> {nseries(m4)})")
+    labels = {dict(k).get("route") for k in m4["lcars_http_requests_total"]}
+    check(all(re.fullmatch(r"[a-z_]+", r or "") for r in labels), f"every route a name ({labels})")
+    meths = {dict(k)["method"] for k in m4["lcars_http_requests_total"]}
+    check(meths <= METHODS, f"every method from the list ({meths})")
+    check(token not in text4 and "scan" not in text4 and "sweep" not in text4, "no scanned path in the text")
+
+    # a refused connection: every slot mid-request (half a header each, so
+    # none is idle to give up), then one more
+    held = []
+    try:
+        for _ in range(64):
+            h = socket.create_connection(("127.0.0.1", s.port))
+            h.sendall(b"GET /health HTTP/1.1\r\n")
+            held.append(h)
+        time.sleep(0.3)
+        extra = socket.create_connection(("127.0.0.1", s.port))
+        extra.settimeout(5)
+        got = extra.recv(100)
+        extra.close()
+        check(got.startswith(b"HTTP/1.1 503"), f"the 65th connection refused ({got[:20]!r})")
+    finally:
+        for h in held:
+            h.close()
+    for _ in range(50):
+        try:
+            (_, m5), _ = scrape(s)
+            break
+        except (AssertionError, OSError):
+            time.sleep(0.1)
+    r5 = next(iter(m5["lcars_http_connections_refused_total"].values()))
+    check(r5 == 1, f"lcars_http_connections_refused_total is 1 ({r5})")
+
+
+def dashboard_checks():
+    """docs/ops/grafana-http-dashboard.json: it parses, and every metric its
+    panels and annotations ask for is one the server exports."""
+    print("\nthe dashboard")
+    path = pathlib.Path(__file__).resolve().parents[2] / "docs/ops/grafana-http-dashboard.json"
+    d = json.loads(path.read_text())
+    exprs = [t["expr"] for p in d["panels"] for t in p["targets"]]
+    exprs += [a["expr"] for a in d["annotations"]["list"]]
+    names = {re.sub(r"_(bucket|sum|count)$", "", n)
+             for e in exprs for n in re.findall(r"\blcars_[a-z_]+", e)}
+    check(names and names <= set(HTTP_TYPES), f"every metric it queries is exported ({sorted(names - set(HTTP_TYPES))} not)")
+    check(all('job="lcars"' in e for e in exprs), "every query is the lcars job's")
+    ids = [p["id"] for p in d["panels"]]
+    check(len(ids) == len(set(ids)), f"{len(ids)} panels, each id once")
+
+
 def utc(s):
     return calendar.timegm(time.strptime(s, "%Y-%m-%d %H:%M:%S"))
 
 
 def main():
     tmp = pathlib.Path(killclean.mkdtemp(prefix="lcars-metrics-"))
+    dashboard_checks()
     binary = os.environ.get("LCARS_TEST_BIN")
     if not binary:
         binary = tmp / "lcars"
         build(binary)
+    started = time.time()
     s = Server(binary, tmp)
     try:
         print("\nempty journal")
@@ -237,7 +480,7 @@ def main():
         st, text, ctype = s.req("GET", "/metrics", auth=None)
         check(st == 200, "GET /metrics answers 200 on an empty journal")
         check(ctype.startswith("text/plain; version=0.0.4"), f"the text format's type ({ctype})")
-        m = parse(text)
+        m = parse(journal_part(text))
         check(m.get("lcars_reading") == {} and m.get("lcars_reading_timestamp_seconds") == {}
               and "lcars_entries_total" in m, "no readings, but every metric declared")
         # a new database holds no row (InitDB plants no seed)
@@ -272,7 +515,7 @@ def main():
 
         st, text, _ = s.req("GET", "/metrics", auth=None)
         check(st == 200, "GET /metrics answers 200")
-        m = parse(text)
+        m = parse(journal_part(text))
         r, t, n = m["lcars_reading"], m["lcars_reading_timestamp_seconds"], m["lcars_entries_total"]
         check(r.get("sleep") == 6.3, f"sleep: the newest created_at_utc ({r.get('sleep')})")
         check(t.get("sleep") == utc("2026-10-12 05:30:00"), "sleep: its measurement time")
@@ -304,6 +547,7 @@ def main():
             check(s.req("GET", "/metrics", auth=(USER, "wrong"), host=lan)[0] == 401,
                   "a wrong password: 401")
             check(s.req("GET", "/metrics", host=lan)[0] == 200, "the password: 200")
+        http_checks(s, binary, started)
     finally:
         s.stop()
     print("\nLCARS_ENG_METRICS set empty")

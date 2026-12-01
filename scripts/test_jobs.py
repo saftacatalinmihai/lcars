@@ -445,7 +445,9 @@ class Heavy(unittest.TestCase):
                           ("make SANITIZE=0 lcars-one", "make lcars-one"), ("bash scripts/deck-models/build.sh rooms",
                                                                             "scripts/deck-models/build.sh"),
                           ("python3 lcars-ui/test/deckshots.py", "deckshots.py"), ("KB_JOBS=1 python3 test/keyboard.py",
-                                                                                   "keyboard.py")):
+                                                                                   "keyboard.py"),
+                          ("python3 lcars-ui/test/deckduo.py --segments", "deckduo.py"),
+                          ("python3 lcars-ui/test/duo.py --gate", "duo.py")):
             self.assertEqual(E.heavy_command(cmd), what, cmd)
 
     def test_light(self):
@@ -598,6 +600,135 @@ class RunnerBase(unittest.TestCase):
         rows = self.j.inbox("ada")
         self.assertEqual(len(rows), 1, [r["title"] for r in rows])
         return rows[0]["content"]
+
+
+class LiveSuite(RunnerBase):
+    """engineer.py live-suite (docs/design/live-copy-suite.md): a job whose
+    command is fixed, run.sh on a snapshot of a scratch "live" journal in
+    the worktree, the copy gone after; and its refusals."""
+
+    RUN_SH = """#!/bin/sh
+echo "args: $*"
+echo "PERF=$PERF"
+echo "db: $LCARS_TEST_DB"
+python3 -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro&immutable=1', uri=True); print('rows:', c.execute('select count(*) from entries').fetchone()[0])" "$LCARS_TEST_DB"
+exit ${RUN_SH_EXIT:-0}
+"""
+
+    def setUp(self):
+        super().setUp()
+        import sqlite3
+        live = os.path.join(TMP, "live")
+        shutil.rmtree(live, ignore_errors=True)
+        os.makedirs(live)
+        subprocess.run(["git", "init", "-q", "-b", "deb", live], check=True)
+        self.live_db = os.path.join(live, "lcars.db")
+        self.writer = sqlite3.connect(self.live_db)
+        self.writer.execute("PRAGMA journal_mode=wal")
+        self.writer.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY, title TEXT)")
+        self.writer.executemany("INSERT INTO entries (title) VALUES (?)", [("a",), ("b",), ("c",)])
+        self.writer.commit()  # (in the WAL: the copy must fold it in)
+        os.makedirs(os.path.join(E.wt("ada"), "lcars-ui", "test"))
+        with open(os.path.join(E.wt("ada"), "lcars-ui", "test", "run.sh"), "w") as f:
+            f.write(self.RUN_SH)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "run.sh")
+        # the job's child is another process: it finds the scratch live by the environment
+        self.lp = [mock.patch.object(E, "LIVE", live), mock.patch.dict(os.environ, {"LCARS_LIVE": live})]
+        for p in self.lp:
+            p.start()
+
+    def tearDown(self):
+        for p in self.lp:
+            p.stop()
+        self.writer.close()
+        super().tearDown()
+
+    def copies(self):
+        root = os.path.join(E.STATE, "live-copy")
+        return os.listdir(root) if os.path.isdir(root) else []
+
+    def test_the_suite_runs_on_a_copy_deleted_after(self):
+        code, res, text = self.call(E.cmd_live_suite, "ada", "--changed")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(res["outcome"], "passed")
+        self.assertIn("==> the suite on a copy of the live journal (", text)
+        self.assertIn("args: --changed", text)
+        self.assertIn("PERF=0", text)
+        self.assertIn("rows: 3", text)
+        db = next(ln[4:] for ln in text.splitlines() if ln.startswith("db: "))
+        self.assertEqual(db, os.path.join(E.STATE, "live-copy", res["job"], "lcars.db"))
+        self.assertIn("==> the copy deleted", text)
+        self.assertEqual(self.copies(), [])
+        rec = self.state()["jobs"]["recent"][-1]
+        self.assertEqual((rec["label"], rec.get("cls", "exclusive")), ("live-suite --changed", "exclusive"))
+        spec = E.read_json(E.job_file(res["job"], "spec"))
+        self.assertEqual(spec["cls"], "exclusive")
+        self.assertTrue(spec["cmd"].endswith("engineer.py live-suite-run ada --changed"), spec["cmd"])
+
+    def test_a_failing_suite_fails_the_job_and_still_deletes_the_copy(self):
+        with mock.patch.dict(os.environ, {"RUN_SH_EXIT": "1"}):
+            code, res, text = self.call(E.cmd_live_suite, "ada")
+        self.assertEqual((code, res["outcome"]), (1, "failed"), text)
+        self.assertIn("args: \n", text + "\n")
+        self.assertEqual(self.copies(), [])
+
+    def test_the_refusals(self):
+        for args in (("--keep",), ("--changed", "--keep"), ("--", "cat", "lcars.db"), ("--changed", "--changed")):
+            code, res, _ = self.call(E.cmd_live_suite, "ada", *args)
+            self.assertEqual(code, 2, args)
+            self.assertIn("the command is fixed, and the copy is never kept", res["error"])
+        # a box with no live journal: said, no fallback, no job
+        self.writer.close()
+        for f in os.listdir(os.path.dirname(self.live_db)):
+            if f.startswith("lcars.db"):
+                os.unlink(os.path.join(os.path.dirname(self.live_db), f))
+        code, res, _ = self.call(E.cmd_live_suite, "ada")
+        self.assertEqual(code, 3)
+        self.assertIn("there is no live journal on this box", res["error"])
+        self.assertIn("no stand-in", res["error"])
+        self.assertEqual(self.state()["jobs"]["recent"], [])
+
+    def test_its_inside_runs_only_as_the_job(self):
+        with mock.patch.dict(os.environ, {"LCARS_JOB_ID": ""}):
+            code, res, _ = self.call(E.cmd_live_suite_run, "ada")
+        self.assertEqual(code, 2)
+        self.assertIn("runs only as ada's job", res["error"])
+        with mock.patch.dict(os.environ, {"LCARS_JOB_ID": "bob-20261101-000000"}):
+            code, _, _ = self.call(E.cmd_live_suite_run, "ada")
+        self.assertEqual(code, 2)
+        # and the hook refuses it bare, pointing at live-suite; the verb itself and a job of it are light
+        self.assertEqual(E.heavy_command("python3 /x/scripts/engineer.py live-suite-run ada"), "engineer.py live-suite-run")
+        self.assertEqual(E.heavy_command("/x/scripts/engineer.py live-suite-run ada --changed"), "engineer.py live-suite-run")
+        for cmd in ("/x/scripts/engineer.py live-suite ada", "/x/engineer.py job ada -- /x/engineer.py live-suite-run ada"):
+            self.assertEqual(E.heavy_command(cmd), "", cmd)
+        with mock.patch.object(E, "seated", return_value=True):
+            r = E.heavy_check("ada", {"tool_name": "Bash", "tool_input": {"command": "engineer.py live-suite-run ada"}})
+        self.assertEqual(r["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("engineer.py live-suite ada [--changed]", r["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_the_brief_says_when_to_run_it(self):
+        b = E.brief("ada", E.load("ada"))
+        self.assertIn("Before you ask for a deploy of a page change that reads entries", b)
+        self.assertIn("engineer.py live-suite ada` once", b)
+        self.assertNotIn("live-suite", E.brief(E.NO1, {}), "Number One runs no jobs")
+
+    def test_one_live_copy_on_the_box_at_a_time(self):
+        # the deploy holding a copy: the job's run waits for it (said in its log)
+        with E.live_copy("deploy-x"):
+            out = {}
+
+            def go():
+                out["r"] = self.call(E.cmd_live_suite, "ada")
+            th = threading.Thread(target=go)
+            th.start()
+            time.sleep(3)
+            self.assertTrue(th.is_alive(), "it waits while the deploy's copy is live")
+        th.join(30)
+        code, res, text = out["r"]
+        self.assertEqual(code, 0, text)
+        self.assertIn("==> waiting for the live copy another run holds", text)
+        self.assertEqual(self.copies(), [])
 
 
 class Runner(RunnerBase):
@@ -867,6 +998,10 @@ class Runner(RunnerBase):
         self.assertEqual(E.jobs_line(jb), "cores 2/2: bob run.sh 4m, cy a job 0m; 1 waiting (dee)")
         jb = {"runs": [jb["runs"][0]], "queue": [], "limit": {"n": 1, "max": 2, "why": "memory pressure 7%"}}
         self.assertEqual(E.jobs_line(jb), "held at 1 of 2 (memory pressure 7%): bob run.sh 4m")
+        # a reading's age said: the limit is measured only when a job queues
+        at = time.mktime((2026, 11, 28, 6, 20, 0, 0, 0, -1))
+        jb["limit"]["at"], jb["runs"] = at, []
+        self.assertEqual(E.jobs_line(jb), "no job running (held at 1 of 2 (memory pressure 7%, last measured 06:20))")
         self.assertEqual(E.jobs_line({"runs": [], "queue": [], "limit": {"n": 2, "max": 2}}), "no job running (cores 0/2)")
         self.assertEqual(E.jobs_line({"runs": [], "queue": []}), "no job running")
         with S.changing(E.STATE) as s:
@@ -876,7 +1011,8 @@ class Runner(RunnerBase):
                 mock.patch.dict(os.environ, {"LCARS_JOBS_MAX": "2"}):
             s = E.job_dispatch()
         jb = E.jobs_brief(s)
-        self.assertEqual(jb["limit"], {"n": 2, "max": 2, "why": ""})
+        self.assertEqual({k: v for k, v in jb["limit"].items() if k != "at"}, {"n": 2, "max": 2, "why": ""})
+        self.assertIsInstance(jb["limit"]["at"], int)
         self.assertTrue(jb["line"].startswith("cores 2/2: bob "), jb["line"])
         self.assertEqual(E.seat_brief(s)["jobs"]["line"], jb["line"])
 

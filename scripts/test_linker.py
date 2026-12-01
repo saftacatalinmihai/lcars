@@ -8,8 +8,10 @@ rows are dicts in lcars-cli's --json shape, and the CLI is mocked.
 """
 
 import io
+import json
 import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -39,6 +41,56 @@ def measured(kind, rows, paired=True):
     unit, lo, hi = L.GYM if kind == "gym" else L.paired_kinds()[kind]
     items, log = L.measure_kind(kind, rows, unit, lo, hi, paired)
     return {r["id"]: (v, note) for r, v, note in items}, log
+
+
+class ScanTitles(unittest.TestCase):
+    """cmd_scan's needs_title against the yeoman's proposals (docs/design/titler.md)."""
+
+    def scan(self, entries, reports):
+        calls = []
+
+        def cli(args):
+            calls.append(args)
+            return reports if "crew_yeoman" in args else entries
+
+        with tempfile.TemporaryDirectory() as d:
+            args = SimpleNamespace(date="2026-11-05", quiet_minutes=0, out=os.path.join(d, "scan.json"))
+            with mock.patch.object(L, "run_cli", cli), mock.patch.object(L, "build_targets", lambda: {"zzqx": {}}), \
+                    redirect_stdout(io.StringIO()):
+                L.cmd_scan(args)
+            with open(args.out) as f:
+                got = json.load(f)
+        return {e["id"]: e for e in got["entries"]}, {x["id"]: x["why"] for x in got["skipped"]}, calls
+
+    def rows(self):
+        at = "2026-11-05 08:00:00"
+        return [row(1, at, "a long dictated note", kind=LOG), row(2, at, "another one", kind=LOG),
+                row(3, at, "a third", kind=LOG), row(4, at, "frozen with a proposal", kind=DRIVE)]
+
+    def test_a_proposal_of_any_state_takes_the_flag_off(self):
+        led = '\n\n```yeoman-ledger\n{"change": "title 2 to rain", "dismissed": "2026-11-05 09:00:00"}\n```\n'
+        reports = [dict(id=10, kind="crew_yeoman", title="Title for #1", content="x\n\ntitle 1 to lake walk\n",
+                        created_at_utc="2026-11-05 08:01:00"),
+                   dict(id=11, kind="crew_yeoman", title="Title for #2", content="x\n\ntitle 2 to rain\n" + led,
+                        created_at_utc="2026-11-05 08:02:00"),
+                   dict(id=12, kind="crew_yeoman", title="Title for #4", content="x\n\ntitle 4 to drive\n",
+                        created_at_utc="2026-11-05 08:03:00")]
+        got, skipped, _ = self.scan(self.rows(), reports)
+        self.assertFalse(got[1]["needs_title"], "a pending proposal")
+        self.assertFalse(got[2]["needs_title"], "a dismissed one: his no stands")
+        self.assertTrue(got[3]["needs_title"], "no proposal: the linker's as before")
+        self.assertNotIn(4, got, "a frozen row with a proposal has nothing left for the linker")
+        self.assertIn("proposal", skipped[4])
+
+    def test_a_deleted_report_proposes_nothing(self):
+        reports = [dict(id=10, kind="crew_yeoman", title="Title for #1", deleted=1, content="title 1 to x\n")]
+        got, _, _ = self.scan(self.rows(), reports)
+        self.assertTrue(got[1]["needs_title"])
+
+    def test_no_placeholder_no_read_of_the_reports(self):
+        at = "2026-11-05 08:00:00"
+        _, _, calls = self.scan([row(1, at, "text", kind=LOG, title="my own")], [])
+        self.assertFalse(any("crew_yeoman" in c for c in calls))
 
 
 class Pairing(unittest.TestCase):

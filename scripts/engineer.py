@@ -40,9 +40,16 @@
     scripts/engineer.py rollback                # undo the last deploy
     scripts/engineer.py deploy-status
     scripts/engineer.py diff    <name>          # their branch against the live one: log, stat, diff
+    scripts/engineer.py code-changes <name> <since|-> <commit|-> <at|-> # the Code view: what differs, the worktree included
+    scripts/engineer.py code-diff <name> <path> <commit|-> <at|-> # one file's diff (docs/design/code-pairing.md)
+    scripts/engineer.py code-file <name> <path|-> <from> <n> <rev|-> # a window of a file; "-": the names
+    scripts/engineer.py code-tour <name>            # their latest report's Tour: section, as stops
     scripts/engineer.py model   <name> <model>  # sonnet|haiku|opus|fable: now if idle, at the turn's end if
                                                 # working, at the next start if off
     scripts/engineer.py effort  <name> <level>  # low|medium|high|xhigh, applied the same way
+    scripts/engineer.py pin     <name>          # keep them running, for the Claude app: no idle stop, started
+                                                # again if found off (docs/design/job-queue.md, "Pinned engineers")
+    scripts/engineer.py unpin   <name>          # back on the normal rules from the next move
     scripts/engineer.py no1-flush               # deliver Number One's held notes (its inbox)
     scripts/engineer.py wake-no1                # start Number One unless dismissed
     scripts/engineer.py yield   <name> [<to> "<message>"]
@@ -52,6 +59,9 @@
                                                 # nobody waits, else queued - end the turn; the result
                                                 # comes as [job] ..., at the head of the seat's line
     scripts/engineer.py job-cancel <name> [<id>]  # take their job back: out of the line, or stopped
+    scripts/engineer.py live-suite <name> [--changed]
+                                                # the behaviour suite on a copy of the live journal,
+                                                # as a job (docs/design/live-copy-suite.md)
     scripts/engineer.py jobs                    # the job line: running, queued, recent
     scripts/engineer.py watch [--dry-run]       # the watchdog now (reap runs it every five minutes):
                                                 # hung jobs, untold results, stuck orders, to Number One
@@ -110,10 +120,14 @@ import atexit
 import base64
 import calendar
 import contextlib
+import errno
 import fcntl
+import fnmatch
 import functools
 import glob
 import hashlib
+import importlib.util
+import io
 import shutil
 import json
 import os
@@ -121,6 +135,7 @@ import re
 import shlex
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -133,8 +148,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # no __pycache__ beside this file: that directory is a live checkout
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
-from crew_tool import mem_available_mb  # noqa: E402 - the scripts' shared helpers
+
+
+def mem_available_mb():
+    """crew_tool's (the scripts' shared helpers), imported only when asked:
+    its own imports (urllib, the linker) are ~50 ms of every run, and a
+    poll, the console's every 2 s, never needs it."""
+    from crew_tool import mem_available_mb as m
+    return m()
+
+
 import rooms as R  # noqa: E402 - the crew messages' header, the one parser (docs/design/rooms.md)
+import harness_agy as A  # noqa: E402 - the Antigravity CLI as a member's harness (docs/design/crew-harnesses.md)
+import harness_hermes as H  # noqa: E402 - Hermes as Number One's harness (docs/design/hermes-harness.md)
 STATE = os.environ.get("LCARS_ENG_STATE") or os.path.join(HOME, ".local/state/lcars-eng")
 ROOT = os.environ.get("LCARS_ENG_ROOT") or os.path.join(HOME, "lcars-eng")
 MODEL = os.environ.get("LCARS_ENG_MODEL") or "opus"
@@ -150,6 +176,15 @@ NO1_EFFORT = "xhigh"
 # what `model` takes: the names lcars_chat.h's g_chat_models allows, which
 # the route checks too (Claude Code's own aliases for them)
 MODELS = ("sonnet", "haiku", "opus", "fable")
+# what a crew member runs in (docs/design/crew-harnesses.md): Claude Code,
+# or Google's Antigravity CLI (agy), natively multimodal, for reviews of
+# pictures, audio and video; or Hermes (NousResearch's), Number One's
+# alone (docs/design/hermes-harness.md). agy is the crew's alone.
+HARNESSES = ("claude", "agy", "hermes")
+
+
+def harnesses_for(name):
+    return ("claude", "hermes") if name == NO1 else ("claude", "agy")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
 # a scheduled role's slug: crew/<role>.md (cmd_brief)
 ROLE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
@@ -314,9 +349,9 @@ PROC = os.environ.get("LCARS_PROC") or "/proc"
 
 
 def claude_argv(info):
-    """The command line of the Claude Code in an agent's pane: the process
-    of ours whose HERDR_PANE_ID is the pane's and whose argv[0] is claude
-    (its shell and its tools' shells carry the same variable). None when
+    """The command line of the Claude Code (or agy) in an agent's pane: the
+    process of ours whose HERDR_PANE_ID is the pane's and whose argv[0] is
+    claude or agy (its shell and its tools' shells carry the same variable). None when
     there is no such process, or /proc cannot say."""
     pane = (info or {}).get("pane_id")
     if not pane:
@@ -331,7 +366,7 @@ def claude_argv(info):
         try:
             with open(d + "/cmdline", "rb") as f:
                 argv = f.read().split(b"\0")
-            if not argv or os.path.basename(argv[0]) != b"claude":
+            if not argv or not (os.path.basename(argv[0]) in (b"claude", b"agy") or is_hermes(argv)):
                 continue
             with open(d + "/environ", "rb") as f:
                 if want not in f.read().split(b"\0"):
@@ -342,6 +377,14 @@ def claude_argv(info):
     return None
 
 
+def is_hermes(argv):
+    """Whether a command line is Hermes's: its launcher (~/.local/bin/hermes,
+    a shell script) runs `python3 -I -c <bootstrap> ARGS`, the bootstrap
+    naming hermes_cli; an older one `python hermes ARGS`."""
+    head = [a if isinstance(a, bytes) else str(a).encode() for a in argv[:4]]
+    return any(os.path.basename(a) == b"hermes" or b"hermes_cli.main" in a for a in head[1:])
+
+
 def launched_bare(info):
     """True when the Claude Code in an agent's pane was not started by
     cmd_start. herdr's session restore (`resume_agents_on_restore`, on by
@@ -350,8 +393,14 @@ def launched_bare(info):
     so no Stop hook (Number One's refresh never clears, a crew member's turn
     never moves the seat on), no brief, no model, no dontAsk. 0.191.2: Number
     One ran like that for a day after the 2026-10-14 reboot, and its
-    refresh stuck."""
+    refresh stuck. An agy member restored bare (`agy --conversation <id>`)
+    has no --settings either: its hooks are in its worktree, but its deny
+    rules and always-proceed are not."""
     argv = claude_argv(info)
+    if argv is not None and is_hermes(argv):
+        # Hermes's TUI (a Python script): cmd_start's names its profile and
+        # session; a restored one would open the default profile, unguarded
+        return "--continue" not in argv or H.PROFILE not in argv
     return argv is not None and "--settings" not in argv
 
 
@@ -381,9 +430,35 @@ def ensure_herdr_server():
     fail("herdr's server would not start")
 
 
+# Untracked tools the tests expect, borrowed from the live checkout rather
+# than downloaded again (esbuild too: without it run.sh stops at its first
+# step, "javascript parses").
+BORROWED_TOOLS = ("lcars-ui/test/qjs", "lcars-ui/test/esbuild")
+
+
+def borrow_tools(d):
+    """Link the live checkout's test tools into worktree d where they are
+    missing. Run for an existing worktree too, not only a new one: a
+    worktree made by hand (troi-c40, 16 Nov) had neither, and its deploy
+    failed twice at "test/esbuild: not found". A dangling link counts as
+    missing and is replaced; a real file or a working link is never
+    touched. Never raises: a worktree must not fail on this."""
+    for rel in BORROWED_TOOLS:
+        src, dst = os.path.join(LIVE, rel), os.path.join(d, rel)
+        try:
+            if not os.path.exists(src) or os.path.exists(dst) or not os.path.isdir(os.path.dirname(dst)):
+                continue
+            if os.path.islink(dst):
+                os.unlink(dst)
+            os.symlink(src, dst)
+        except OSError:
+            pass
+
+
 def ensure_worktree(name):
     d = wt(name)
     if os.path.isdir(d):
+        borrow_tools(d)
         return d
     os.makedirs(ROOT, exist_ok=True)
     exists = run(["git", "rev-parse", "--verify", "--quiet", "refs/heads/" + branch(name)], cwd=LIVE).returncode == 0
@@ -391,20 +466,22 @@ def ensure_worktree(name):
         git("worktree", "add", d, branch(name), cwd=LIVE)
     else:
         git("worktree", "add", "--no-track", "-b", branch(name), d, live_branch(), cwd=LIVE)
-    # untracked things the tests and builds expect, borrowed from the live
-    # checkout rather than downloaded again
-    # (esbuild too: without it run.sh stops at its first step, "javascript
-    # parses", in every worktree that did not happen to get a copy)
-    for rel in ("lcars-ui/test/qjs", "lcars-ui/test/esbuild"):
-        src, dst = os.path.join(LIVE, rel), os.path.join(d, rel)
-        if os.path.exists(src) and not os.path.exists(dst):
-            os.symlink(src, dst)
+    borrow_tools(d)
     return d
 
 
 def transcript(sid):
+    """A session's transcript, Claude Code's or agy's (both name theirs by
+    a uuid of their own: one id is never both), or a Hermes session's
+    mirror (its id is no uuid; H.sync brings it up to date), or None."""
+    if H.is_sid(sid):
+        return H.sync(sid, STATE)
     hits = glob.glob(os.path.join(HOME, ".claude/projects/*", sid + ".jsonl"))
-    return hits[0] if hits else None
+    return hits[0] if hits else A.transcript(sid)
+
+
+def harness_of(st):
+    return (st or {}).get("harness") or "claude"
 
 
 def setting(key):
@@ -479,7 +556,8 @@ it is production (lcars-ui/ there is served live, ./lcars there is the running s
 AGENTS.md in your worktree exactly: compile after every edit (make check is the quick check), the web \
 tests, a changelog fragment (changelog.d/{name}-<slug>.md: first line `minor` or `patch`, then the entry's text; never edit CHANGELOG.md or APP_VERSION: the deploy numbers it, never you), TODO.md. Search the code with the fff tools (mcp__fff__grep, find_files, multi_grep; ToolSearch loads \
 them) from your first search on: they are faster than grep and find, and rank recently changed files first. \
-Use Grep/Glob, or grep/find through Bash, only if fff is unavailable or fails. Commit your work on {branch(name)} as you finish each piece; \
+Use Grep/Glob, or grep/find through Bash, only if fff is unavailable or fails. Big installs, venvs, package caches and test copies of apps go on disk under ~/.cache/lcars-scratch/<name>, never \
+in the scratchpad, which is RAM. Commit your work on {branch(name)} as you finish each piece; \
 deploying needs a clean, committed worktree. The first step of any new task is to build on what is live: with \
 commits of your own not yet deployed, `git rebase {live_branch()}` (resolve a conflict yourself); with none and a \
 clean tree, a new order finds your branch moved to {live_branch()} already. Say in your report which it was.
@@ -530,12 +608,35 @@ Reporting to Number One: you have no command to message it, and need none. The l
 started is filed in its room and typed to it, and so is any question on your screen. So whenever \
 you end a turn on its work, make that last message your report, complete on its own: start it with "Report:", then \
 done or not, what changed (files, commits on your branch, and the version: "patch, unnumbered" before a deploy, the number [deploy finished] gives after it), how it was built and tested and the result, and \
-anything you were unsure of or need decided. When you need a decision, end the turn with the question rather than \
+anything you were unsure of or need decided. A report on work that changed code ends with a tour, a section under a line \
+reading "Tour:": the files in reading order, one line each, `path:line - one plain sentence on what changed and why`; \
+the Code view walks it stop by stop. A small change you would rather have the captain approve first goes in a fence opened \
+```suggestion path:lo-hi, holding the lines as they would read: the Code view draws it with Approve, and the tap comes to you as \
+a message; from the captain the same fence, ```suggestion, under a quote of the lines, is the captain's wording: apply either by the usual rules, or say why not. \
+When you need a decision, end the turn with the question rather than \
 waiting in the middle of it. When you are asked for a handover, commit your work in progress (a WIP commit on your branch) \
 first. Then make your last message the handover, written for someone who remembers nothing: the task, what is done, \
 what is left, the state of the build and tests, your branch, and any open questions.
 
-""" + brief_research(name, f"`{LIVE}/scripts/report.py publish FILE --title T`") + (brief_seat(name) if seat_on() else "")
+""" + brief_research(name, f"`{LIVE}/scripts/report.py publish FILE --title T`") + (brief_seat(name) if seat_on() else "") \
+        + (brief_agy(name) if harness_of(st) == "agy" else "")
+
+
+def brief_agy(name):
+    """What is different for a member in the Antigravity CLI: the brief
+    above is the Claude crew's, word for word, so its tool names are
+    Claude Code's (docs/design/crew-harnesses.md)."""
+    return f"""
+
+Your harness: you run in Google's Antigravity CLI (agy), not Claude Code. Where this brief names a Claude Code tool \
+(Bash, Read, Edit, the fff tools, ToolSearch, Skill, Agent, WebSearch), use your own that does the same: \
+run_command, your file viewer and editor, grep and find through the shell, your web tools. CLAUDE.md and \
+CLAUDE.local.md in your worktree are this project's rules for you too: read them before your first change. \
+Your speciality is review by eye and ear: you are natively multimodal. Given a picture, a video or a recording \
+(the media store is {media_root()}; reports are under its reports/ folder), open it with your file viewer so it \
+reaches you whole, and say what you see and hear with timestamps (m:ss), the words on screen and the words spoken \
+as they are, and what is wrong with it, plainly. A secret, the live journal and the scripts that touch \
+production are refused to you by a hook: do not try another way round."""
 
 
 def eta_record_line(st):
@@ -570,12 +671,17 @@ to you hours after it was sent, and several may come together: read them all bef
 
 Heavy jobs: the cores take one heavy run at a time, or two when both can share them and the box has room (the line decides; `{eng} jobs` says "cores 1/2", or "held at 1" and why). Heavy is the full or PERF=0 `lcars-ui/test/run.sh` (and \
 `--changed` when it says it runs the behaviour, keyboard, screens or perf stages), perf.py, buttons.py, qa_chat.py, \
-keyboard.py, dates.sh, architect.py, deckvoice.py, editor.py, classified.py, deckshots.py, deckmem.py, shots.py, \
+keyboard.py, dates.sh, architect.py, deckvoice.py, deckchart.py, editor.py, classified.py, deckshots.py, deckmem.py, shots.py, \
 site/manual/pictures.sh, deck-models/build.sh, and `make lcars-release|lcars-one|lcars-embed|lcars-static`; a hook refuses them bare. Run \
 each as `{eng} job {name} [--label TEXT] -- <the command>`. When nobody waits it runs there and then, as before. \
 When it answers "queued", end your turn at once (one line: what you submitted) and edit nothing until it is back: \
 the seat passes, the job runs once your turn is over, and its result is typed to you as a [job] message that \
-puts you at the head of the seat's line. `{eng} jobs` shows the line; `{eng} job-cancel {name}` takes yours back."""
+puts you at the head of the seat's line. `{eng} jobs` shows the line; `{eng} job-cancel {name}` takes yours back.
+
+The captain's data: your worktree has no journal, so run.sh's checks pass there on synthetic rows, and the deploy's \
+suite is the first to run them on the captain's. Before you ask for a deploy of a page change that reads entries, \
+run `{eng} live-suite {name}` once (`--changed` for its quick stages): a job like any other, the behaviour suite on a \
+copy of the live journal that is deleted when it ends. Never open the live journal yourself."""
 
 
 # The tools a crew session is given (claude --tools), out of the ~30 Claude
@@ -706,7 +812,9 @@ Search files with the fff tools (mcp__fff__grep, find_files, multi_grep), not gr
 CLAUDE.md, the engineers' manual (build, tests, conventions), is not loaded for you: read it when a review needs it.
 - `{n1} crew list` - every engineer, their status, branch and what they are on.
 - `{n1} crew start <name> "<Rank Name>" ["<who they are>"]` - promote a new engineer (a worktree, a session). \
-<name> is a slug, [a-z][a-z0-9-], e.g. "okafor-k3"; a name already used resumes that engineer instead. At most \
+<name> is a slug, [a-z][a-z0-9-], e.g. "okafor-k3"; a name already used resumes that engineer instead. \
+`--harness agy` starts them in Google's Antigravity CLI on Gemini, natively multimodal: theirs are reviews of \
+pictures, audio and video (a short's mp4, its poster), which they see and hear whole; code stays with the Claude crew. At most \
 {NO1_MAX_CREW} engineers may be on duty at once; the script holds the rule. Prefer an idle engineer who already knows \
 the area over a new one. They take turns in one seat (this box has the cores for one at a time; you are outside it, \
 always on): one works while the rest \
@@ -728,7 +836,9 @@ why, and what done looks like (built, tests run, committed, a changelog fragment
 cleared first (kept under its task's name), whether they are idle now or the order waits for the seat; one at work \
 answers that it needs them idle - send it again once they are.
 - `{n1} crew poll <name>` - their status and the latest of their conversation; `crew diff <name>` - their commits, \
-the diff stat and the diff against the live branch; `crew key <name> <1-9|enter|esc>` - answer a question on their \
+the diff stat and the diff against the live branch, which opens your review of that head (a no1_review entry, once a \
+head; the captain's Code view shows what you are reading); `{n1} review <name> good|changes ["<notes>"]` - your \
+verdict, in that row. In an escalate's context, a room or your own answer, name code as `<name>:path:line`: it is a link into their code. `crew key <name> <1-9|enter|esc>` - answer a question on their \
 screen (a permission dialog), when you are sure what the captain would answer; otherwise escalate.
 - `{n1} sync` - your worktree fast-forwarded to the live branch, so the files you read in a review are the live \
 code; run it when an engineer's report reaches you, before you read anything. Every deploy and rollback runs it \
@@ -743,7 +853,8 @@ report ending "[crew] <name> context <n>k, over the handover mark" (over {ENG_CT
 per crossing) means `{n1} crew refresh <name>`: the handover, the clear and the carry-over in one (they commit \
 their work in progress and end the turn with a handover, they are cleared, and the fresh one is typed it back; one \
 out of the seat gets it in their inbox). Asking for a handover, `crew clear` and `crew say` it back by hand still \
-works. Nothing clears them by itself.
+works. Nothing clears them by itself. Your own: only the captain triggers your handover (a [refresh] typed in); \
+never refresh yourself, and a [ctx] note gets a line at most.
 - `{n1} crew stop|dismiss|recall <name>`.
 - `{n1} log "<title>" "<text>"` - an entry in your log (kind no1_log). Log every order you give, every review verdict \
 and why, every deploy and its outcome, and every decision you took for the captain: it is how the captain (and you, \
@@ -984,13 +1095,20 @@ def crew_settings(name):
     # One's and the captain's notes; no engineer has written or used one
     # UserPromptSubmit: when a turn begins, for lcars_seat_turn_seconds
     hooks = {"Stop": hook("turn-ended"), "Notification": hook("attention"), "UserPromptSubmit": hook("turn-began")}
+    # turn-ended runs the repo's stop gate first (stop_gate below), ~7 s
+    # while a /sdlc build is under way: room for it under the hook's limit
+    hooks["Stop"][0]["hooks"][0]["timeout"] = 120
     if seated(name):
         # a heavy command run bare is refused, with the job verb to use
         # (heavy-check; docs/design/job-queue.md, "Enforcement"); never Number
         # One's (no1_settings), nor a scheduled role's claude -p (crew.py's own)
         hooks["PreToolUse"] = [dict(hook("heavy-check")[0], matcher="Bash")]
     # research without a prompt (RESEARCH_TOOLS); the secrets never read
-    return {"hooks": hooks, "autoMemoryEnabled": False,
+    # LCARS_ENG_NAME: the repo's own Stop hook (.claude/hooks/stop-gate.py)
+    # stands down under it, as turn-ended runs that gate itself - one gate
+    # run per Stop, and the seat follows its verdict (docs/design/sdlc-agents.md 9).
+    # Settings' env reaches the session's hooks (tried with claude -p, 2026-11-28).
+    return {"hooks": hooks, "autoMemoryEnabled": False, "env": {"LCARS_ENG_NAME": name},
             "permissions": {"allow": [*research_allow(name), *steward_allow()], "deny": secret_reads()}}
 
 
@@ -1022,6 +1140,10 @@ def tab_path():
     p = run(["mise", "which", "claude"], timeout=15)
     d = os.path.dirname(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip() else ""
     base = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+    # and agy's and Hermes's folders (a tab types `agy` or `hermes`): a unit's PATH may lack them
+    for x in (os.path.dirname(A.AGY_BIN), os.path.dirname(H.HERMES_BIN)):
+        if x not in base.split(":"):
+            base += ":" + x
     return "PATH=" + (d + ":" if d else "") + base
 
 
@@ -1101,6 +1223,20 @@ def prepare(name, inp=None):
     for k in ("title", "who"):
         if persona.get(k):
             st[k] = str(persona[k])[:600]
+    h = persona.get("harness")
+    if h:
+        if h not in harnesses_for(name):
+            fail("a harness is " + " or ".join(harnesses_for(name)) + (", for Number One" if name == NO1 else ""), 2)
+        if h != harness_of(st):
+            # a conversation is one harness's: the old one is kept, the new
+            # harness begins its own; and the model is the old one's names
+            if transcript(st["session"]):
+                st.setdefault("past", []).append({"name": f"on {harness_of(st)}", "session": st["session"],
+                                                  "at": int(time.time())})
+            st["session"] = str(uuid.uuid4())
+            for k in ("model", "effort", "model_pending", "effort_pending", "model_seen", "task", "hermes_title"):
+                st.pop(k, None)
+            st["harness"] = h
     ensure_worktree(name)
     if not st.get("preview"):
         st["preview"] = preview(name)
@@ -1123,6 +1259,12 @@ def cmd_start(name, inp=None):
     if avail is not None and avail < MIN_FREE_MB:
         fail(f"only {avail}MB of memory free (an engineer needs ~{MIN_FREE_MB}MB); relieve someone first", 3)
     pane = new_pane(name)
+    st["started_at"] = int(time.time())  # the reap's idle clock before a transcript (cmd_reap)
+    save(name, st)
+    if harness_of(st) == "agy":
+        return agy_start(name, st, pane)
+    if harness_of(st) == "hermes":
+        return hermes_start(name, st, pane)
     follow_newest(name, st)
     resume = transcript(st["session"]) is not None
     # the brief goes by file: herdr types the command into a shell, and will
@@ -1154,6 +1296,125 @@ def cmd_start(name, inp=None):
     if err and "agent_not_ready" not in err:
         fail("could not start the engineer: " + err)
     return cmd_poll(name, "-1")
+
+
+def agy_denies():
+    """(read, write) paths agy's own deny rules name for an agy member:
+    secret_reads()'s, and the live checkout's files the server and the
+    deploy own written by nobody else (its worktree is its own)."""
+    reads = [r[len("Read(/"):-1].removesuffix("/**") for r in secret_reads()]
+    reads += [os.path.join(A.AGY_HOME, "antigravity-oauth-token"), os.path.join(HOME, ".gemini/config")]
+    return [p for p in reads if "*" not in p], [LIVE]
+
+
+def agy_refused():
+    """The gate's needles (A.gate): every way a shell command names a
+    secret or the live journal, and the scripts that touch production -
+    each with the reason the member reads."""
+    secret = "a secret or the live journal: refused (the crew never reads them)"
+    paths = [*home_forms(".env"), *home_forms(".config/lcars"), *home_forms(".claude/.credentials.json"),
+             *home_forms(".gemini/antigravity-cli/antigravity-oauth-token"), os.path.join(STATE, "no1.env"),
+             os.path.join(LIVE, ".env"), *home_forms("lcars/lcars.db"), *home_forms("lcars/lcars_bkp.db"),
+             os.path.join(LIVE, "lcars.db"), os.path.join(LIVE, "lcars_bkp.db"), *home_forms("lcars-personal.db")]
+    danger = "touches production or swaps the journal: the captain's alone (CLAUDE.local.md)"
+    return [*((p, secret) for p in dict.fromkeys(paths)), *((s, danger) for s in NO1_DANGER_SCRIPTS),
+            ("db-prune.py --apply", danger)]
+
+
+def agy_start(name, st, pane):
+    """cmd_start for an agy member (docs/design/crew-harnesses.md): the
+    brief as an always-on rule and our hooks in the worktree's .agents/
+    (ignored by git), the deny rules and always-proceed in --settings, the
+    research folder and the media store added, the conversation resumed by
+    its id when it has one. The new one's id comes back by SessionStart."""
+    d = wt(name)
+    os.makedirs(os.path.join(d, os.path.dirname(A.RULE)), exist_ok=True)
+    with open(os.path.join(d, A.RULE), "w") as f:
+        f.write(A.rule(brief(name, st)))
+    # agy runs a hook with its own environment: one started outside the
+    # seat (LCARS_ENG_SEAT=0) keeps its hooks outside it too
+    me = ("LCARS_ENG_SEAT=0 " if not seat_on() else "") + f"/usr/bin/python3 {shlex.quote(os.path.abspath(__file__))}"
+    with open(os.path.join(d, A.HOOKS), "w") as f:
+        json.dump(A.hooks(me, name), f, indent=1)
+    os.makedirs(research_dir(name), exist_ok=True)
+    sf = os.path.join(STATE, name + ".settings.json")
+    with open(sf, "w") as f:
+        json.dump(A.settings(*agy_denies(), trusted=[d]), f, indent=1)
+    dirs = [research_dir(name)] + [m for m in (media_root(),) if os.path.isdir(m)]
+    resume = st["session"] if A.transcript(st["session"]) else None
+    args = A.argv(A.slug(model_of(name, st), effort_of(name, st)), resume, dirs, sf)
+    r, err = herdr("agent", "start", agent(name), "--kind", "agy", "--pane", pane,
+                   "--timeout", "60000", "--", *args, timeout=90)
+    if err and "agent_not_ready" not in err:
+        fail("could not start the engineer: " + err)
+    return cmd_poll(name, "-1")
+
+
+def hermes_start(name, st, pane):
+    """cmd_start for Number One in Hermes (docs/design/hermes-harness.md):
+    the profile's TUI on its named session, resumed or made. The brief,
+    the memory, the guard and our hooks are the profile's own, written by
+    no1_hermes_seed.py (re-run it after a change to brief_no1); the model
+    is passed here, as Claude Code's is. The effort is the profile's
+    (`agent.reasoning_effort`): the TUI refuses `--reasoning`. A launch
+    that makes no session (a refused option, a crash) fails with the
+    TUI's own words from the pane, never a silent wait."""
+    if not os.path.isfile(os.path.join(H.HERMES_HOME, "SOUL.md")):
+        fail(f"the Hermes profile {H.PROFILE} is not seeded: run scripts/no1_hermes_seed.py first", 3)
+    title = st.get("hermes_title") or H.TITLE
+    if st.get("hermes_title") != title:
+        st["hermes_title"] = title
+        save(name, st)
+    args = H.argv(model_of(name, st), title)
+    r, err = herdr("agent", "start", agent(name), "--kind", "hermes", "--pane", pane,
+                   "--timeout", "60000", "--", *args, timeout=90)
+    if err and "agent_not_ready" not in err:
+        fail("could not start the engineer: " + err)
+    if not hermes_follow(name, title, wait=HERMES_START_WAIT):
+        fail("Hermes started no session: " + hermes_launch_error(name))
+    hermes_switch(name)  # the effort (and a model -m did not give) on a new session
+    return cmd_poll(name, "-1")
+
+
+# how long a start waits for Hermes to make its named session in state.db
+# (it does so at the TUI's start, before any message: seconds)
+HERMES_START_WAIT = 20
+
+
+def hermes_launch_error(name):
+    """The TUI's error from the pane, for a start that made no session: the
+    last line that reads like one (hermes prints the refusal and exits to
+    the shell), else the screen's last line, else a plain note."""
+    try:
+        lines = [l.strip() for l in run([HERDR, "agent", "read", agent(name), "--source", "visible",
+                                         "--lines", "40"], timeout=15).stdout.splitlines() if l.strip()]
+    except (OSError, subprocess.SubprocessError):
+        lines = []
+    for l in reversed(lines):
+        if re.search(r"(?i)\b(error|unsupported|unknown|invalid|no session|traceback|not found)\b", l):
+            return l[:300]
+    return lines[-1][:300] if lines else "nothing on the pane"
+
+
+def hermes_follow(name, title, wait=10):
+    """The session id behind the named session, recorded once Hermes has
+    made it (at its start, before any message); the one recorded before
+    kept in `past` when it has a conversation."""
+    for i in range(max(1, int(wait * 2))):
+        sid = H.by_title(title)
+        if sid:
+            st = load(name) or {}
+            old = st.get("session")
+            if sid != old:
+                if old and H.is_sid(old) and old not in H.lineage(sid) and transcript(old):
+                    st.setdefault("past", []).append({"name": "earlier conversation", "session": old,
+                                                      "at": int(time.time())})
+                st["session"] = sid
+                save(name, st)
+            return sid
+        if i + 1 < wait * 2:
+            time.sleep(0.5)
+    return None
 
 
 def old_task_label(name):
@@ -1283,6 +1544,11 @@ def cmd_say(name, fresh=False, as_json=False, thread=None):
             fail("the engineer is at work; a fresh order needs them idle", 3)
         code, res = clear_session(name, old_task_label(name))
         cleared = code == 0 and res.get("cleared", False)
+        why_not = res.get("error") or "no new session seen"
+        if not cleared and not res.get("clean", True):
+            # typed now it would join the unsent /clear, or go to a dialog
+            fail(f"not delivered: the conversation was not cleared ({why_not}), and its input box is "
+                 f"not empty to type into; nothing was typed", 1, cleared=False)
         info = agent_info(name) or info
     if name != NO1 and seat_status(info) == "idle":
         sync_to_base(name)
@@ -1312,7 +1578,7 @@ def cmd_say(name, fresh=False, as_json=False, thread=None):
     if fresh:
         res["cleared"] = cleared
         if not cleared:
-            res["warning"] = "the conversation was not cleared; the order went into the old one"
+            res["warning"] = f"the conversation was not cleared ({why_not}); the order went into the old one"
     out(res)
 
 
@@ -1356,6 +1622,7 @@ def sync_to_base(name):
     try:
         if not os.path.isdir(d) or git("rev-parse", "--abbrev-ref", "HEAD", cwd=d) != branch(name):
             return "not on its branch"
+        borrow_tools(d)  # ignored by git, so the clean check below is unmoved
         if git("status", "--porcelain", cwd=d):
             return "dirty"
         base = live_branch()
@@ -1381,12 +1648,26 @@ def submit_if_left(name, text):
 def input_box(name):
     """What is typed in the engineer's input box: the lines between the
     screen's last two horizontal rules. (A sent message is also echoed as
-    `❯ text` above them, so the scrollback must not be searched.)"""
+    `❯ text` above them, so the scrollback must not be searched.) Hermes's
+    TUI has no rules round it: its box is the screen's last `<profile> ❯`
+    line."""
     lines = run([HERDR, "agent", "read", agent(name), "--source", "visible", "--lines", "40"], timeout=15).stdout.splitlines()
+    if harness_of(load(name)) == "hermes":
+        return hermes_box(lines)
     rules = [i for i, l in enumerate(lines) if l.strip().startswith("────")]
     if len(rules) < 2:
         return ""
     return "\n".join(lines[rules[-2] + 1:rules[-1]])
+
+
+def hermes_box(lines):
+    """What sits in Hermes's input box, from the screen's lines: the text
+    after the prompt on its last `<profile> ❯` line ("" when none)."""
+    for line in reversed(lines):
+        m = re.match(r"^\s*" + re.escape(H.PROFILE) + r" ❯ ?(.*)$", line)
+        if m:
+            return m.group(1).rstrip()
+    return ""
 
 
 def cmd_key(name, key):
@@ -1402,11 +1683,24 @@ def clip(s, n=TEXT_MAX):
     return s if len(s) <= n else s[:n] + " …"
 
 
+def tool_edit_path(name, i):
+    """The path an edit's chip gives Follow (`p`, code-pairing.md 2.3): the
+    file as the Code view names it, relative to the worktree. None for a
+    file outside the worktrees, and for one the view refuses, which it would
+    only go to and be told no."""
+    f = i.get("file_path")
+    if name not in ("Edit", "MultiEdit", "Write", "NotebookEdit") or not isinstance(f, str) or not f.startswith(ROOT + "/"):
+        return None
+    rel = f[len(ROOT) + 1:].partition("/")[2]
+    return rel if rel and not code_refused(rel) else None
+
+
 def tool_line(b):
     """A tool call's chip (`t`), and for the thread's status line, which
     words it for a person ("reading index.html…", engToolWords), its name
     (`n`) and the one argument that says what it is about (`a`): a Bash
-    call's description, a search's pattern, an edit's file."""
+    call's description, a search's pattern, an edit's file. An edit's has
+    `p` too, which says only where to look: what landed is git's."""
     i = b.get("input") or {}
     name = b.get("name") or "tool"
     what = i.get("command") or i.get("file_path") or i.get("pattern") or i.get("url") or i.get("description") or ""
@@ -1420,6 +1714,9 @@ def tool_line(b):
     arg = str(arg or "").strip()
     if arg:
         ev["a"] = os.path.basename(arg) if i.get("file_path") and arg == i.get("file_path") else arg.splitlines()[0][:80]
+    p = tool_edit_path(name, i)
+    if p:
+        ev["p"] = p
     return ev
 
 
@@ -1457,7 +1754,7 @@ def chat_text(t):
 #   no1      Number One's order to an engineer ("[No.1] ...")
 #   ship     the ship's own line: SHIP_TAGS, and "[from <who>]" (a yield's
 #            hand-on from another engineer)
-SHIP_TAGS = ("crew", "deploy finished", "deploy failed", "rollback", "job", "seat", "refresh")
+SHIP_TAGS = ("crew", "deploy finished", "deploy failed", "rollback", "job", "seat", "refresh", "ctx")
 FROM_LEAD_RE = re.compile(r"^(?:\(held since [^)\n]*\) )?\[([^\]\n]{1,60})\]")
 # the engineer a [crew] or [deploy ...] line to Number One is about
 # (only as those to Number One write it: "name: ...", "name (title) ...",
@@ -1586,7 +1883,9 @@ def events_of(line, key=None, n=TEXT_MAX):
         o = json.loads(line)
     except ValueError:
         return []
-    if o.get("isSidechain") or o.get("isMeta") or o.get("type") not in ("user", "assistant"):
+    if isinstance(o, dict) and "step_index" in o:  # an agy member's step
+        o = A.as_claude(o) or {}
+    if not isinstance(o, dict) or o.get("isSidechain") or o.get("isMeta") or o.get("type") not in ("user", "assistant"):
         return []
     c = (o.get("message") or {}).get("content")
     ev = []
@@ -1618,15 +1917,25 @@ def events_of(line, key=None, n=TEXT_MAX):
     return ev
 
 
-def git_info(name):
+def git_info(name, rev=False):
+    """`rev`: for the poll, code_rev's mark too (the Code view's clock, design
+    1.5). Not the list's: its row per engineer has no view waiting on it."""
     d = wt(name)
     if not os.path.isdir(d):
         return {}
     lb = live_branch()
     ahead = run(["git", "rev-list", "--count", f"{lb}..{branch(name)}"], cwd=LIVE).stdout.strip()
-    dirty = run(["git", "status", "--porcelain"], cwd=d).stdout.count("\n")
+    # --no-optional-locks: a plain status refreshes the index and can hold
+    # index.lock at the moment the engineer commits; this runs every 1.5 s
+    dirty = run(["git", "--no-optional-locks", "status", "--porcelain"], cwd=d).stdout.count("\n")
     last = run(["git", "log", "-1", "--format=%s", branch(name)], cwd=LIVE).stdout.strip()
-    return {"branch": branch(name), "base": lb, "ahead": int(ahead or 0), "dirty": dirty, "last": last}
+    res = {"branch": branch(name), "base": lb, "ahead": int(ahead or 0), "dirty": dirty, "last": last}
+    if rev:
+        # a mark that fails is no mark, never a poll that fails: the thread
+        # matters more than the view, and a rebase leaves HEAD odd for a moment
+        with contextlib.suppress(RuntimeError, OSError, subprocess.SubprocessError, SystemExit):
+            res["rev"] = code_rev(d)[0]
+    return res
 
 
 def follow_session(name, st, info):
@@ -1647,7 +1956,8 @@ def follow_newest(name, st):
     may never report (follow_session), so the next start would resume the
     old one again. Their worktree is theirs alone, so every top-level
     transcript there is theirs; one with no message of the captain's or
-    theirs yet (a question answered, nothing said) is no conversation."""
+    theirs yet (a question answered, nothing said) is no conversation.
+    (Claude Code's alone: an agy member's id comes by its SessionStart.)"""
     cur = transcript(st["session"])
     d = os.path.dirname(cur) if cur else \
         os.path.join(HOME, ".claude/projects", re.sub(r"[^A-Za-z0-9]", "-", wt(name)))
@@ -1714,6 +2024,7 @@ def cmd_retitle_wait(name, token):
         if not info:
             return  # off duty: the next start names it (session_name)
         if info.get("agent_status") not in ("working", "blocked"):
+            settle(name, st)  # okafor-c30's /rename of 10-29, run as /auto-mode-setup
             cmd = "/rename " + session_name(name, st)
             _, err = herdr("agent", "prompt", agent(name), cmd, timeout=30)
             if not err:
@@ -1945,28 +2256,32 @@ def clear_session(name, label):
     if info.get("agent_status") == "blocked":
         return 3, {"error": "the engineer is waiting on a question on their screen"}
     st = load(name) or {}
+    if harness_of(st) == "agy":
+        return agy_clear(name, st, label)
+    if harness_of(st) == "hermes":
+        return hermes_clear(name, st, label)
     old = st.get("session")
     cmd = "/clear" + (" " + label if label else "")
-    t0 = time.time()
-    _, err = herdr("agent", "prompt", agent(name), cmd, timeout=30)
-    if err:
-        return 1, {"error": "not delivered: " + err}
-    submit_if_left(name, cmd)
-    for _ in range(10):
-        time.sleep(1)
-        follow_session(name, st, agent_info(name))
-        if st.get("session") != old:
+    why, clean = None, True
+    # a second try only after another command ran in its place, its dialog
+    # dismissed (clear_why): the race is the moment typed, not the session
+    for _ in range(2):
+        settle(name, st)
+        t0 = time.time()
+        _, err = herdr("agent", "prompt", agent(name), cmd, timeout=30)
+        if err:
+            return 1, {"error": "not delivered: " + err}
+        submit_if_left(name, cmd)
+        if clear_seen(name, st, old, t0):
+            break
+        why, clean, again = clear_why(name, cmd, t0)
+        if not again:
             break
     if st.get("session") == old:
-        # herdr does not always hear of the new session (its SessionStart
-        # hook is not run for a /clear); the new transcript is the one begun
-        # beside the old since the /clear was typed
-        prev = transcript(old) if old else None
-        fresh = [f for f in glob.glob(os.path.join(os.path.dirname(prev), "*.jsonl"))
-                 if f != prev and os.path.getctime(f) >= t0 - 1] if prev else []
-        if fresh:
-            st["session"] = os.path.basename(max(fresh, key=os.path.getctime))[:-6]
-            save(name, st)
+        # never "ok" with nothing changed and no word of why (okafor-c30,
+        # 2026-11-01: three clears answered {"cleared": false} and no more)
+        return 1, {"ok": False, "cleared": False, "session": old, "clean": clean,
+                   "error": "not cleared: " + (why or "no new session seen")}
     if old and st.get("session") != old:
         st.setdefault("past", []).append({"name": label or "untitled", "session": old, "at": int(time.time())})
         # a fresh conversation has no task yet; they retitle it when it gets one
@@ -1976,7 +2291,183 @@ def clear_session(name, label):
         if st.get("eta_done"):
             st["eta_done"][-1]["sealed"] = True
         save(name, st)
-    return 0, {"ok": True, "session": st.get("session"), "cleared": st.get("session") != old}
+    return 0, {"ok": True, "session": st.get("session"), "cleared": True}
+
+
+def agy_clear(name, st, label):
+    """A clear for an agy member, which has no /clear: the session is
+    restarted (model_restart's way, under the seat's lock) with no
+    conversation to resume, and the new one's id comes back by its
+    SessionStart hook. The old one is kept in `past` under the label."""
+    old = st.get("session")
+    if seat_status(agent_info(name)) != "idle":
+        return 3, {"error": "the engineer is at work; a clear needs them idle"}
+    if transcript(old or ""):
+        st.setdefault("past", []).append({"name": label or "untitled", "session": old, "at": int(time.time())})
+    st["session"] = str(uuid.uuid4())  # no transcript: the start begins a new conversation
+    st.pop("task", None)
+    st.pop("retitle", None)
+    if st.get("eta_done"):
+        st["eta_done"][-1]["sealed"] = True
+    save(name, st)
+    err = model_restart(name)
+    if err:
+        return 1, {"ok": False, "cleared": False, "session": old, "clean": True, "error": "not cleared: " + err}
+    for _ in range(30):  # its SessionStart names the new conversation
+        if (load(name) or {}).get("session") != st["session"]:
+            break
+        time.sleep(1)
+    return 0, {"ok": True, "session": (load(name) or st).get("session"), "cleared": True}
+
+
+def hermes_clear(name, st, label):
+    """A clear for Number One in Hermes: a new named session (the next
+    title: H.next_title), started in place of the old - the refresh's
+    clear, after the handover is written. The old session stays in the
+    profile, searchable by Hermes's session search, and in `past` under
+    the label.
+
+    By session_restart, never model_restart: a new title needs a new
+    process, and model_restart's is an in-place switch here (hermes_switch),
+    which starts nothing (0.368.5 to 0.379.0: every clear failed, and left
+    the uuid below recorded). The start gives the session the recorded
+    model and effort. While that uuid is recorded no hook of the running
+    session counts (hermes_ours) and nothing can read it, so a clear that
+    made no session puts the old id and title back (hermes_clear_undo), and
+    only one that did touches `past`, the task and the record."""
+    old, old_title = st.get("session"), st.get("hermes_title") or H.TITLE
+    if seat_status(agent_info(name)) != "idle":
+        return 3, {"error": "the engineer is at work; a clear needs them idle"}
+    title = base = H.next_title(st.get("hermes_title"))
+    n = 2
+    while H.by_title(title):
+        title, n = f"{base}-{n}", n + 1
+    st["hermes_title"] = title
+    st["session"] = str(uuid.uuid4())  # no session yet: hermes_start records the new one
+    save(name, st)
+    err = session_restart(name)
+    st = load(name) or st
+    sid = st.get("session")
+    if not H.is_sid(sid):
+        return hermes_clear_undo(name, st, old, old_title, err or f"no session titled {title} was seen")
+    if old and transcript(old):
+        st.setdefault("past", []).append({"name": label or "untitled", "session": old, "at": int(time.time())})
+    st.pop("task", None)
+    st.pop("retitle", None)
+    if st.get("eta_done"):
+        st["eta_done"][-1]["sealed"] = True
+    save(name, st)
+    # a new session up and an error all the same: the start's last steps
+    return 0, {"ok": True, "session": sid, "cleared": True, **({"note": err} if err else {})}
+
+
+def hermes_clear_undo(name, st, old, old_title, why):
+    """A Hermes clear that made no session: the old id and title recorded
+    again, and, unless it was refused before anything closed ("not idle"),
+    the old session started again by its title, for Number One is never
+    left off duty by a clear. hermes_clear's answer."""
+    st["session"], st["hermes_title"] = old, old_title
+    save(name, st)
+    again = "" if why == "not idle" else seat_reopen(name)
+    if again:
+        why += "; the old session did not start again: " + again
+    return 1, {"ok": False, "cleared": False, "session": old, "clean": True, "error": "not cleared: " + why}
+
+
+# A slash command typed into Claude Code as a turn ends can be misread: on
+# 2026-11-01 okafor-c30's "/clear <task>", typed 2 s after their turn's last
+# write, was run as /auto-mode-setup (its history says so), whose dialog
+# then took every key typed after it - a --fresh order and two more clears
+# - and nothing reached the transcript; their /rename of 10-29, typed the
+# second their turn ended, went the same way (15 such in the history since
+# September). So it is typed only once the session has written nothing for
+# SLASH_SETTLE_S, waiting at most SLASH_SETTLE_MAX_S.
+SLASH_SETTLE_S = 3
+SLASH_SETTLE_MAX_S = 20
+CLAUDE_HISTORY = os.environ.get("LCARS_CLAUDE_HISTORY") or os.path.join(HOME, ".claude/history.jsonl")
+CLAUDE_HISTORY_TAIL = 256 << 10
+
+
+def settle(name, st):
+    """Waits until the engineer's transcript has been still SLASH_SETTLE_S
+    (the turn's end written in full), or SLASH_SETTLE_MAX_S has passed."""
+    path = transcript(st["session"]) if st.get("session") else None
+    end = time.time() + SLASH_SETTLE_MAX_S
+    while path and time.time() < end:
+        try:
+            quiet = time.time() - os.path.getmtime(path)
+        except OSError:
+            return
+        if quiet >= SLASH_SETTLE_S:
+            return
+        time.sleep(min(SLASH_SETTLE_S - quiet, max(end - time.time(), 0)) + 0.1)
+
+
+def clear_seen(name, st, old, t0):
+    """Whether the /clear typed at t0 moved the engineer to a new session
+    (set in st if so), within ten seconds."""
+    for _ in range(10):
+        time.sleep(1)
+        follow_session(name, st, agent_info(name))
+        if st.get("session") != old:
+            return True
+    # herdr does not always hear of the new session (its SessionStart
+    # hook is not run for a /clear); the new transcript is the one begun
+    # beside the old since the /clear was typed
+    prev = transcript(old) if old else None
+    fresh = [f for f in glob.glob(os.path.join(os.path.dirname(prev), "*.jsonl"))
+             if f != prev and os.path.getctime(f) >= t0 - 1] if prev else []
+    if fresh:
+        st["session"] = os.path.basename(max(fresh, key=os.path.getctime))[:-6]
+        save(name, st)
+        return True
+    return False
+
+
+def typed_since(name, t0):
+    """What Claude Code took from the engineer's input box since t0, oldest
+    first: its own history (every prompt and slash command it ran, with
+    the folder and the time in ms), the file's last CLAUDE_HISTORY_TAIL."""
+    try:
+        with open(CLAUDE_HISTORY, "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - CLAUDE_HISTORY_TAIL))
+            lines = f.read().decode(errors="replace").splitlines()
+    except OSError:
+        return []
+    got, here = [], wt(name)
+    for ln in lines:
+        try:
+            j = json.loads(ln)
+        except ValueError:
+            continue  # the first, cut by the seek
+        if isinstance(j, dict) and j.get("project") == here and (j.get("timestamp") or 0) >= (t0 - 1) * 1000:
+            got.append(str(j.get("display") or ""))
+    return got
+
+
+def box_empty(name):
+    return not input_box(name).replace("❯", "").replace("\xa0", " ").strip()
+
+
+def clear_why(name, cmd, t0):
+    """Why the /clear typed at t0 made no new session: (the reason, whether
+    the input box is empty to type into, whether to try once more). Another
+    command run in its place has its dialog dismissed (Escape) first."""
+    ran = [d.split()[0] for d in typed_since(name, t0) if d.startswith("/")]
+    other = [c for c in ran if c != "/clear"]
+    if other:
+        herdr("agent", "send-keys", agent(name), "esc", timeout=15)
+        time.sleep(1)
+        clean = box_empty(name)
+        return (f"Claude Code ran {other[0]} in place of the /clear (typed as the turn ended)"
+                + ("; its dialog dismissed" if clean else "; its screen would not clear"), clean, clean)
+    if "/clear" in ran:
+        return "the /clear ran, but no new session was seen", True, False
+    if cmd.splitlines()[0][:30] in input_box(name):
+        return "the /clear sits unsent in the input box", False, False
+    clean = box_empty(name)
+    return ("Claude Code took nothing from the input box" + ("" if clean else ", and something is on its screen"),
+            clean, False)
 
 
 def poll_take(taken, used, evs):
@@ -2072,7 +2563,10 @@ def cmd_poll(name, off="-1", before=None, past=None, thread=None):
     st = load(name)
     if not st:
         fail("no such engineer", 2)
-    if past and past not in {p.get("session") for p in st.get("past", [])}:
+    # a researcher's session (one of Number One's delegate_task children,
+    # H.researcher: named by a delegation's record) is read the same way
+    rdeleg, rtask = H.researcher(past, STATE) if past and name == NO1 else (None, None)
+    if past and not rtask and past not in {p.get("session") for p in st.get("past", [])}:
         fail("not one of their earlier conversations", 2)
     if thread:
         if name != NO1:
@@ -2085,8 +2579,9 @@ def cmd_poll(name, off="-1", before=None, past=None, thread=None):
     follow_session(name, st, info)
     res = {"name": name, "title": st.get("title", ""), "who": st.get("who", ""), "task": st.get("task", ""), "status": info.get("agent_status", "unknown") if info else "off",
            "session": st["session"], "past": st.get("past", []), "viewing": past or "",
-           "git": git_info(name), "deploy": deploy_state(), "preview": preview_of(st, name),
-           "ctx": ctx_of(st), **model_fields(name, st), **eta_fields(st)}
+           "git": git_info(name, rev=True), "deploy": deploy_state(), "preview": preview_of(st, name),
+           "ctx": ctx_of(st), **no1_gauge(name, st), **model_fields(name, st), **eta_fields(st),
+           **pin_fields(name, st), **ask_fields(name, st, info)}
     if not info and seated(name):
         s = seat_read_quiet()
         if s:
@@ -2120,17 +2615,46 @@ def cmd_poll(name, off="-1", before=None, past=None, thread=None):
             # the tail: the last page, up to the last whole line
             nxt = last_line_end(path, size)
             events, first = poll_back(path, nxt)
-        if name == NO1 and events:
+        if name == NO1 and events and not rtask:
             # the thread in force where the chunk starts: its first byte is
             # `first` going back, the offset asked going forward
             at = first if 0 <= b <= size or not 0 <= o <= size else o
             events = room_marks(events, room_at(path, at))[0]
             if thread:
                 events = [e for e in events if e["room"] == thread]
+    if rtask:
+        res["researcher"] = dict(rtask, deleg=rdeleg["id"], dstate=rdeleg.get("state", ""))
+    elif name == NO1 and harness_of(st) == "hermes":
+        res["delegs"] = H.delegations(past or st["session"], STATE)
+        deleg_mark(events, res["delegs"])
+        # the reply being streamed, before its row: the page says its first
+        # sentence early (voice-live-narration.md, section 11)
+        lv = None if past else H.live(st["session"], STATE)
+        if lv:
+            res["live"] = lv
     # the server's clock, which events' `at` is measured against: the
     # phone's own may be minutes out
     res["events"], res["next"], res["first"], res["now"] = events, nxt, first, round(time.time(), 1)
     out(res)
+
+
+def deleg_mark(events, delegs):
+    """Each delegate_task call's chip (tool_line's "Agent") given its
+    delegation (`d`), where the console draws the researchers' card: the
+    call's row by its time (the line's `at`, as the mirror wrote it) and its
+    place among the row's delegate_task calls, so a mirror written before
+    the researchers were shown is marked as well as a new one."""
+    if not delegs:
+        return
+    nth, line = 0, None
+    for e in events:
+        if e.get("r") != "tool" or e.get("n") != "Agent" or "at" not in e:
+            continue
+        k = e.get("k", "").rsplit(":", 1)[0]
+        nth, line = (nth + 1, line) if k == line else (0, k)
+        d = next((d for d in delegs if d.get("nth") == nth and abs((d.get("at") or 0) - e["at"]) < 0.06), None)
+        if d:
+            e["d"] = d["id"]
 
 
 def img_cache_prune(d, now):
@@ -2231,6 +2755,9 @@ def engineer_tab(name):
 
 
 def cmd_stop(name):
+    # the pin first: left on, the next move would start them again, and a
+    # stop would last five minutes (pins_wake)
+    unpinned = pin_clear(name, "stopped")
     tab = engineer_tab(name)
     if tab:
         _, err = herdr("tab", "close", tab, timeout=15)
@@ -2238,7 +2765,7 @@ def cmd_stop(name):
             fail("could not close their tab: " + err)
     if seated(name):
         seat_move_later()
-    out({"ok": True})
+    out({"ok": True, **({"unpinned": True} if unpinned else {})})
 
 
 # An engineer idle this long is stopped (scripts/lcars-eng-reap.timer runs
@@ -2246,6 +2773,7 @@ def cmd_stop(name):
 # and one idle in the seat keeps the queue's next from starting. Nothing is lost - the conversation, worktree and branch stay,
 # and the next message from the deck starts them again, resuming it.
 IDLE_MINUTES = int(os.environ.get("LCARS_ENG_IDLE_MIN") or 20)
+REAP_SEAT_WAIT = 120  # s; a start is up to 240, and the timer comes every 300
 
 
 def cmd_reap():
@@ -2286,8 +2814,15 @@ def cmd_reap():
             continue
         st = load(n) or {}
         follow_session(n, st, info)
+        if st.get("pinned"):
+            kept.append(n)
+            continue
         path = transcript(st.get("session", ""))
-        last = os.path.getmtime(path) if path else 0
+        # no transcript yet is a conversation just begun, not an idle one:
+        # agy writes its file at the first step, where Claude Code writes
+        # its at the start (11-28: an agy member stopped 2 minutes after
+        # its start, its fresh order never read)
+        last = os.path.getmtime(path) if path else st.get("started_at") or 0
         if last and time.time() - last < IDLE_MINUTES * 60:
             kept.append(n)
             continue
@@ -2321,12 +2856,18 @@ def cmd_reap():
     woke = False
     if seat_on() and (load(NO1) or {}) and not load(NO1).get("dismissed") and not agent_info(NO1):
         woke = no1_wake()
+    pins_wake()  # as seat_move does; here too for a box with no seat
     seat = seat_s = None
     if seat_on():
         try:
-            moved, s = seat_move()
+            moved, s = seat_move(wait=REAP_SEAT_WAIT)
             seat_s = s
             seat = dict(seat_brief(s), moved=[list(a) for a in moved])
+        except SeatBusy as e:
+            # a mover wedged must not take every reap after it with it: the
+            # rest of the reap runs, and the next one tries the seat again
+            print(f"seat busy, skipped ({e})", file=sys.stderr)
+            seat = {"skipped": "seat busy"}
         except Exception as e:  # noqa: BLE001 - the journal down, the entry broken: said, retried next time
             seat = {"error": str(e)[:300]}
         try:
@@ -2438,6 +2979,16 @@ def live_sessions():
         except OSError:
             continue   # exited meanwhile, or not ours to read
         seen = [cmd, cwd]
+        # what it runs and has mapped: a program started from a scratch by
+        # a relative path, or one with its libraries there (a venv's .so
+        # files), names it in neither its command line nor its open files,
+        # and a big scratch goes after two hours (SCRATCH_BIG_H), not a day
+        try:
+            seen.append(os.readlink(d + "/exe"))
+            with open(d + "/maps", errors="replace") as f:
+                seen += [ln for ln in f if CLAUDE_TMP in ln]
+        except OSError:
+            pass
         try:
             with open(d + "/environ", "rb") as f:
                 for v in f.read().decode(errors="replace").split("\0"):
@@ -2579,6 +3130,17 @@ def tree_bytes(path):
 # it is always on.
 SCRATCH_IDLE_H = float(os.environ.get("LCARS_SCRATCH_IDLE_H") or 24)
 SCRATCH_NOTE = "MOVED.txt"
+# A big scratch does not wait for those hours (2026-11-05: a 585MB scratch
+# Hermes install in an idle engineer's scratchpad had swap at 95%, with 24
+# hours to go). One of SCRATCH_BIG_MB or more goes once untouched for
+# SCRATCH_BIG_H, ended or current, by every rule above: only the wait is
+# shorter. Housekeeping lowers the size to SCRATCH_PRESSED_MB when swap or
+# /tmp is past its threshold (reap_scratch's big_mb). Two hours is the
+# Remotion rule's reasoning too: twice a job's longest run, and a job or a
+# process still using a scratch keeps it anyway.
+SCRATCH_BIG_H = float(os.environ.get("LCARS_SCRATCH_BIG_H") or 2)
+SCRATCH_BIG_MB = float(os.environ.get("LCARS_SCRATCH_BIG_MB") or 200)
+SCRATCH_PRESSED_MB = float(os.environ.get("LCARS_SCRATCH_PRESSED_MB") or 100)
 REGEN_EXT = {
     "png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "tif", "tiff", "ico", "ktx2", "basis", "glb", "gltf", "hdr",
     "exr", "mp4", "webm", "mov", "mkv", "mp3", "wav", "ogg", "opus", "m4a", "flac", "woff", "woff2", "ttf", "otf",
@@ -2644,14 +3206,17 @@ def salvage(d, dest, dry, moved):
     return freed
 
 
-def reap_scratch(now=None, dry=False, moved=None, why=None, sizes=None):
+def reap_scratch(now=None, dry=False, moved=None, why=None, sizes=None, big_mb=None):
     """Take ended sessions' scratch under CLAUDE_TMP, and idle engineers'
     (salvage: the regenerable deleted, the rest moved to research);
     ([slug/id], bytes off the tmpfs). `dry`: what would go, with nothing
     touched (housekeeping.py, `scratch`). `moved` gets (from, to, bytes)
     for each file moved; `why`, slug/id -> the reason for every session
-    directory looked at; `sizes`, slug/id -> the bytes taken from each."""
+    directory looked at; `sizes`, slug/id -> the bytes taken from each.
+    `big_mb`: the size that goes after SCRATCH_BIG_H, SCRATCH_BIG_MB unless
+    housekeeping is short of room."""
     now = now or time.time()
+    big = (SCRATCH_BIG_MB if big_mb is None else big_mb) * 2**20
     moved = [] if moved is None else moved
     why = {} if why is None else why
     sizes = {} if sizes is None else sizes
@@ -2720,7 +3285,8 @@ def reap_scratch(now=None, dry=False, moved=None, why=None, sizes=None):
                 why[key] = "kept: Number One's"
                 continue
             limit = SCRATCH_IDLE_H if sid in idle else SCRATCH_KEEP_H
-            if age < limit:
+            early = SCRATCH_BIG_H <= age < limit and tree_bytes(d) >= big
+            if age < limit and not early:
                 why[key] = f"kept: {'current' if sid in idle else 'ended'}, written {age:.0f}h ago (under {limit:g}h)"
                 continue
             dest = os.path.join(research_dir(scratch_owner(slug)), f"scratch-{day}", sid)
@@ -2733,7 +3299,7 @@ def reap_scratch(now=None, dry=False, moved=None, why=None, sizes=None):
                 if not size:
                     why[key] = "kept: current, nothing left to take"
                     continue
-                why[key] = f"taken: {idle[sid]}'s current session, idle {age:.0f}h"
+                why[key] = f"taken: {idle[sid]}'s current session, idle {age:.0f}h{', big, so early' if early else ''}"
                 if not dry:
                     note = os.path.join(d, "scratchpad", SCRATCH_NOTE)
                     try:
@@ -2745,7 +3311,7 @@ def reap_scratch(now=None, dry=False, moved=None, why=None, sizes=None):
                     except OSError:
                         pass
             else:
-                why[key] = f"taken: ended, written {age:.0f}h ago"
+                why[key] = f"taken: ended, written {age:.0f}h ago{', big, so early' if early else ''}"
                 if not dry:
                     try:
                         os.rmdir(d)   # salvage emptied it, but for a file it could not move
@@ -2794,8 +3360,8 @@ def cmd_scratch(flag=""):
 TEST_TMP_ROOTS = [tempfile.gettempdir(), os.path.join(HOME, ".cache")]
 TEST_TMP_KEEP_H = float(os.environ.get("LCARS_TEST_TMP_KEEP_H") or 24)
 TEST_TMP_RE = re.compile(
-    r"(lcars-(perf-base|seat-test|model-test|logins|metrics|caldav|framing|uigzip|transcribe|say|api|config|onebin|measure|back|btn|editor|dbswap"
-    r"|qachat|off|upd|rec|media|media-chat|reports|prune|dedupe|demo|features|architect|kinds|conncap|classified|quick|theme|publish|film)-|lcars-run\.|(brief|crew|crew-notes|ctx|no1-inbox|no1|queue|reap|deploy-suite|prune|merge|export|jobs|guard|housekeeping|version-stamp|release|webapp|gen)-test-|no1-refresh-|no1-threads-"
+    r"(lcars-(perf-base|seat-test|model-test|logins|metrics|caldav|framing|uigzip|transcribe|say|api|tags|config|onebin|measure|back|btn|editor|dbswap"
+    r"|qachat|embed|off|upd|rec|media|media-chat|reports|prune|dedupe|demo|features|architect|kinds|conncap|classified|quick|titler|theme|publish|film|deckopen|code|code-ui|mcp|frontdoor)-|lcars-run\.|(brief|crew|crew-notes|ctx|no1-inbox|no1|queue|reap|deploy-suite|prune|merge|export|jobs|guard|housekeeping|version-stamp|release|webapp|gen|engmain|code|growth)-test-|no1-refresh-|no1-threads-"
     r"|playwright-artifacts-|playwright_(chromium|webkit)dev_profile-)[A-Za-z0-9_]+")
 RUN_SH_OUTPUTS = {"deck", "behaviour", "keyboard", "qjs.out", "kb.out"}
 # Remotion's scratch (video/explainer: render.sh, stills.mjs, the studio):
@@ -2872,7 +3438,9 @@ def reap_test_tmp(now=None, dry=False):
                 continue
             gone.append(d)
             freed += size
-    return gone, freed
+    # and a killed run's copy of the live journal (live_copy), whatever its age
+    lc, lc_bytes = reap_live_copies(dry)
+    return gone + lc, freed + lc_bytes
 
 
 
@@ -2963,7 +3531,30 @@ def answer_notes(content):
     return clip(head, 4000) + ("\n\n" + clip(rest, 600) if rest else "")
 
 
-def no1_answers():
+# Open questions' hold: the page keeps an answer ten seconds for Undo and then
+# asks for it to be told (cmd_answered). The reap is the net under that, for a
+# page closed in the hold, a tick from Reminders or a device without the
+# engineer key, so it leaves a row written this recently alone: it must not
+# tell an answer the captain can still take back.
+NO1_ANSWER_HOLD = 30
+# How long a told answer waits for the end of Number One's turn before it is
+# typed anyway: a status stuck at working must not hold the captain's word.
+NO1_ANSWER_BUSY_CAP = 900
+NO1_ANSWER_TEXT = "[captain] ticked off your question #"
+NO1_ANSWERED_WAIT = 4
+NO1_HELD = os.path.join(STATE, "no1-answer-held")  # one waits out a turn: flush at its end
+
+
+def answer_head(content):
+    """What says this answer from another on the same row: its Answer block,
+    hashed, or "" for a row with none (a plain tick)."""
+    c = (content or "").strip()
+    if not c.startswith("Answer (captain"):
+        return ""
+    return hashlib.sha1(c.partition("\n\n")[0].encode()).hexdigest()[:16]
+
+
+def no1_answers(only=None):
     """Number One's questions are reminders (kind task_no1, no1.py escalate),
     and the captain answers one by ticking it off, in Reminders, the console
     or the deck. Each one newly done is typed into Number One's session as
@@ -2971,8 +3562,13 @@ def no1_answers():
     phone lands. Run by reap (every five minutes) on production, which holds
     the database: read-only, a moment's shared lock, and closed again, so no
     writer is ever held up. A reminder reopened and ticked again is told
-    again. The note goes through Number One's inbox, so one it is not on
-    duty for waits there. Returns the ids told."""
+    again, and so is one reopened and answered differently between two runs,
+    which never showed here as not done: its Answer block is kept hashed. The
+    note goes through Number One's inbox, so one it is not on duty for waits
+    there. `only`: that row alone, now, with no regard for NO1_ANSWER_HOLD
+    (cmd_answered: the page's hold is over). The lock is for two tellers at
+    once, the page and the reap, which would each type it. Returns the ids
+    told."""
     if load(NO1) is None:
         return []
     db = os.path.join(LIVE, "lcars.db")
@@ -2990,31 +3586,108 @@ def no1_answers():
     except sqlite3.Error as e:
         print(f"no1 answers: {e}", file=sys.stderr)
         return []
-    first = not os.path.exists(NO1_ANSWERS)
-    seen = set((read_json(NO1_ANSWERS) or {}).get("seen", []))
-    done = {r[0] for r in rows}
-    seen &= done
-    if first:
-        # the first run takes every reminder already done as told, except
-        # one ticked off in the last day, which may be the one waited for
-        day_ago = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 86400))
-        seen = {r[0] for r in rows if (r[3] or "") < day_ago}
-    told = []
-    for rid, title, content, _ in sorted(rows):
-        if rid in seen:
-            continue
-        notes = answer_notes(content)
-        text = f"[captain] ticked off your question #{rid}: {title}. " \
-               "(`no1.py asks` shows what is still open.) " + \
-               (f"Notes: {notes}" if notes else "No notes.")
-        # to the thread that asked (no1.py escalate's `asks`), held there
-        if no1_send(text, room=((load(NO1) or {}).get("asks") or {}).get(str(rid))):
-            seen.add(rid)
-            told.append(rid)
-    with open(NO1_ANSWERS + ".tmp", "w") as f:
-        json.dump({"seen": sorted(seen)}, f)
-    os.replace(NO1_ANSWERS + ".tmp", NO1_ANSWERS)
+    with open(NO1_ANSWERS + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        first = not os.path.exists(NO1_ANSWERS)
+        was = read_json(NO1_ANSWERS) or {}
+        seen = set(was.get("seen", []))
+        heads = {int(k): v for k, v in (was.get("heads") or {}).items()}
+        done = {r[0] for r in rows}
+        seen &= done
+        if first:
+            # the first run takes every reminder already done as told, except
+            # one ticked off in the last day, which may be the one waited for
+            day_ago = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 86400))
+            seen = {r[0] for r in rows if (r[3] or "") < day_ago}
+        held = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - NO1_ANSWER_HOLD))
+        told = []
+        for rid, title, content, stamp in sorted(rows):
+            head = answer_head(content)
+            if rid in seen and not (head and heads.get(rid) and heads[rid] != head):
+                continue
+            if only is None and (stamp or "") > held:
+                continue
+            if only is not None and rid != only:
+                continue
+            notes = answer_notes(content)
+            text = f"{NO1_ANSWER_TEXT}{rid}: {title}. " \
+                   "(`no1.py asks` shows what is still open.) " + \
+                   (f"Notes: {notes}" if notes else "No notes.")
+            # to the thread that asked (no1.py escalate's `asks`), held there
+            if no1_send(text, room=((load(NO1) or {}).get("asks") or {}).get(str(rid))):
+                seen.add(rid)
+                told.append(rid)
+                if head:
+                    heads[rid] = head
+        with open(NO1_ANSWERS + ".tmp", "w") as f:
+            json.dump({"seen": sorted(seen), "heads": {str(k): v for k, v in heads.items() if k in seen}}, f)
+        os.replace(NO1_ANSWERS + ".tmp", NO1_ANSWERS)
     return told
+
+
+def no1_flusher_free():
+    """Whether no flusher is at work: the page asks every few seconds, and
+    with herdr hanging one spawned per ask would pile up on the lock."""
+    with open(os.path.join(STATE, "no1-flush.lock"), "a") as fl:
+        try:
+            fcntl.flock(fl, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+    return True
+
+
+def answer_row_done(rid):
+    """Whether the row is ticked done, for an answer not told; a journal that
+    cannot be read fails, so the page never takes that for a reopened row."""
+    try:
+        con = sqlite3.connect(f"file:{os.path.join(LIVE, 'lcars.db')}?mode=ro", uri=True, timeout=2)
+        try:
+            r = con.execute("SELECT done_bool FROM entries WHERE id = ? AND deleted = 0", (rid,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        fail(f"the journal could not be read: {e}", 1)
+    return bool(r and r[0])
+
+
+def answer_slip_waits(rid):
+    """Whether a told answer's note is still in Number One's inbox."""
+    want = f"{NO1_ANSWER_TEXT}{rid}:"
+    return any(want in (r.get("content") or "") for r in seat_mod().inbox(NO1))
+
+
+def cmd_answered(rid):
+    """POST /engineer/answered: Open questions' hold is over, so question
+    `rid` is told now rather than at the next reap, and how far it got is
+    answered, for the card: "typed" (it is in Number One's session), "inbox"
+    (waiting; `status` says why: working, blocked, off), "open" (the row is
+    not done: no answer to tell), "nobody" (no Number One). A row done and not
+    told (the note could not be written) is "inbox": the reap's. Asked again it
+    tells nothing twice, which is how the page follows a waiting one."""
+    if not str(rid).isdigit():
+        fail("answered <entry id>", 2)
+    rid = int(rid)
+    if load(NO1) is None:
+        return out({"ok": True, "state": "nobody"})
+    fresh = no1_answers(only=rid)
+    told = rid in set((read_json(NO1_ANSWERS) or {}).get("seen", []))
+    if not told and not answer_row_done(rid):
+        return out({"ok": True, "state": "open"})
+    info = agent_info(NO1)
+    status = (info or {}).get("agent_status") or "off"
+    try:
+        # idle, the flusher types it in a moment: say so in this answer
+        deadline = time.time() + (NO1_ANSWERED_WAIT if status not in ("working", "blocked") else 0)
+        waits = answer_slip_waits(rid)
+        if waits and not fresh and status not in ("working", "blocked") and no1_flusher_free():
+            no1_flush_later()  # the turn is over and the hook's flush was missed
+        while waits and time.time() < deadline:
+            time.sleep(0.5)
+            waits = answer_slip_waits(rid)
+    except Exception as e:  # noqa: BLE001 - the journal down: told, and in the retry unit's hands
+        print(f"answered: {e}", file=sys.stderr)
+        waits = True
+    out({"ok": True, "state": "inbox" if waits else "typed", "status": status})
 
 
 def cmd_list():
@@ -3023,7 +3696,8 @@ def cmd_list():
         info = agent_info(n)
         r = {"name": n, "title": st.get("title", ""), "who": st.get("who", ""), "task": st.get("task", ""),
              "status": info.get("agent_status") if info else "off", "git": git_info(n),
-             "active": last_active(n, st), "ctx": ctx_of(st), **model_fields(n, st), **eta_fields(st)}
+             "active": last_active(n, st), "ctx": ctx_of(st), **no1_gauge(n, st), **model_fields(n, st),
+             **eta_fields(st), **pin_fields(n, st)}
         if st.get("dismissed"):
             r["dismissed"] = st["dismissed"]
         rows.append(r)
@@ -3084,6 +3758,9 @@ def cmd_dismiss(name, back):
         st.pop("dismissed", None)
         save(name, st)
         return out({"ok": True, "name": name})
+    # the pin goes before the tab: a move between the two would start them again
+    unpinned = pin_clear(name, "dismissed")
+    st = load(name) or st
     tab = engineer_tab(name)
     if tab:
         herdr("tab", "close", tab, timeout=15)
@@ -3106,7 +3783,138 @@ def cmd_dismiss(name, back):
             seat_move_later()
         except Exception:  # noqa: BLE001 - reap moves the seat on regardless
             pass
-    out({"ok": True, "name": name, "dismissed": st["dismissed"]})
+    out({"ok": True, "name": name, "dismissed": st["dismissed"], **({"unpinned": True} if unpinned else {})})
+
+
+# ---- pinned engineers (docs/design/job-queue.md, "Pinned engineers") --------
+#
+# The captain's way to keep one running for the Claude app, which lists a
+# session only while its process lives: `pinned: <unix time>` in <name>.json.
+# They work outside the seat, on the captain's word of the same day: nobody
+# in its line waits on them and they wait on nobody, a word to them is typed
+# at once, and only a heavy job waits, in the job line. Reap and the seat stop
+# nobody pinned, and a move that finds one off starts them again.
+PIN_RETRY = 120  # seconds between starts of one found off: a start that dies must not spin
+PIN_SETTLE = 5
+
+
+def pin_log(name, what):
+    """A pin's move, in the seat's log; the pin stands whatever the journal does."""
+    if seat_on():
+        with contextlib.suppress(Exception):
+            S = seat_mod()
+            with S.changing(STATE, os.uname().nodename) as s:
+                S.log(s, time.time(), f"{name} {what}")
+
+
+def pin_fields(name, st):
+    """For list and poll: `pinned`, when they are, and the name the Claude
+    app lists them by, "" for a harness it does not list: agy's own
+    --remote-control is Antigravity's, Hermes has none."""
+    return {"remote_name": session_name(name, st) if harness_of(st) == "claude" else "",
+            **({"pinned": st["pinned"]} if st.get("pinned") else {})}
+
+
+def pin_clear(name, why):
+    """Their pin taken off, by a stop or a dismissal, which outrank it. True
+    if there was one: the answer says so."""
+    st = load(name)
+    if not st or not st.pop("pinned", None):
+        return False
+    st.pop("pin_tried", None)
+    save(name, st)
+    pin_log(name, f"unpinned: {why}")
+    return True
+
+
+def cmd_pin(name, on):
+    """Pinned: kept running until unpinned, a stop or a dismissal, outside
+    the seat: the move this asks for takes them out of it and its line. An
+    off one is started now, detached (a start takes up to a minute, and a tap
+    must not wait for it). Unpinned: the flag gone, and the next move applies
+    the usual rules - one idle outside the seat is closed by it, one at work
+    takes a free seat. Number One is always on, and has no pin to give."""
+    st = load(name)
+    if not st:
+        fail("no engineer called " + name, 2)
+    if name == NO1:
+        fail("Number One is always on duty: there is nothing to pin", 2)
+    if not on:
+        was = st.pop("pinned", None)
+        st.pop("pin_tried", None)
+        save(name, st)
+        if was:
+            pin_log(name, "unpinned")
+        return out({"ok": True, "name": name, "pinned": 0})
+    if not st.get("pinned"):
+        st["pinned"] = int(time.time())
+    st.pop("dismissed", None)  # kept on duty is the opposite, as a start's undo of it
+    off = not agent_info(name)
+    if off:
+        st["pin_tried"] = int(time.time())
+    save(name, st)
+    pin_log(name, "pinned")
+    if off:
+        spawn("pin-wake", name)
+    if seated(name):
+        seat_move_later()
+    out({"ok": True, "name": name, "pinned": st["pinned"], "remote_name": pin_fields(name, st)["remote_name"],
+         "starting": off})
+
+
+def pinned_names():
+    """Who is pinned, for the seat's step."""
+    return {n for n, st in all_states().items() if st.get("pinned")}
+
+
+def pins_deliver():
+    """Their inbox, for those pinned and idle: what the seat hands the one
+    seated (a job's result, a DM, an order sent while they were off) they
+    have no seat to be handed in."""
+    S = seat_mod()
+    for n in pinned_names():
+        if seat_status(agent_info(n)) == "idle" and S.inbox(n):
+            seat_deliver(n)
+
+
+def pins_wake(now=None):
+    """Start again whoever is pinned and found off (a crash, a box restart, a
+    relaunch with no hooks), each once per PIN_RETRY, detached: the seat's
+    mover must not wait for a start. Their names."""
+    now = now or time.time()
+    woken = []
+    for n, st in all_states().items():
+        if (st.get("pinned") and not st.get("dismissed") and now - (st.get("pin_tried") or 0) >= PIN_RETRY
+                and not agent_info(n)):
+            st["pin_tried"] = int(now)
+            save(n, st)
+            spawn("pin-wake", n)
+            woken.append(n)
+    return woken
+
+
+def cmd_pin_wake(name):
+    """Detached: a pinned one started, resumed, beside whoever is seated,
+    through the seat's own start, its memory check included, and handed what
+    waits in their inbox. Said in the seat's log."""
+    # a restart (seat_reopen) closes the tab and starts them: seen in that
+    # gap they are not off, and a second start would close the first's tab
+    time.sleep(PIN_SETTLE)
+    if not (load(name) or {}).get("pinned") or agent_info(name):
+        return
+    p = subprocess.run([sys.executable, os.path.abspath(__file__), "seat-start", name], input="{}",
+                       capture_output=True, text=True, timeout=240)
+    why = ""
+    if p.returncode != 0:
+        try:
+            why = json.loads(p.stdout.strip().splitlines()[-1]).get("error") or ""
+        except (ValueError, IndexError, AttributeError):
+            why = (p.stderr or p.stdout).strip()[-200:]
+        why = why or f"exit {p.returncode}"
+    pin_log(name, f"pinned, could not be started: {why}" if p.returncode else "pinned, started again")
+    if p.returncode == 0:
+        time.sleep(PIN_SETTLE)  # Claude Code's input box, as seat_start waits for it
+        seat_deliver(name)
 
 
 # ---- deploy and rollback ---------------------------------------------------
@@ -3285,7 +4093,7 @@ def no1_sender(text):
 # crew role's word; not the seat's, a job's or a refresh's plumbing, nor a
 # [crew] notice of a question on screen. An engineer's report is written by
 # the Stop hook itself (cmd_hook), with the whole of the turn's last words.
-MSG_NOT_TAGS = ("seat", "job", "refresh", "crew")
+MSG_NOT_TAGS = ("seat", "job", "refresh", "crew", "ctx")
 MSG_SHIP_TAGS = ("deploy finished", "deploy failed", "rollback")
 
 
@@ -3470,7 +4278,21 @@ def held_since(row):
     return f"(held since {row['created_at_utc'][:16]} UTC, while you were off duty) "
 
 
-def cmd_no1_flush():
+def answer_holds(row):
+    """Whether an inbox row is an answer young enough to wait for Number
+    One's turn to end (NO1_ANSWER_BUSY_CAP). Typed mid-turn it would break
+    into the work under way; the captain's rule is that it reaches them at
+    once when they are free, and otherwise waits in the inbox."""
+    if not (row.get("content") or "").startswith(NO1_ANSWER_TEXT):
+        return False
+    try:
+        t = calendar.timegm(time.strptime(row.get("created_at_utc") or "", "%Y-%m-%d %H:%M:%S"))
+    except ValueError:
+        return False
+    return time.time() - t < NO1_ANSWER_BUSY_CAP
+
+
+def cmd_no1_flush(turn_over=None):
     # one flusher at a time (a second waits its turn: it may hold a note the
     # first had already looked past); a writer never waits on a delivery
     # a stop (SIGTERM, SIGHUP, SIGINT) waits for the note in hand: between
@@ -3487,6 +4309,14 @@ def cmd_no1_flush():
                 rows = S.inbox(NO1)
             except Exception:  # noqa: BLE001 - the journal down: the next note or reap tries again
                 break
+            # the captain's answers wait out a turn in progress, and the rest
+            # go past them; the turn's end flushes again (cmd_hook)
+            busy = not turn_over and (agent_info(NO1) or {}).get("agent_status") == "working"
+            waiting = [r for r in rows if busy and answer_holds(r)]
+            if waiting:
+                with open(NO1_HELD, "w"):  # for the Stop hook, which reads no journal
+                    pass
+            rows = [r for r in rows if r not in waiting]
             if not rows:
                 break
             row = rows[0]
@@ -3573,6 +4403,49 @@ def last_words(name):
     return said[-1] if said else ""
 
 
+def stop_gate(name):
+    """(block, reason) from the worktree's own .claude/hooks/stop-gate.py
+    (its gate(), docs/design/sdlc-agents.md 9): the branch's version of the
+    gate, as the repo's hook would have run it. (False, "") when there is
+    none, no build is under way, or it breaks: a broken gate must not trap
+    a turn, nor stop the seat passing on."""
+    try:
+        mod = worktree_hook(name, "stop-gate.py")
+        block, why = mod.gate(wt(name)) if mod else (False, "")
+        return bool(block), str(why or "")
+    except Exception:  # noqa: BLE001 - fail open
+        return False, ""
+
+
+def worktree_hook(name, fname):
+    """The worktree's own .claude/hooks/<fname>, imported (the branch's
+    version of the hook), or None when the branch has none. Raises what
+    the import raises: each caller fails open its own way."""
+    f = os.path.join(wt(name), ".claude/hooks", fname)
+    if not os.path.exists(f):
+        return None
+    spec = importlib.util.spec_from_file_location("lcars_hook_" + fname.split(".")[0].replace("-", "_"), f)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def agy_protect_gates(name, call):
+    """protect-gates.py's refusal for an agy member's file write (agy reads
+    no .claude/, docs/design/sdlc-agents.md 10): the hook's own refused()
+    on the write's path, so the list is the branch's one. None to allow;
+    a hook that breaks lets the write through, as the hook itself does."""
+    if A.TOOLS.get(call.get("name") or "") not in ("Write", "Edit"):
+        return None
+    path = A.tool_block(call)["input"].get("file_path")
+    try:
+        mod = worktree_hook(name, "protect-gates.py")
+        rel = mod and path and mod.refused(path if os.path.isabs(path) else os.path.join(wt(name), path))
+        return mod.WHY.format(rel=rel) if rel else None
+    except Exception:  # noqa: BLE001 - fail open
+        return None
+
+
 def cmd_hook(verb, name):
     """Claude Code's hooks in an engineer's session (crew_settings): the end
     of a turn (Stop) and a notification (a permission question). A turn's
@@ -3593,6 +4466,24 @@ def cmd_hook(verb, name):
             st["turn_at"] = int(time.time())
             save(name, st)
         return
+    if verb == "turn-ended" and name != NO1:
+        # the repo's stop gate (a /sdlc build's checks) before anything else
+        # this hook does: a block keeps the turn going, so nothing of a
+        # turn's end may happen yet - not the seat, not the note's answer,
+        # not the Report's delivery. The Stop after a block carries
+        # stop_hook_active, which this hook otherwise reads as "not an end";
+        # the gate's own mark says that one is the turn's end after all.
+        block, why = stop_gate(name)
+        st2 = load(name)
+        if block:
+            if st2 is not None:
+                st2["gate_blocked"] = 1
+                save(name, st2)
+            return out({"decision": "block", "reason": why})
+        if st2 is not None and st2.pop("gate_blocked", None):
+            save(name, st2)
+            st.pop("gate_blocked", None)
+            h["stop_hook_active"] = False
     if name == NO1 and verb == "turn-ended" and not h.get("stop_hook_active") and restart_pending(st):
         spawn("model-apply", name)
     if verb == "turn-ended" and not h.get("stop_hook_active") and st.get("note_turns"):
@@ -3605,6 +4496,13 @@ def cmd_hook(verb, name):
             # 10 s), in the room its turn began in, read now: the flusher may
             # type the next note the moment this turn is over
             spawn("msg-turn", name, room_turn(st), msg_spool(last))
+        if verb == "turn-ended" and not h.get("stop_hook_active") and os.path.exists(NO1_HELD):
+            with contextlib.suppress(OSError):
+                os.unlink(NO1_HELD)
+            # what waited out the turn (answer_holds). Said outright: herdr may
+            # still read working for a moment, and held again it would sit
+            # until the next reap
+            spawn("no1-flush", "turn-over")
         # its own turn's end matters only to a refresh it has noted; and
         # nothing is told to anyone, so a turn of its own never loops back
         r = refresh_pending(st) if verb == "turn-ended" else None
@@ -3612,6 +4510,9 @@ def cmd_hook(verb, name):
             refresh_log(f"turn-ended: handover noted, refresh-go started ({spawn('refresh-go', name)})")
         elif r:
             refresh_log("turn-ended: no handover noted yet, no clear")
+        elif verb == "turn-ended" and not h.get("stop_hook_active") and refresh_own_pending(st):
+            refresh_log(f"turn-ended: Number One's own refresh, refresh-own-go started "
+                        f"({spawn('refresh-own-go')})")
         return out({"ok": True})
     t0 = 0
     if verb == "turn-ended" and not h.get("stop_hook_active"):
@@ -3652,6 +4553,149 @@ def cmd_hook(verb, name):
     if last:
         turn_deliver(name, st, last, h.get("transcript_path"))
     out({"ok": True})
+
+
+AGY_EVENTS = ("SessionStart", "PreInvocation", "PreToolUse", "Stop")
+
+
+def agy_hook_input(event, h, st):
+    """What cmd_hook reads, in Claude Code's words, for an agy hook's
+    payload; None when the event is nothing to it. A turn begins at its
+    first model call (PreInvocation's invocationNum 0); it ends at Stop,
+    with the transcript's last words."""
+    if event == "PreInvocation" and not h.get("invocationNum"):
+        return "turn-began", {}
+    if event == "Stop":
+        tp = str(h.get("transcriptPath") or "") or transcript(st.get("session") or "")
+        return "turn-ended", {"last_assistant_message": A.last_message(tp) if tp else "", "transcript_path": tp,
+                              "stop_hook_active": False}
+    return None
+
+
+def agy_gate(name, h):
+    """PreToolUse's answer: a deny for a call naming a secret or a danger
+    script (A.gate), a heavy command of a seated member's run bare
+    (heavy_check, as Claude Code's crew have it), or a write to a gate
+    file (agy_protect_gates); else allow - which agy's
+    own deny rules still overrule."""
+    call = h.get("toolCall") if isinstance(h.get("toolCall"), dict) else {}
+    why = A.gate(call, agy_refused())
+    if not why and call.get("name") == "run_command":
+        r = heavy_check(name, {"tool_name": "Bash", "tool_input": {"command": (call.get("args") or {}).get("CommandLine") or ""}})
+        why = r and r["hookSpecificOutput"]["permissionDecisionReason"]
+    why = why or agy_protect_gates(name, call)
+    return {"decision": "deny", "reason": why} if why else {"decision": "allow"}
+
+
+def cmd_agy_hook(name, event=""):
+    """agy's hooks in an agy member's worktree (A.hooks): the conversation's
+    id and model kept (SessionStart, every event), the turn's start and
+    end handed to cmd_hook as Claude Code's would be, the tool gate. Always
+    a JSON object on stdout, as agy expects; a failure is never the turn's
+    (it fails open, as heavy-check does - but the deny rules stand)."""
+    if event not in AGY_EVENTS:
+        fail("an agy hook event is one of " + ", ".join(AGY_EVENTS), 2)
+    try:
+        h = json.loads(sys.stdin.read() or "{}")
+        h = h if isinstance(h, dict) else {}
+    except ValueError:
+        h = {}
+    st = load(name) or {}
+    if not st or harness_of(st) != "agy":
+        return out({})  # not ours (a stray hooks.json): nothing done
+    try:
+        cid, model = str(h.get("conversationId") or ""), str(h.get("modelName") or "")
+        # the main conversation's: a subagent's own id comes with no
+        # SessionStart of ours, and must not take its place
+        changed = False
+        if event == "SessionStart" and re.match(r"^[0-9a-f-]{36}$", cid) and cid != st.get("session"):
+            if transcript(st.get("session") or ""):
+                st.setdefault("past", []).append({"name": "earlier conversation", "session": st["session"],
+                                                  "at": int(time.time())})
+            st["session"], changed = cid, True
+        if model and model != st.get("model_seen") and cid == st.get("session"):
+            st["model_seen"], changed = model, True
+        if changed:
+            save(name, st)
+        if event == "PreToolUse":
+            return out(agy_gate(name, h))
+        verb = agy_hook_input(event, h, st)
+    except Exception:  # noqa: BLE001 - see above
+        return out({"decision": "allow"} if event == "PreToolUse" else {})
+    if verb:
+        sys.stdin = io.StringIO(json.dumps(verb[1]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                cmd_hook(verb[0], name)
+            except SystemExit:
+                pass
+    out({})
+
+
+def hermes_ours(st, sid):
+    """Whether a hook's session is the herdr tab's: the one recorded, the
+    one its title names now, or one a compaction rotated it into. The
+    gateway's and the dashboard's chats run the same hooks for theirs."""
+    if not H.is_sid(sid):
+        return False
+    old = st.get("session") or ""
+    return sid == old or sid == H.by_title(st.get("hermes_title") or H.TITLE) or old in H.lineage(sid)
+
+
+def cmd_hermes_hook(name, event=""):
+    """The Hermes profile's shell hooks (H.hooks, in its config.yaml): the
+    session followed (a compaction's new id, its model), the turn's start
+    (pre_llm_call) and end (on_session_end, a turn's finalization) handed
+    to cmd_hook as Claude Code's would be, with the last words read from
+    state.db. Prints nothing, ever: pre_llm_call's stdout would be joined
+    into the captain's message. A hook of another session, or of a profile
+    whose Number One is not in Hermes (the shadow day), does nothing; a
+    failure is never the turn's."""
+    if event not in H.EVENTS:
+        fail("a hermes hook event is one of " + ", ".join(H.EVENTS), 2)
+    try:
+        h = json.loads(sys.stdin.read() or "{}")
+        h = h if isinstance(h, dict) else {}
+    except ValueError:
+        h = {}
+    st = load(name) or {}
+    if not st or harness_of(st) != "hermes":
+        return
+    try:
+        sid = str(h.get("session_id") or "")
+        if not hermes_ours(st, sid):
+            return
+        x = h.get("extra") if isinstance(h.get("extra"), dict) else {}
+        model, changed = str(x.get("model") or ""), False
+        if sid != st.get("session"):
+            # a compaction's rotation (or the start's own, not yet followed):
+            # the part before it stays readable in `past`, marked `compaction`:
+            # the page reads it as the same conversation as the one after it
+            # (engPastName), never as a clear
+            old = st.get("session") or ""
+            if H.is_sid(old) and old in H.lineage(sid):
+                st.setdefault("past", []).append({"name": "before a compaction", "session": old,
+                                                  "at": int(time.time()), "compaction": True})
+            st["session"], changed = sid, True
+        if model and model != st.get("model_seen"):
+            st["model_seen"], changed = model, True
+        if changed:
+            save(name, st)
+        verb = None
+        if event == "pre_llm_call":
+            verb = "turn-began", {}
+        elif event == "on_session_end" and H.turn_end(h):
+            verb = "turn-ended", {"last_assistant_message": H.last_message(sid), "transcript_path": transcript(sid),
+                                  "stop_hook_active": False}
+        if verb:
+            sys.stdin = io.StringIO(json.dumps(verb[1]))
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    cmd_hook(verb[0], name)
+                except SystemExit:
+                    pass
+    except Exception:  # noqa: BLE001 - see above
+        return
 
 
 def turn_deliver(name, st, last, tpath=None, sync=False):
@@ -3857,11 +4901,12 @@ def refresh_mark(at):
     return f"(refresh #{int(at)})"
 
 
-def refresh_text(name, at):
+def refresh_text(name, at, own=False):
     mark = refresh_mark(at)
     if name == NO1:
         n1 = os.path.join(HERE, "no1.py")
-        return (f"[refresh] {mark} The captain is refreshing your context: this conversation is cleared when this "
+        who = "You asked to refresh" if own else "The captain is refreshing"
+        return (f"[refresh] {mark} {who} your context: this conversation is cleared when this "
                 f"turn ends, and the new one starts from your log. Write a full handover entry now, with `{n1} log "
                 f"\"Handover\" \"<text>\"`: the open work and where each piece stands; which engineer is on what "
                 f"(branch, state, what you are waiting on from them); what waits on the captain (your open "
@@ -3902,15 +4947,51 @@ def refresh_seen(st, path=None):
     try:
         with open(path, "rb") as f:
             for raw in f:
-                if mark.encode() in raw and any(e["r"] == "me" and mark in e["t"]
-                                                for e in events_of(raw.decode("utf-8", "replace"))):
+                if mark.encode() not in raw:
+                    continue
+                line = raw.decode("utf-8", "replace")
+                if any(e["r"] == "me" and mark in e["t"] for e in events_of(line)) or mark in mid_turn_text(line):
                     return r
     except OSError:
         return None
     return None
 
 
-def cmd_refresh(name):
+def mid_turn_text(line):
+    """The text of a message typed into a turn under way, as the turn read
+    it, or "". Claude Code (2.1.2xx on) files one as an `attachment` line of
+    type `queued_command` when the turn takes it in (its `queue-operation`
+    enqueue is only the typing, not the reading), never as a user line - so
+    events_of, which reads user lines, does not see it, and the refresh of
+    torres-c37 on 2026-11-01, typed mid-turn, was judged unread."""
+    try:
+        o = json.loads(line)
+    except ValueError:
+        return ""
+    a = o.get("attachment") if isinstance(o, dict) else None
+    if o.get("type") != "attachment" or o.get("isSidechain") or not isinstance(a, dict) \
+            or a.get("type") != "queued_command":
+        return ""
+    p = a.get("prompt")
+    if isinstance(p, list):
+        p = "\n".join(b.get("text", "") for b in p if isinstance(b, dict) and b.get("type") == "text")
+    return chat_text(p) if isinstance(p, str) else ""
+
+
+# A turn's last message that begins "Handover" (after a room header) is the
+# handover a pending refresh asked for, whatever the transcript shows of the
+# [refresh] line: what the refresh asks for is the judgement's own evidence,
+# where the mark is only a sign that it was read.
+HANDOVER_RE = re.compile(r"^\W{0,4}handover\b", re.I)
+
+
+def handover_like(last):
+    return bool(HANDOVER_RE.match(R.strip(last or "").strip()))
+
+
+def cmd_refresh(name, own=False):
+    """`own`: Number One's own, asked of itself in an earlier turn and
+    typed now that it is over (refresh-own-go); only the text differs."""
     who = "Number One" if name == NO1 else name
     info = agent_info(name)
     queue = name != NO1 and not info and seated(name)
@@ -3941,7 +5022,7 @@ def cmd_refresh(name):
         st["refresh"] = dict({"at": at}, **({"room": room_now(st)} if name == NO1 else {}),
                              **({"queued": True} if queue else {}))
         save(name, st)
-    text = refresh_text(name, at)
+    text = refresh_text(name, at, own)
     if queue:
         # out of the seat: in their inbox, as `say` queues an order
         S = seat_mod()
@@ -3967,6 +5048,86 @@ def cmd_refresh(name):
                                                      "as their turn's last message; the clear follows it")})
 
 
+# Number One's refresh of itself (`no1.py crew refresh number-one`): asked
+# mid-turn by its nature (the call is a tool of the turn), and a [refresh]
+# typed into that turn would be read by the turn that asked, or the next one
+# mid-way. So it is only recorded (`refresh_own`), and the turn's Stop hook
+# starts refresh-own-go, which waits for it to be idle and then asks the
+# same refresh the captain's call does: the [refresh] typed in, the Handover,
+# the clear at that turn's end. One the hook never sees lapses after
+# REFRESH_QUEUED_SECONDS.
+REFRESH_OWN_IDLE_SECONDS = 120
+
+
+def refresh_own_pending(st):
+    t = (st.get("refresh_own") or {}).get("at", 0)
+    return bool(t) and time.time() - t < REFRESH_QUEUED_SECONDS
+
+
+def cmd_refresh_own():
+    """no1.py's `crew refresh number-one`: Number One's refresh of itself,
+    recorded for its turn's end."""
+    with refresh_lock(NO1) as st:
+        if not st:
+            fail("Number One is not on duty", 3)
+        if refresh_pending(st):
+            return out({"ok": True, "pending": True, "note": "a refresh is already under way"})
+        if not refresh_own_pending(st):
+            st["refresh_own"] = {"at": int(time.time())}
+            save(NO1, st)
+    refresh_log("refresh of itself asked by Number One: typed in when its turn ends")
+    out({"ok": True, "pending": True, "queued": True,
+         "note": "end this turn: the [refresh] is typed in when it is over, then write the Handover and the "
+                 "clear follows that turn"})
+
+
+def cmd_refresh_own_go():
+    """The Stop hook's, after a turn of Number One's with its own refresh
+    recorded: once it is idle (up to REFRESH_OWN_IDLE_SECONDS), the refresh
+    the captain's call asks. Still busy then (a note typed in at once
+    started a turn), the record stays, and the next turn's end tries again."""
+    deadline = time.time() + REFRESH_OWN_IDLE_SECONDS
+    while True:
+        info = agent_info(NO1)
+        status = info.get("agent_status") if info else "off"
+        if status in ("idle", "done", "off") or time.time() > deadline:
+            break
+        time.sleep(2)
+    with refresh_lock(NO1) as st:
+        if not refresh_own_pending(st):
+            return out({"ok": True, "asked": False, "note": "none recorded (lapsed or done)"})
+        if status not in ("idle", "done"):
+            refresh_log(f"refresh-own-go: Number One {status}, left for its next turn's end")
+            return out({"ok": True, "asked": False, "status": status})
+        st.pop("refresh_own", None)
+        save(NO1, st)
+    refresh_log("refresh-own-go: Number One idle, asking its refresh")
+    cmd_refresh(NO1, own=True)
+
+
+# How long a noted handover, or refresh-go at work on it, keeps the seat
+# from stopping the engineer: refresh-go's wait for idle (2 min), the
+# settle and two clears, with room; one that died lets go after it
+REFRESH_HOLD_SECONDS = 5 * 60
+
+
+def refresh_holding(st):
+    """Whether a refresh's clear is still to come for this engineer. Their
+    handover turn has ended, so herdr calls them idle, and the seat would
+    stop an idle holder for the next in line (or an idle one out of it) -
+    closing the tab refresh-go is about to clear (okafor-c30, 2026-11-02:
+    the second refresh of the day, someone queued, "agent target not
+    found"; the first had found the queue empty)."""
+    t = max((st.get("refresh") or {}).get("noted", 0), st.get("refresh_go", 0))
+    return time.time() - t < REFRESH_HOLD_SECONDS
+
+
+def refresh_go_done(name):
+    with refresh_lock(name) as st:
+        if st.pop("refresh_go", None) is not None:
+            save(name, st)
+
+
 def refresh_drop(name):
     with refresh_lock(name) as st:
         st.pop("refresh", None)
@@ -3989,9 +5150,14 @@ def refresh_turn_ended(name, st, h, last, t0):
     refresh-go started with them (it files them as the turn's message
     itself, to point the fresh session at the row, and moves the seat on
     if the clear fails). True when it took the turn's end."""
-    if not last or not refresh_seen(st, h.get("transcript_path")):
-        if refresh_pending(st):
-            refresh_log(f"turn-ended: {name}'s turn did not read the refresh, no clear")
+    r = refresh_pending(st)
+    if not last or not (refresh_seen(st, h.get("transcript_path")) or (r and handover_like(last))):
+        if r:
+            # the line may be typed into this turn too late for it, and so
+            # be the next turn's: refresh-check waits to see one start, and
+            # tells Number One at once if none does (it never clears then)
+            refresh_log(f"turn-ended: {name}'s turn did not read the refresh, no clear "
+                        f"(refresh-check {spawn('refresh-check', name, str(int(r.get('at', 0))))})")
         return False
     with refresh_lock(name) as st2:
         r = refresh_pending(st2)
@@ -4052,21 +5218,29 @@ def cmd_refresh_go(name, spool="", t0="0"):
             refresh_seat_on(name, t0)
             return out({"ok": True, "cleared": False})
         st.pop("refresh", None)
+        # the seat leaves them be until the clear is done (refresh_holding)
+        st["refresh_go"] = int(time.time())
         save(name, st)
         code, res = clear_session(name, st.get("task") or "handover")
     room = r.get("room") or r.get("thread")
     if code != 0 or not res.get("cleared"):
         why = res.get("error") or "no new session seen"
         refresh_log(f"refresh-go: clear failed: {why}")
+        refresh_go_done(name)
         if name == NO1:
             no1_send(f"[refresh] Your handover note is written, but the clear did not happen ({why}). Carry on.",
                      room=room)
         else:
-            notify_no1(name, f"[refresh] {name}'s handover is written, but the clear did not happen ({why}).")
+            # what Number One needs to carry it over at once, by hand
+            sid = (load(name) or {}).get("session") or "unknown"
+            notify_no1(name, f"[refresh] {name}'s handover is written, but the clear did not happen ({why}). "
+                             f"They are still on session {sid}. Carry the handover over with `crew say {name} "
+                             f"--fresh \"<the handover>\"`" + (f" (it is crew_msg #{mid})." if mid else "."))
             refresh_seat_on(name, t0)
         return out({"ok": False, "cleared": False})
     time.sleep(2)  # the fresh session's input box
     if name == NO1:
+        refresh_go_done(name)
         n1 = os.path.join(HERE, "no1.py")
         no1_send(f"[refresh] Your conversation was cleared for a fresh context. Read your log (`{n1} logs 5`) "
                  f"and carry on from the latest handover.", room=room)
@@ -4074,20 +5248,54 @@ def cmd_refresh_go(name, spool="", t0="0"):
         # the fresh turn holds the seat on, and its own end moves it
         text = refresh_handover_text(last, mid)
         _, err = herdr("agent", "prompt", agent(name), text, timeout=30)
+        if not err:
+            submit_if_left(name, text)
+        refresh_go_done(name)
         if err:
             refresh_log(f"refresh-go: the handover not typed: {err}")
             refresh_seat_on(name, t0)
-        else:
-            submit_if_left(name, text)
     refresh_log(f"refresh-go: cleared, new session {(load(name) or {}).get('session')}")
     out({"ok": True, "cleared": True, **({"msg": mid} if mid else {})})
 
 
 def refresh_seat_on(name, t0):
     """The seat's turn-ended, which the Stop hook left to refresh-go: for
-    an engineer whose refresh ends without a fresh turn typed in."""
+    an engineer whose refresh ends without a fresh turn typed in. Their
+    turn was the handover, which asks no one anything: done, as after a
+    yield (the refresh asks for none), not "waiting on an answer"."""
     if name != NO1 and seated(name):
-        spawn("seat-turn-ended", name, str(t0 or 0))
+        spawn("seat-turn-ended", name, str(t0 or 0), "done")
+
+
+# How long after a turn that did not read a pending refresh refresh-check
+# waits for the next turn to begin: Claude Code starts a turn for a line
+# typed into the one that ended within a second or two
+REFRESH_CHECK_SECONDS = 20
+
+
+def cmd_refresh_check(name, at="0"):
+    """The Stop hook's, after an engineer's turn that ended with their
+    refresh (`at`, its request's time) pending and not read: if no turn has
+    begun REFRESH_CHECK_SECONDS later, the refresh cannot clear - Number
+    One is told at once, and the refresh dropped (a new `crew refresh`
+    asks again). Until then nothing was said, and it lapsed in silence
+    (torres-c37's, 2026-11-01: three and a half hours held)."""
+    time.sleep(REFRESH_CHECK_SECONDS)
+    info = agent_info(name)
+    status = info.get("agent_status") if info else "off"
+    if status in ("working", "blocked"):
+        return out({"ok": True, "lost": False, "status": status})
+    with refresh_lock(name) as st:
+        r = refresh_pending(st)
+        if not r or str(int(r.get("at", 0))) != str(at) or r.get("noted"):
+            return out({"ok": True, "lost": False})
+        st.pop("refresh", None)
+        save(name, st)
+    refresh_log(f"refresh-check: {name} is {status} and never read the refresh: dropped, Number One told")
+    notify_no1(name, f"[refresh] {name}'s refresh did not clear: their turn ended without reading it, and no "
+                     f"turn has begun since ({status}). Nothing was cleared; ask again with `crew refresh "
+                     f"{name}` if it is still wanted.")
+    out({"ok": True, "lost": True})
 
 
 # ---- Number One's rooms (docs/design/rooms.md; no1-threads.md section 13) ------
@@ -4329,6 +5537,10 @@ def questions_to_no1(st):
     return bool(st.get("under_no1"))
 
 
+# a line of its own: delivery may put a "(held since ...)" line before it
+REFRESH_SLIP_RE = re.compile(r"^\[refresh\] \(refresh #\d+\)", re.M)
+
+
 def slip_turn(name, row):
     """(from, room, reply_to) of the turn an inbox row starts when delivered
     to `name`, or None when it is the ship's, the seat's, a job's or a
@@ -4338,6 +5550,13 @@ def slip_turn(name, row):
     slip's #mark) with the reply going back to its sender (12, Q3)."""
     S = seat_mod()
     sender = S.inbox_to(row)[1]
+    if REFRESH_SLIP_RE.search(S.inbox_text(row) or ""):
+        # a refresh queued in the inbox (cmd_refresh, sent as the captain's)
+        # is no order: its handover, and every report after the clear, are
+        # the work's, in the room of the order before it. Taken as the
+        # captain's 1:1, laforge-c34's reports after two refreshes on
+        # 2026-11-01 were filed in their own room and never typed to No.1.
+        return None
     if sender == "No.1":
         return "no1", eng_room(load(name)) or R.MAIN, None
     if sender == "captain":
@@ -4858,6 +6077,665 @@ def cmd_diff(name):
          "diff": diff[:cap], "truncated": len(diff) > cap})
 
 
+# ---- the Code view's reads (docs/design/code-pairing.md, section 3) ----
+#
+# Three read-only verbs behind GET /engineer/<name>/{changes,diff,file}. What
+# they answer goes to a phone, so everything here is sized and checked on the
+# way out: ScriptExec keeps ENGINEER_MAX_OUTPUT (384 KB) of what is printed
+# and cuts the rest, which would be a cut JSON answer and no error, so every
+# cap is on the ENCODED answer, never the raw text. Bytes in, decoded with
+# errors="replace": run()'s strict text=True raises on one non-UTF-8 byte.
+
+CODE_LINES = 1000            # a window of a file
+CODE_BYTES = 256 * 1024      # a window, a diff, the names: as JSON
+CODE_LINE = 2000             # a line's characters, then cut
+CODE_FILE = 8 * 1024 * 1024  # the largest file read
+CODE_CHANGES = 64 * 1024     # the changes' answer, as JSON
+CODE_FILES = 500             # its rows
+CODE_COMMITS = 50
+CODE_PATH = 512              # a path's bytes; the C side's cap too
+CODE_GIT_TIMEOUT = 10
+CODE_HEX_RE = re.compile(r"^[0-9a-f]{7,40}$")
+# --no-optional-locks: a status otherwise refreshes the index and can hold
+# index.lock just as the engineer commits. core.fsmonitor off, and
+# --no-ext-diff --no-textconv on every diff: a read must never run a program
+# named by config in a tree someone else writes to. --literal-pathspecs:
+# a path is a path, `:(...)` means nothing.
+CODE_GIT = ("git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false")
+CODE_DIFF = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
+# Refused whatever git says, on each path segment, case-folded (design 3.3): a
+# net under the gitignore rule, for a file tracked by mistake, and the words
+# the view says for it. A false refusal costs a line of "not shown"; the other
+# way costs a key.
+CODE_REFUSED = (
+    ("a secrets file", (".env", ".env.*", "*.env", ".netrc", ".npmrc", ".pypirc", "*secret*.json", "*secret*.env",
+                        "*token*.json")),
+    ("a database", ("*.db", "*.db-*", "*.sqlite*", "*.bak")),
+    ("a credentials file", ("*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", "*credential*")),
+    ("a private directory", (".git", ".ssh", ".gnupg", ".aws", ".claude")),
+)
+HIDDEN = "‹hidden›"
+# What a slip looks like in the text (design 3.3): a last check, not a boundary.
+CODE_MASK_RE = re.compile(
+    r"sk-ant-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AKIA[0-9A-Z]{16}|xox[a-z]-[A-Za-z0-9-]{10,}")
+# NAME=value with a literal value: never `$X`, a `$(...)`, an empty one, or a
+# name compared. With spaces round the `=` only a quoted value counts, or
+# every `X_TOKEN = os.environ.get(...)` would lose its right side.
+CODE_MASK_KV_RE = re.compile(
+    r"""\b((?:LCARS_[A-Z0-9_]*KEY|[A-Z0-9_]*_PASSWORD|[A-Z0-9_]*_TOKEN))"""
+    r"""(?:=(["']?)(?![$`({<=\s"'])([^\s"'`]+)|(\s*=\s*)(["'])(?![$`{<\s])([^"'\n]+)(?=["']))""")
+# A PEM block's body, the markers left to say what it was. To its END or the
+# text's end (a window can stop inside one), 8 KB at most so that a lone
+# BEGIN in a test's string does not blank the rest of the file.
+CODE_PEM_RE = re.compile(r"(-----BEGIN [A-Z0-9 ]+-----)(.{0,8192}?)(-----END |\Z)", re.S)
+# a body's line, with a diff's first column if it has one
+CODE_PEM_BODY_RE = re.compile(r"^([-+ ]?)[A-Za-z0-9+/=]{16,}(\r?)$", re.M)
+CODE_LANGS = {".c": "c", ".h": "c", ".cc": "c", ".cpp": "c", ".js": "js", ".mjs": "js", ".ts": "js", ".json": "js",
+              ".py": "py", ".sh": "sh", ".bash": "sh", ".zsh": "sh", ".css": "css", ".md": "md",
+              ".html": "html", ".htm": "html"}
+# Comments and strings as whole matches, so the state at a byte is whichever
+# multi-line one holds it: no state machine over 57,000 lines (design 3.4).
+_Q = r'''"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*\''''
+CODE_SCAN = {
+    "c": re.compile(r"/\*.*?(?:\*/|\Z)|//[^\n]*|" + _Q, re.S),
+    "js": re.compile(r"/\*.*?(?:\*/|\Z)|//[^\n]*|`(?:[^`\\]|\\.)*(?:`|\Z)|" + _Q, re.S),
+    "css": re.compile(r"/\*.*?(?:\*/|\Z)|" + _Q, re.S),
+    "py": re.compile(r'"""(?:[^\\]|\\.)*?(?:"""|\Z)|\'\'\'(?:[^\\]|\\.)*?(?:\'\'\'|\Z)|#[^\n]*|' + _Q, re.S),
+    "html": re.compile(r"<!--.*?(?:-->|\Z)", re.S),
+}
+CODE_OPENERS = (("/*", "c"), ("`", "t"), ('"""', '"""'), ("'''", "'''"), ("<!--", "h"))
+CODE_REGION_RE = re.compile(r"<(style|script)\b[^>]*>(.*?)(?:</\1\s*>|\Z)", re.S | re.I)
+
+
+def code_refused(rel):
+    """Why a path is never shown, in the view's words, or "" (design 3.3).
+    On each segment: `.ssh/config` and `x.db/y` are refused by their parent."""
+    for seg in rel.casefold().split("/"):
+        for why, pats in CODE_REFUSED:
+            if any(fnmatch.fnmatchcase(seg, p) for p in pats):
+                return why
+    return ""
+
+
+def code_mask_line(text):
+    """Values of the known shapes as ‹hidden›, in text of any number of
+    lines. A window asks this of its own lines only: 110 ms over all of
+    index.html, for 1000 of its 57,000 lines wanted."""
+    def kv(m):
+        if m.group(3) is not None:
+            return f"{m.group(1)}={m.group(2)}{HIDDEN}"
+        return f"{m.group(1)}{m.group(4)}{m.group(5)}{HIDDEN}"
+    return CODE_MASK_KV_RE.sub(kv, CODE_MASK_RE.sub(HIDDEN, text))
+
+
+def code_mask_pem(text):
+    """A PEM's body, which runs over lines, so it is asked of the whole text.
+    The line count is kept, as by all of this: a window's numbers and a
+    diff's hunks must still be right after it."""
+    if "-----BEGIN " not in text:
+        return text
+
+    def pem(m):
+        return m.group(1) + CODE_PEM_BODY_RE.sub(rf"\1{HIDDEN}\2", m.group(2)) + m.group(3)
+    return CODE_PEM_RE.sub(pem, text)
+
+
+def code_mask(text):
+    return code_mask_line(code_mask_pem(text))
+
+
+def code_shape(rel):
+    """The path's own checks (design 3.2), the C side's again: this script
+    can be reached without it. Nothing here looks at the disk."""
+    if not rel or len(os.fsencode(rel)) > CODE_PATH or rel[0] in "/-" or "\\" in rel:
+        return False
+    if any(ord(c) < 32 or ord(c) == 127 for c in rel):
+        return False
+    return ".." not in rel.split("/")
+
+
+def code_git(d, *args, ok=(0,)):
+    """git in worktree d, bytes out. Fixed argv, no shell; past its 10 seconds
+    a 504 rather than a held connection."""
+    try:
+        p = subprocess.run([*CODE_GIT, *args], cwd=d, capture_output=True, timeout=CODE_GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        fail("git took too long", 6)
+    if p.returncode not in ok:
+        raise RuntimeError(f"git {args[0]}: {p.stderr.decode('utf-8', 'replace').strip()[-300:]}")
+    return p.stdout
+
+
+def code_str(b):
+    return b.decode("utf-8", "replace")
+
+
+def code_worktree(name):
+    """Their worktree, or a 404: Number One and a role have none. These reads
+    run at nice 10, so a test run keeps the cores; once, a process's own."""
+    global code_niced
+    d = wt(name)
+    if name == NO1 or not load(name) or not os.path.isdir(d):
+        fail("no worktree for " + name, 4)
+    if not code_niced:
+        code_niced = True
+        os.nice(10)
+    return d
+
+
+code_niced = False
+
+
+def code_out(obj):
+    """out(), in UTF-8 rather than \\u escapes: this page's own text is full
+    of them, and an escape is six bytes of the 384 KB ScriptExec keeps. As
+    bytes, whatever locale the server was started in."""
+    sys.stdout.flush()
+    sys.stdout.buffer.write(json.dumps(obj, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
+    sys.stdout.flush()
+    sys.exit(0)
+
+
+def code_size(s):
+    """A string's bytes in the answer: quotes, escapes and all."""
+    return len(json.dumps(s, ensure_ascii=False).encode("utf-8", "replace"))
+
+
+def code_status(d):
+    """(paths named by status, untracked ones, its raw bytes). --no-renames,
+    so one row is one path and a rename cannot hide the old one's name."""
+    raw = code_git(d, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    dirty, new = set(), set()
+    for e in raw.split(b"\0"):
+        if len(e) > 3:
+            p = os.fsdecode(e[3:])
+            dirty.add(p)
+            if e[:2] == b"??":
+                new.add(p)
+    return dirty, new, raw
+
+
+def code_base(d):
+    """(HEAD, the merge base with the live branch), full hashes."""
+    head = code_str(code_git(d, "rev-parse", "HEAD")).strip()
+    return head, code_str(code_git(d, "merge-base", live_branch(), head)).strip()
+
+
+def code_rev(d):
+    """What moves when anything does (design 1.5): HEAD, the merge base, the
+    status and each dirty file's size and mtime. The poll carries it, and
+    `changes` is asked for only when it differs, so an idle engineer costs
+    nothing past the poll. (rev, head, base, dirty, new)."""
+    head, base = code_base(d)
+    dirty, new, raw = code_status(d)
+    h = hashlib.sha256(f"{head}\0{base}\0".encode() + raw)
+    for p in sorted(dirty):
+        try:
+            s = os.lstat(os.path.join(d, p))
+            h.update(f"\0{s.st_size}:{s.st_mtime_ns}".encode())
+        except OSError:
+            pass
+    return h.hexdigest()[:16], head, base, dirty, new
+
+
+def code_names(d):
+    """(tracked, new and not ignored). `git ls-files`' two halves: whatever
+    is in neither does not exist here, which removes .env, lcars.db, binaries
+    and build output with one rule that needs no upkeep (design 3.2, step 2)."""
+    def names(*flags):
+        return {os.fsdecode(n) for n in code_git(d, "ls-files", "-z", *flags).split(b"\0") if n}
+    return names("--cached"), names("--others", "--exclude-standard")
+
+
+def code_checked(d, rel, base, commit=None, at=None):
+    """Steps 1 to 3 of the design's 3.2, in its order; failing exits with the
+    answer. True when the path is new (untracked). A path the branch deleted
+    is in no list of the tree, and its diff is still wanted: `git diff` naming
+    it against the base counts as naming it, and so does `commit` (a hash
+    already checked) naming it: a file one commit added and a later one took
+    out differs from the base in nothing, and is still in that commit. `at`
+    the same, for the branch as of that hash."""
+    if not code_shape(rel):
+        fail("not a path in the worktree", 2)
+    root = os.path.realpath(d)
+    real = os.path.realpath(os.path.join(root, rel))
+    if not real.startswith(root + os.sep):
+        fail("not shown: outside the worktree", 4, refused=True)
+    tracked, new = code_names(d)
+    if rel not in tracked and rel not in new and not code_git(
+            d, "diff", *CODE_DIFF, "--name-only", base, "--", rel) and not (commit and code_git(
+                d, "show", "--format=", *CODE_DIFF, "--name-only", commit, "--", rel)) and not (at and code_git(
+                    d, "diff", *CODE_DIFF, "--name-only", base, at, "--", rel)):
+        fail("no such file in the worktree", 4)
+    why = code_refused(rel)
+    if why:
+        fail("not shown: " + why, 4, refused=True)
+    return rel in new
+
+
+def code_read(d, rel):
+    """Step 4: the file's bytes through one fd, checked on that fd, so a swap
+    after the checks reads the file that was checked or fails. O_NOFOLLOW for
+    the last segment, /proc's view of the fd for the rest of the path."""
+    root = os.path.realpath(d)
+    try:
+        fd = os.open(os.path.join(root, rel), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            fail("not shown: a link", 4, refused=True)
+        fail("no such file in the worktree", 4)
+    with os.fdopen(fd, "rb") as f:
+        s = os.fstat(f.fileno())
+        if not stat.S_ISREG(s.st_mode):
+            fail("not shown: not a regular file", 4, refused=True)
+        with contextlib.suppress(OSError):
+            if not os.readlink(f"/proc/self/fd/{f.fileno()}").startswith(root + os.sep):
+                fail("not shown: outside the worktree", 4, refused=True)
+        if s.st_size > CODE_FILE:
+            fail(f"the file is over {CODE_FILE // (1024 * 1024)} MB", 5, size=s.st_size)
+        return f.read(CODE_FILE + 1)
+
+
+def code_ancestor(d, h):
+    """A hash the routes may read: on the engineer's branch, so they cannot
+    wander the object store. A deploy's rebase replaces hashes, so one gone
+    is a plain 404 and the page falls back to the file as it is."""
+    if not CODE_HEX_RE.match(h):
+        fail("not a hash", 2)
+    p = subprocess.run([*CODE_GIT, "rev-parse", "--verify", "--quiet", h + "^{commit}"], cwd=d,
+                       capture_output=True, timeout=CODE_GIT_TIMEOUT)
+    sha = code_str(p.stdout).strip()
+    if p.returncode != 0 or not sha:
+        fail("no such commit", 4)
+    if subprocess.run([*CODE_GIT, "merge-base", "--is-ancestor", sha, "HEAD"], cwd=d,
+                      capture_output=True, timeout=CODE_GIT_TIMEOUT).returncode != 0:
+        fail("not a commit of this branch", 4)
+    return sha
+
+
+def code_lines_count(data):
+    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+
+
+def code_binary(data):
+    return b"\0" in data[:8192]
+
+
+def code_commit_files(name, d, h, at=False):
+    """The files of one commit of the branch (R1's `commit=`), for the Commits
+    tab: the same rows as the list's, refused paths counted as hidden. A
+    commit never moves, so there is no rev and no mtime. `at`: the branch as
+    of that commit instead, what differs from the merge base there, for the
+    view pinned to what Number One reviewed (R2's `at=` is its diffs)."""
+    sha = code_ancestor(d, h)
+    what = ("diff", *CODE_DIFF) if at else ("show", "--format=", *CODE_DIFF)
+    to = (code_base(d)[1], sha) if at else (sha,)
+    words = code_git(d, *what, "--name-status", "-z", *to).split(b"\0")
+    kinds = {os.fsdecode(words[i + 1]): code_str(words[i]) for i in range(0, len(words) - 1, 2)}
+    counts = {}
+    for e in code_git(d, *what, "--numstat", "-z", *to).split(b"\0"):
+        parts = e.split(b"\t", 2)
+        if len(parts) == 3:
+            counts[os.fsdecode(parts[2])] = parts[:2]
+    subject = code_mask(code_str(code_git(d, "log", "-1", "--format=%s", sha)).strip())[:200]
+    res = {"name": name, "commit": sha[:12], "subject": subject, "hidden": 0, "files": [], "over": 0}
+    room = CODE_CHANGES - code_size(json.dumps(res, ensure_ascii=False)) - 64
+    rows = []
+    for p, k in sorted(kinds.items()):
+        if not code_shape(p) or code_refused(p) or os.fsencode(p) != p.encode("utf-8", "replace"):
+            res["hidden"] += 1
+            continue
+        a, r = counts.get(p, (b"0", b"0"))
+        rows.append({"path": p, "status": k, "add": 0 if a == b"-" else int(a), "del": 0 if r == b"-" else int(r),
+                     "binary": a == b"-", "dirty": False})
+    for i, r in enumerate(rows):
+        room -= code_size(json.dumps(r, ensure_ascii=False))
+        if i >= CODE_FILES or room < 0:
+            res["over"] = len(rows) - i
+            break
+        res["files"].append(r)
+    code_out(res)
+
+
+def cmd_code_changes(name, since="-", commit="-", at="-"):
+    """GET /engineer/<name>/changes?since=<rev> (R1): what differs from the
+    merge base, the worktree included. `since` equal to the rev: {same}.
+    `commit=<sha>`: that commit's files instead; `at=<sha>`: the branch's as
+    of that commit (code_commit_files)."""
+    d = code_worktree(name)
+    if since != "-" and not re.match(r"^[0-9a-f]{1,64}$", since):
+        fail("since must be a rev", 2)
+    if commit != "-" and at != "-":
+        fail("commit or at, not both", 2)
+    if commit != "-" or at != "-":
+        code_commit_files(name, d, commit if commit != "-" else at, at != "-")
+    rev, head, base, dirty, new = code_rev(d)
+    if since == rev:
+        code_out({"name": name, "rev": rev, "same": True})
+    # one row a path; a name that is not UTF-8, or that the path checks would
+    # refuse, could not be opened, so it is counted with the refused: nothing
+    # names here what the file route would not show
+    rows, hidden = [], 0
+    root = os.path.realpath(d)
+
+    def shown(p):
+        nonlocal hidden
+        if not code_shape(p) or code_refused(p) or os.fsencode(p) != p.encode("utf-8", "replace") \
+                or not os.path.realpath(os.path.join(root, p)).startswith(root + os.sep):
+            hidden += 1
+            return False
+        return True
+
+    words = code_git(d, "diff", *CODE_DIFF, "--name-status", "-z", base).split(b"\0")
+    kinds = {os.fsdecode(words[i + 1]): code_str(words[i]) for i in range(0, len(words) - 1, 2)}
+    counts = {}
+    for e in code_git(d, "diff", *CODE_DIFF, "--numstat", "-z", base).split(b"\0"):
+        parts = e.split(b"\t", 2)
+        if len(parts) == 3:
+            counts[os.fsdecode(parts[2])] = parts[:2]
+    for p, k in kinds.items():
+        if shown(p):
+            a, r = counts.get(p, (b"0", b"0"))
+            rows.append({"path": p, "status": k, "add": 0 if a == b"-" else int(a), "del": 0 if r == b"-" else int(r),
+                         "binary": a == b"-", "dirty": p in dirty})
+    for p in sorted(new):
+        if p not in kinds and shown(p):
+            row = {"path": p, "status": "A", "add": 0, "del": 0, "binary": False, "dirty": True, "new": True}
+            try:
+                full = os.path.join(d, p)
+                if stat.S_ISREG(os.lstat(full).st_mode) and os.path.getsize(full) <= CODE_FILE:
+                    with open(full, "rb") as f:
+                        data = f.read()
+                    row["binary"] = code_binary(data)
+                    row["add"] = 0 if row["binary"] else code_lines_count(data)
+            except OSError:
+                pass
+            rows.append(row)
+    for r in rows:
+        try:
+            r["mtime"] = int(os.lstat(os.path.join(d, r["path"])).st_mtime)
+        except OSError:
+            r["mtime"] = 0
+    rows.sort(key=lambda r: (-r["mtime"], r["path"]))
+    log = code_git(d, "log", f"-{CODE_COMMITS}", "--format=%h%x00%s%x00%ct", f"{base}..{head}")
+    commits = []
+    for line in code_str(log).splitlines():
+        c = line.split("\0")
+        if len(c) == 3:
+            commits.append({"hash": c[0], "subject": code_mask(c[1])[:200], "time": int(c[2] or 0)})
+    ahead = int(code_str(code_git(d, "rev-list", "--count", f"{base}..{head}")).strip() or 0)
+    res = {"name": name, "rev": rev, "base": live_branch(), "base_sha": base[:12], "head": head[:12], "ahead": ahead,
+           "hidden": hidden, "commits": commits, "files": [], "over": 0}
+    room = CODE_CHANGES - code_size(json.dumps(res, ensure_ascii=False)) - 64
+    for i, r in enumerate(rows):
+        room -= code_size(json.dumps(r, ensure_ascii=False))
+        if i >= CODE_FILES or room < 0:
+            res["over"] = len(rows) - i
+            break
+        res["files"].append(r)
+    code_out(res)
+
+
+def code_fit(text, budget=CODE_BYTES):
+    """(text, truncated): whole lines of it, as much as fits as JSON."""
+    if len(text) * 2 < budget and code_size(text) <= budget:
+        return text, False
+    kept, used = [], 0
+    for line in text.split("\n"):
+        used += code_size(line) + 2
+        if used > budget:
+            return "\n".join(kept) + "\n", True
+        kept.append(line)
+    return text, False
+
+
+def cmd_code_diff(name, path="", commit="-", at="-"):
+    """GET /engineer/<name>/diff?path=<p>[&commit=<sha>][&at=<sha>] (R2): one
+    file's unified diff against the merge base, the worktree included.
+    `commit`: in that commit alone. `at`: the branch as of that commit."""
+    d = code_worktree(name)
+    if not code_shape(path):
+        fail("not a path in the worktree", 2)
+    if commit != "-" and at != "-":
+        fail("commit or at, not both", 2)
+    for h in (commit, at):
+        if h != "-" and not CODE_HEX_RE.match(h):
+            fail("not a hash", 2)
+    head, base = code_base(d)
+    sha = code_ancestor(d, commit) if commit != "-" else None
+    upto = code_ancestor(d, at) if at != "-" else None
+    new = code_checked(d, path, base, sha, upto)
+    res = {"name": name, "path": path, "binary": False, "truncated": False, "diff": ""}
+    if sha:
+        raw = code_git(d, "show", "--format=", *CODE_DIFF, sha, "--", path)
+    elif upto:
+        raw = code_git(d, "diff", *CODE_DIFF, base, upto, "--", path)
+    elif new:
+        # git diff shows nothing of an untracked file: all of it is added.
+        # Read as the file route reads, never by `--no-index`, which would
+        # follow whatever the path has become since the checks
+        data = code_read(d, path)
+        if code_binary(data):
+            res["binary"] = True
+            code_out(res)
+        body = code_str(data)
+        n = code_lines_count(data)
+        lines = body.split("\n")
+        if body.endswith("\n"):
+            lines.pop()
+        raw = (f"--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{n} @@\n" + "".join("+" + x + "\n" for x in lines)).encode("utf-8", "replace")
+    else:
+        raw = code_git(d, "diff", *CODE_DIFF, base, "--", path)
+    if re.search(rb"^(Binary files |GIT binary patch)", raw[:4096], re.M):
+        res["binary"] = True
+        code_out(res)
+    res["diff"], res["truncated"] = code_fit(code_mask(code_str(raw)))
+    code_out(res)
+
+
+# The tour (docs/design/code-pairing.md 2.6): a report's last section, the
+# files in reading order, written by the engineer and read here from the
+# transcript, where the report already is: nothing is stored twice. Words of
+# the engineer's, so a refused path is counted and never named, and the
+# sentences go through the mask as the code does.
+CODE_TOUR_STOPS = 40
+CODE_TOUR_SAY = 400
+CODE_TOUR_SCAN = 64 * 1024 * 1024  # of one transcript, from its end
+CODE_TOUR_PAST = 3                 # earlier conversations read: a /clear after a report
+CODE_TOUR_HEAD_RE = re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?Tour:(?:\*\*)?\s*$")
+CODE_TOUR_STOP_RE = re.compile(
+    r"^\s*(?:[-*•]\s+|\d+[.)]\s+)?(?:\*\*)?`?(?P<p>[^\s`*:]+):(?P<lo>\d{1,7})(?:[-–](?P<hi>\d{1,7}))?`?(?:\*\*)?"
+    r"(?:\s*[-–—:]\s*|\s+|$)(?P<say>.*)$")
+CODE_REPORT_RE = re.compile(r"^(?:\s*(?:room|to):: [^\n]*\n)*\s*Report:")
+
+
+def code_tour_parse(text, root=""):
+    """A message's tour: ({stops, hidden}) or None when it has no Tour: section
+    with a stop in it. The last such heading wins. A line indented under a stop
+    goes on with its sentence; a blank line is a list's spacing; anything else
+    ends the section. `root`: a worktree's absolute path, cut to a relative one."""
+    lines = str(text).replace("\r\n", "\n").split("\n")
+    heads = [i for i, x in enumerate(lines) if CODE_TOUR_HEAD_RE.match(x)]
+    for at in reversed(heads):
+        stops, hidden = [], 0
+        for x in lines[at + 1:]:
+            m = CODE_TOUR_STOP_RE.match(x)
+            p = m.group("p") if m else ""
+            if m and root and p.startswith(root + "/"):
+                p = p[len(root) + 1:]
+            if m and code_shape(p):
+                if code_refused(p):
+                    hidden += 1
+                    stops.append(None)
+                    continue
+                lo = int(m.group("lo"))
+                hi = max(lo, int(m.group("hi") or lo))
+                stops.append({"path": p, "lo": lo, "hi": hi, "say": m.group("say").strip()})
+            elif not x.strip():
+                continue
+            elif stops and x[:1].isspace():
+                if stops[-1]:
+                    stops[-1]["say"] = (stops[-1]["say"] + " " + x.strip()).strip()
+            else:
+                break
+        stops = [s for s in stops if s]
+        if stops or hidden:
+            for s in stops:
+                s["say"] = code_mask(s["say"])[:CODE_TOUR_SAY]
+            return {"stops": stops[:CODE_TOUR_STOPS], "hidden": hidden + max(0, len(stops) - CODE_TOUR_STOPS)}
+    return None
+
+
+def code_tour_lines(path):
+    """A transcript's lines that can hold a report, newest first, read from
+    the end in blocks: only what names `Tour:` or `Report:` is decoded, and a
+    long conversation costs its size in reads, up to CODE_TOUR_SCAN."""
+    size = os.path.getsize(path)
+    stop = max(0, size - CODE_TOUR_SCAN)
+    with open(path, "rb") as f:
+        pos, rest = size, b""
+        while pos > stop:
+            step = min(pos - stop, 1 << 20)
+            pos -= step
+            f.seek(pos)
+            parts = (f.read(step) + rest).split(b"\n")
+            rest = parts.pop(0) if pos > 0 else b""
+            for part in reversed(parts):
+                if b"Tour:" in part or b"Report:" in part:
+                    yield part.decode("utf-8", "replace")
+
+
+def cmd_code_tour(name):
+    """GET /engineer/<name>/tour: the tour of their latest report. The newest
+    of their messages that has a Tour: section or opens with Report: decides:
+    a report with none has no tour, however good the one before it (that one
+    was of other work). A /clear starts a new transcript, so the last few
+    earlier conversations are read too."""
+    d = code_worktree(name)
+    st = load(name) or {}
+    sids = [st.get("session")] + [p.get("session") for p in reversed(st.get("past") or [])][:CODE_TOUR_PAST]
+    root = os.path.realpath(d)
+    for sid in sids:
+        path = transcript(sid) if sid else None
+        if not path:
+            continue
+        for line in code_tour_lines(path):
+            evs = [e for e in events_of(line, "tour", 1 << 20) if e.get("r") == "them" and e.get("t")]
+            for e in reversed(evs):
+                t = code_tour_parse(e["t"], root)
+                if t:
+                    code_out({"name": name, "tour": {**t, "at": e.get("at") or 0}})
+                if CODE_REPORT_RE.match(e["t"]):
+                    code_out({"name": name, "tour": None, "reported": e.get("at") or 0})
+    code_out({"name": name, "tour": None, "reported": 0})
+
+
+def code_lang(rel, data):
+    lang = CODE_LANGS.get(os.path.splitext(rel)[1].lower(), "")
+    if not lang and data[:2] == b"#!":
+        first = data[:80].split(b"\n")[0]
+        lang = "py" if b"python" in first else "sh"
+    return lang
+
+
+def code_ctx(text, off, lang):
+    """The colouriser's state for the line at `off` (design 3.4): its language
+    and the word it carries, as `js t`, `css c`, `html`. A wrong ctx is wrong
+    colour, never wrong text, so a regex literal holding a quote may fool it."""
+    if lang == "html":
+        for m in CODE_REGION_RE.finditer(text):
+            if m.start() > off:
+                break
+            if m.start(2) <= off <= m.end(2):
+                sub = "css" if m.group(1).lower() == "style" else "js"
+                return code_ctx(text[m.start(2):m.end(2)], off - m.start(2), sub)
+    scan = CODE_SCAN.get(lang)
+    if scan is None:
+        return lang
+    for m in scan.finditer(text):
+        if m.start() >= off:
+            break
+        if m.end() > off:
+            for opener, word in CODE_OPENERS:
+                if m.group(0).startswith(opener):
+                    return f"{lang} {word}"
+            break
+    return lang
+
+
+def code_list(d, name):
+    """`?list=1`: the names a picker may offer."""
+    tracked, new = code_names(d)
+    names, hidden, room, truncated = [], 0, CODE_BYTES, False
+    for p in sorted(tracked | new):
+        if not code_shape(p) or code_refused(p):
+            hidden += 1
+            continue
+        room -= code_size(p) + 2
+        if room < 0:
+            truncated = True
+            break
+        names.append(p)
+    code_out({"name": name, "names": names, "hidden": hidden, "truncated": truncated})
+
+
+def cmd_code_file(name, path="-", frm="1", n=str(CODE_LINES), rev="-"):
+    """GET /engineer/<name>/file?path=<p>[&from=<n>&n=<lines>][&rev=<sha>]
+    (R3): a window of a file's text, 1000 lines and 256 KB at most, a line cut
+    at 2000 characters. `?list=1`, no path: the names a picker may offer.
+    2 a bad argument, 4 no such file or one refused, 5 a file over 8 MB."""
+    d = code_worktree(name)
+    if path == "-":
+        code_list(d, name)
+    if not code_shape(path):
+        fail("not a path in the worktree", 2)
+    if not (frm.isascii() and frm.isdigit() and n.isascii() and n.isdigit()) or len(frm) > 9 or len(n) > 9:
+        fail("from and n must be numbers", 2)
+    if rev != "-" and not CODE_HEX_RE.match(rev):
+        fail("not a hash", 2)
+    head, base = code_base(d)
+    code_checked(d, path, base)
+    if rev == "-":
+        data = code_read(d, path)
+    else:
+        sha = code_ancestor(d, rev)
+        tree = code_git(d, "ls-tree", "-z", sha, "--", path).split(b"\0")[0]
+        m = re.match(rb"^(100644|100755) blob ([0-9a-f]{40})\t", tree)
+        if not m:
+            fail("no such file at that commit", 4)
+        oid = m.group(2).decode()
+        size = int(code_git(d, "cat-file", "-s", oid).strip() or 0)
+        if size > CODE_FILE:
+            fail(f"the file is over {CODE_FILE // (1024 * 1024)} MB", 5, size=size)
+        data = code_git(d, "cat-file", "blob", oid)
+    blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    res = {"name": name, "path": path, "size": len(data), "blob": blob, "lang": code_lang(path, data)}
+    if code_binary(data):
+        code_out({**res, "binary": True, "from": 1, "lines": [], "total": 0})
+    # split("\n"), not splitlines(): a form feed must not move every number
+    # after it away from the one git and the engineer's editor say
+    text = code_mask_pem(code_str(data))
+    lines = text.split("\n")
+    if text.endswith("\n"):
+        lines.pop()
+    start = max(int(frm), 1)
+    want = min(int(n) or CODE_LINES, CODE_LINES)
+    room, got, cut = CODE_BYTES, [], []
+    for i in range(start - 1, min(start - 1 + want, len(lines))):
+        line = code_mask_line(lines[i])
+        if len(line) > CODE_LINE:
+            line = line[:CODE_LINE] + "…"
+            cut.append(i + 1)
+        room -= code_size(line) + 2
+        if room < 0 and got:
+            break
+        got.append(line)
+    off = sum(map(len, lines[:start - 1])) + start - 1
+    code_out({**res, "from": start, "lines": got, "total": len(lines), "cut": cut,
+              "ctx": code_ctx(text, off, res["lang"]) if start > 1 else res["lang"]})
+
+
 def deploy_metrics(outcome, t0, verb="deploy", now=None):
     """A deploy or rollback ended: no longer running; a deploy counted and
     timed, a rollback that went live counted."""
@@ -4949,6 +6827,30 @@ def c_changed(a, b):
     return any(re.search(r"\.(c|h)$|^Makefile$", f) for f in files)
 
 
+def mcp_changed(a, b):
+    """The MCP sidecar's code moved between a and b (docs/design/mcp-server.md
+    section 8): the unit reads it from the live checkout, so a deploy that
+    changes it restarts lcars-mcp.service."""
+    files = git("diff", "--name-only", a, b, cwd=LIVE).splitlines()
+    return any(f.startswith("scripts/mcp/") for f in files)
+
+
+def restart_mcp():
+    """Restarts lcars-mcp.service through its one sudoers line (`sudo -n`:
+    never a password prompt in a deploy). "" when it worked, else the
+    warning for the outcome: a box without the unit, or without the sudoers
+    line, is a deploy that landed with the sidecar on its old code, never a
+    failed one - the journal's server is unaffected either way."""
+    try:
+        p = run(["sudo", "-n", "systemctl", "restart", "lcars-mcp.service"], timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"lcars-mcp.service NOT restarted: {e}"
+    if p.returncode != 0:
+        why = ((p.stderr or p.stdout).strip().splitlines() or [f"exit {p.returncode}"])[-1][-200:]
+        return f"lcars-mcp.service NOT restarted: {why}"
+    return ""
+
+
 def rebuild():
     """Runs vps-rebuild.sh, its output into the deploy's log as before.
     Returns "" when it worked, else what to say: the script's last line of
@@ -5038,6 +6940,7 @@ def wait_until_idle(name):
 
 def do_deploy(name):
     d, lb, br = wt(name), live_branch(), branch(name)
+    borrow_tools(d)  # the suite's first step needs esbuild, whoever made the worktree
     wait_until_idle(name)
     if run(["git", "status", "--porcelain"], cwd=d).stdout.strip():
         raise RuntimeError(f"{name}'s worktree has uncommitted changes; ask them to commit")
@@ -5129,9 +7032,30 @@ def deploy_rebased(name, d, lb, br, floor):
         set_deploy(classified=touched)
         step("CLASSIFIED: this deploy touches " + ", ".join(touched) + " - the captain's own word (Q6)")
     web_suite(d, files, lb)
+    grow = growth_line(d, prev)
     msg = land_commits(name, prev, new, files)
+    msg += f" - {grow}" if grow else ""
     return msg + (" - CLASSIFIED: touches " + ", ".join(touched) + "; Number One escalates it to the captain (Q6)"
                   if touched else "")
+
+
+def growth_line(d, base):
+    """The deploy's `growth:` line (docs/design/sdlc-agents.md 6): the
+    branch's scripts/growth.py on the rebased tree against base, the live
+    branch it was rebased onto. Information while the captain's enforce is
+    off: it never fails the deploy, and a growth.py that breaks or is not
+    there is a line saying so, or nothing."""
+    g = os.path.join(d, "scripts/growth.py")
+    if not os.path.exists(g):
+        return ""
+    try:
+        p = run(["/usr/bin/python3", g, "line", "--base", base], cwd=d, timeout=120)
+        s = (p.stdout or "").strip().splitlines()
+        grow = s[-1] if p.returncode == 0 and s else f"growth: not measured (exit {p.returncode})"
+    except subprocess.TimeoutExpired:
+        grow = "growth: not measured (over 120 s)"
+    step(grow)
+    return grow
 
 
 # The page's trusted code (docs/design/confidential-entries.md, section 7 and
@@ -5209,16 +7133,197 @@ def web_suite(d, files, base=None):
         else:
             step("running the web suite (PERF=0)")
         # the suite's fake API is filled from a journal, which a worktree has
-        # none of: it gets the live one, which gen.py opens read-only and
-        # immutable. PERF=0 says what the step above says.
+        # none of: it gets a snapshot of the live one (live_copy), never the
+        # file itself - gen.py opens it immutable, which on the live file
+        # missed the WAL's rows and could read across a checkpoint. A box
+        # with no live journal (a fresh clone) leaves run.sh its synthetic
+        # one. PERF=0 says what the step above says.
         env = dict(os.environ, PERF="0", CHANGED_BASE=base or live_branch())
-        env.setdefault("LCARS_TEST_DB", os.path.join(LIVE, "lcars.db"))
+        env.pop("LCARS_TEST_DB", None)
         with cores(lambda who: step(f"waiting for the cores: {who}"), "deploy"):
-            p = run(args, cwd=d, timeout=900, inp="", env=env)
+            with live_copy("deploy-" + time.strftime("%Y%m%d-%H%M%S"), missing_ok=True,
+                           on_wait=lambda: step("waiting for the live copy another run holds")) as db:
+                if db:
+                    env["LCARS_TEST_DB"] = db
+                    step(f"the suite reads a copy of the live journal ({live_copy_said(db)})")
+                p = run(args, cwd=d, timeout=900, inp="", env=env)
         env_out = p.stdout + p.stderr
         print(env_out[-3000:])
         if p.returncode != 0 or re.search(r"^\s*FAIL|RESULT:?\s*FAIL", env_out, re.M):
             raise RuntimeError("the web suite failed in the worktree; nothing was deployed")
+
+
+# The live journal's copy for the behaviour suite (docs/design/live-copy-
+# suite.md): the deploy's web suite and `live-suite` read the captain's
+# rows from a snapshot, never from the live file. SQLite's backup API on a
+# mode=ro connection: the WAL's rows included, a consistent snapshot under a
+# read lock, the server writing on meanwhile. Into <STATE>/live-copy/<id>/,
+# on disk (/tmp is tmpfs on the VPS: RAM), 0700 and 0600, deleted when the
+# run ends whatever happens; one copy on the box at a time (live-copy.lock,
+# held for the copy's life, so a directory there with the lock free is a
+# killed run's, and reap deletes it: reap_live_copies).
+LIVE_COPY_FREE_X = 2  # free space wanted on the copy's disk: twice the journal
+
+
+class LiveCopyRefused(RuntimeError):
+    pass
+
+
+def live_db():
+    return os.path.join(LIVE, "lcars.db")
+
+
+def live_copy_root():
+    return os.path.join(STATE, "live-copy")
+
+
+def live_copy_said(db):
+    try:
+        size = os.path.getsize(db)
+    except OSError:
+        size = 0
+    return f"{size / (1 << 20):.1f} MB, copied in {LIVE_COPY_SECS.get(db, 0):.1f}s"
+
+
+LIVE_COPY_SECS = {}
+
+
+def inside(path, root):
+    path, root = os.path.realpath(path), os.path.realpath(root)
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+@contextlib.contextmanager
+def live_copy(cid, src=None, missing_ok=False, on_wait=None):
+    """A snapshot of the live journal at <STATE>/live-copy/<cid>/lcars.db,
+    yielded as its path and deleted as the block ends; None with
+    `missing_ok` where there is no live journal. LiveCopyRefused, with
+    why, for: no journal (else), a bad id, a copy that would be inside a
+    checkout or be the journal itself, too little disk."""
+    src = src or live_db()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}", cid or ""):
+        raise LiveCopyRefused(f"not a copy's id: {cid!r}")
+    if not os.path.isfile(src):
+        if missing_ok:
+            yield None
+            return
+        raise LiveCopyRefused(f"there is no live journal on this box ({src}): nothing to copy, and the "
+                              f"synthetic journal is no stand-in for it")
+    root = live_copy_root()
+    d = os.path.join(root, cid)
+    for co in (LIVE, ROOT, os.path.dirname(src)):
+        if inside(d, co):
+            raise LiveCopyRefused(f"the copy's place {d} is inside {co}: never in a checkout or beside the journal")
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    with open(os.path.join(STATE, "live-copy.lock"), "a") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if on_wait:
+                on_wait()
+            fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            # the journal and its WAL, which the backup folds in
+            size = sum(os.path.getsize(p) for p in (src, src + "-wal") if os.path.exists(p))
+            free = shutil.disk_usage(root).free
+            if free < LIVE_COPY_FREE_X * size:
+                raise LiveCopyRefused(f"too little disk for the copy: {free >> 20} MB free on {root}, "
+                                      f"{LIVE_COPY_FREE_X} x the journal's {size >> 20} MB wanted")
+            shutil.rmtree(d, ignore_errors=True)  # a killed run's of the same id
+            os.mkdir(d, 0o700)
+            dst = os.path.join(d, "lcars.db")
+            os.close(os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            if os.path.samefile(dst, src):
+                raise LiveCopyRefused(f"the copy {dst} is the live journal itself")
+            import urllib.parse  # here: a poll, every 2 s, never needs it
+            t0 = time.monotonic()
+            s = sqlite3.connect(f"file:{urllib.parse.quote(src)}?mode=ro", uri=True)
+            try:
+                t = sqlite3.connect(dst)
+                try:
+                    s.backup(t)
+                finally:
+                    t.close()
+            finally:
+                s.close()
+            os.chmod(dst, 0o600)
+            LIVE_COPY_SECS[dst] = time.monotonic() - t0
+            yield dst
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+            LIVE_COPY_SECS.pop(os.path.join(d, "lcars.db"), None)
+
+
+LIVE_SUITE_TIMEOUT_MIN = 20
+LIVE_SUITE_USAGE = "live-suite <name> [--changed]"
+
+
+def live_suite_args(args):
+    """--changed or nothing: no --keep, no command of one's own."""
+    if any(a != "--changed" for a in args) or len(args) > 1:
+        fail("usage: " + LIVE_SUITE_USAGE + " (nothing else: the command is fixed, and the copy is never kept)", 2)
+    return bool(args)
+
+
+def cmd_live_suite(name, *args):
+    """The behaviour suite on a snapshot of the live journal, as the deploy
+    runs it (docs/design/live-copy-suite.md): a job on the line whose
+    command is fixed - live-suite-run, in this engineer's worktree."""
+    changed = live_suite_args(args)
+    if not os.path.isfile(live_db()):
+        fail(f"there is no live journal on this box ({live_db()}): live-suite runs on a copy of it, and the "
+             f"synthetic journal is no stand-in (run.sh alone uses that)", 3)
+    cmd = shlex.join([sys.executable, os.path.abspath(__file__), "live-suite-run", name] + ["--changed"] * changed)
+    return cmd_job(name, "--timeout", str(LIVE_SUITE_TIMEOUT_MIN),
+                   "--label", "live-suite" + " --changed" * changed, "--", cmd)
+
+
+def cmd_live_suite_run(name, *args):
+    """In the job (job_exec sets LCARS_JOB_ID): the copy, run.sh on it in
+    the worktree, the copy gone; its exit code run.sh's."""
+    changed = live_suite_args(args)
+    jid = os.environ.get("LCARS_JOB_ID", "")
+    if not jid.startswith(name + "-"):
+        fail(f"live-suite-run runs only as {name}'s job: `engineer.py {LIVE_SUITE_USAGE}`", 2)
+    d = wt(name)
+    if not os.path.isfile(os.path.join(d, "lcars-ui/test/run.sh")):
+        fail(f"no lcars-ui/test/run.sh in {d}", 2)
+    try:
+        with live_copy(jid, on_wait=lambda: print("==> waiting for the live copy another run holds", flush=True)) as db:
+            print(f"==> the suite on a copy of the live journal ({live_copy_said(db)})", flush=True)
+            env = dict(os.environ, PERF="0", LCARS_TEST_DB=db, CHANGED_BASE=live_branch())
+            rc = subprocess.run(["sh", "lcars-ui/test/run.sh"] + ["--changed"] * changed, cwd=d,
+                                stdin=subprocess.DEVNULL, env=env).returncode
+    except LiveCopyRefused as e:
+        fail(str(e), 3)
+    print("==> the copy deleted", flush=True)
+    sys.exit(rc if rc >= 0 else 128 - rc)
+
+
+def reap_live_copies(dry=False):
+    """Copies a killed run left: every directory under live-copy/ when its
+    lock is free (no copy is live then). ([path], bytes)."""
+    root = live_copy_root()
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return [], 0
+    gone, freed = [], 0
+    with open(os.path.join(STATE, "live-copy.lock"), "a") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return [], 0  # a copy is live: the next reap sees to any left
+        for n in names:
+            p = os.path.join(root, n)
+            if os.path.islink(p) or not os.path.isdir(p):
+                continue
+            size = tree_bytes(p)
+            if not dry:
+                shutil.rmtree(p, ignore_errors=True)
+            gone.append(p)
+            freed += size
+    return gone, freed
 
 
 def suite_scope(d, base):
@@ -5251,9 +7356,13 @@ def land_commits(name, prev, new, files):
             if why.startswith("ROLLBACK FAILED"):
                 raise RuntimeError(why + "; " + LIVE + " is reset to " + prev[:8] + ", so the binary and the checkout disagree")
             raise RuntimeError("the rebuild failed (" + why + "); the server and " + LIVE + " are back where they were")
+    mcp_warn = ""
+    if mcp_changed(prev, new):
+        step("scripts/mcp changed: restarting lcars-mcp.service")
+        mcp_warn = restart_mcp()
     with open(HISTORY, "a") as f:
         f.write(json.dumps(rec) + "\n")
-    warns = [w for w in (push(), no1_after_land()) if w]
+    warns = [w for w in (mcp_warn, push(), no1_after_land()) if w]
     rel = release_write(prev, new)
     if rel:
         warns.append(rel)
@@ -5651,7 +7760,10 @@ def queue_seat(s, titles):
         orders.setdefault(to, dict(n, note=True))
     h = s.get("holder")
     waiting = s.get("waiting") or {}
-    res = {"holder": who(h["name"], {k: h[k] for k in ("since", "by", "idle", "yielded") if h.get(k)}) if h else None,
+    extra = {k: h[k] for k in ("since", "by", "idle", "yielded") if h.get(k)} if h else {}
+    if S.pair_on(s, time.time()):
+        extra["pair"] = {"until": s["pair"]["until"], "last": s["pair"]["start"] + S.PAIR_CAP}
+    res = {"holder": who(h["name"], extra) if h else None,
            "queue": [who(e["name"], dict({"since": e.get("t", 0), "by": e.get("by", "")}, **orders.get(e["name"], {})))
                      for e in s.get("queue") or []],
            "waiting": [who(n, {"since": int(t)}) for n, t in sorted(waiting.items(), key=lambda x: x[1])]}
@@ -5862,8 +7974,8 @@ def bash_kind(cmd):
 # (slice 3); `run.sh --changed` is light here, as most of its runs are
 # (changed.py would have to run to tell), and the brief says when it is not.
 HEAVY_SCRIPTS = {"run.sh", "perf.py", "buttons.py", "qa_chat.py", "keyboard.py", "dates.sh", "architect.py",
-                 "deckvoice.py", "editor.py", "classified.py", "deckshots.py", "deckmem.py", "shots.py",
-                 "pictures.sh"}  # site/manual/pictures.sh: shots.py inside
+                 "deckvoice.py", "deckchart.py", "editor.py", "classified.py", "deckshots.py", "deckmem.py",
+                 "deckduo.py", "duo.py", "shots.py", "pictures.sh"}  # site/manual/pictures.sh: shots.py inside
 HEAVY_MAKE = {"lcars-release", "lcars-one", "lcars-embed", "lcars-static"}
 HEAVY_DENY = ("{what} is a heavy command: run it as `{eng} job {name} -- <the command>` "
               "(inline when nobody waits; else queued, and you end your turn - docs/design/job-queue.md)")
@@ -5878,9 +7990,11 @@ def heavy_check(name, h):
     what = heavy_command((h.get("tool_input") or {}).get("command", ""))
     if not what:
         return None
+    eng = os.path.join(LIVE, "scripts/engineer.py")
+    why = (f"live-suite-run is a job's inside: run `{eng} live-suite {name} [--changed]`" if "live-suite" in what
+           else HEAVY_DENY.format(what=what, eng=eng, name=name))
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                   "permissionDecisionReason": HEAVY_DENY.format(
-                                       what=what, eng=os.path.join(LIVE, "scripts/engineer.py"), name=name)}}
+                                   "permissionDecisionReason": why}}
 
 
 def cmd_heavy_check(name):
@@ -5936,7 +8050,10 @@ def heavy_command(cmd):
         if not words:
             continue
         if is_engineer_py(words):
-            return ""  # `engineer.py job ...` (or any verb of it) is never itself heavy
+            # `engineer.py job ...` (or any verb of it) is never itself heavy,
+            # but for a job's own inside, run bare
+            verb = words[1 if os.path.basename(words[0]) == "engineer.py" else 2:][:1]
+            return "engineer.py live-suite-run" if verb == ["live-suite-run"] else ""
         if os.path.basename(cmd_script(words)) == "steward.py":
             continue  # a data fix (steward_allow), never heavy: the parts after it still are
         if os.path.basename(words[0]) == "make":
@@ -5959,7 +8076,10 @@ def heavy_command(cmd):
 # docs/design/job-queue.md, "More than one", rule 5). Those that measure
 # time or fill the box run alone: perf, run.sh with perf, deckshots, shots,
 # deckmem, the explainer's render, the deck models' build, dates.sh (not
-# measured yet), and anything not known here.
+# measured yet), and anything not known here. deckchart.py is one of
+# those: the ship and the chart's layout in software WebGL peak at ~3.5 GB,
+# and the browser class's 1.5 GB had the OOM killer take its Chromium
+# mid-beam on every run (2 Nov 2026).
 JOB_BROWSER = {"buttons.py", "qa_chat.py", "editor.py", "architect.py", "deckvoice.py", "classified.py"}
 # The short functional tests (CLAUDE.md's list, under ~2 min): each on a
 # scratch server of its own on a free port and temp dirs, at most one
@@ -6557,6 +8677,13 @@ def seat_status(info):
     return "idle" if s in ("idle", "done") else "blocked" if s == "blocked" else "working"
 
 
+def seat_fact(name):
+    """An engineer's seat_status, as the seat's moves read it: one whose
+    refresh is between its handover and its clear is at work, never stopped."""
+    f = seat_status(agent_info(name))
+    return "working" if f == "idle" and refresh_holding(load(name) or {}) else f
+
+
 def pid_alive(pid):
     try:
         os.kill(int(pid), 0)
@@ -6574,7 +8701,7 @@ def seat_facts(s, now=None):
         if S.is_crew(n):
             facts[n] = "alive" if e.get("pid") and pid_alive(e["pid"]) else "off"
         elif NAME_RE.match(n) and load(n):
-            facts[n] = seat_status(agent_info(n))
+            facts[n] = seat_fact(n)
     # "working" by herdr's word, with nothing written to the transcript for
     # SLICE: a hung tool or a session that is not there. A turn at work
     # writes every step (each tool call and result), so a live one is never
@@ -6595,14 +8722,17 @@ def seat_strays(s, now):
     """Engineers running here outside the seat: those started before it
     existed, or by hand. With the seat empty, one at work takes it; an idle
     one is stopped (it holds memory and has nothing to do); one at work
-    beside the holder is left to finish, and stopped once idle."""
+    beside the holder is left to finish, and stopped once idle. One pinned
+    is none of this: they work outside the seat, and are never taken into it."""
     S = seat_mod()
     h = s["holder"]["name"] if s["holder"] else None
     for p in sorted(glob.glob(os.path.join(STATE, "*.json"))):
         n = os.path.basename(p)[:-5]
         if n in NOT_NAMES or not NAME_RE.match(n) or n == h or not seated(n):
             continue
-        st = seat_status(agent_info(n))
+        if (load(n) or {}).get("pinned"):
+            continue
+        st = seat_fact(n)
         if st == "off":
             continue
         if st == "idle":
@@ -6656,7 +8786,13 @@ def seat_deliver(name, wait=30):
     # a clear that fails still delivers (into the old conversation)
     fresh = st == "idle" and any(S.inbox_fresh(r) for r in rows)
     if fresh:
-        clear_session(name, old_task_label(name))
+        code, res = clear_session(name, old_task_label(name))
+        if code != 0 and not res.get("clean", True):
+            # not typed into a dialog or onto an unsent /clear: the rows
+            # wait in the inbox, and Number One hears why
+            notify_no1(name, f"[seat] {name}'s inbox was not delivered: {res.get('error')}, and the input "
+                             f"box is not empty to type into.")
+            return False
     if st == "idle":
         sync_to_base(name)
         # a person's order begins a task; the ship's and the seat's notes do not
@@ -6681,19 +8817,66 @@ def seat_deliver(name, wait=30):
     return True
 
 
-def seat_move(rounds=4):
+class SeatBusy(Exception):
+    """seat.run not had within a seat_run's wait."""
+
+
+_SEAT_RUN = threading.local()
+
+
+@contextlib.contextmanager
+def seat_run(wait=None):
+    """The movers' lock, seat.run, re-entrant within a thread. A mover holds
+    it for the whole move, and what it calls may take it again: a fresh
+    order for an idle agy member is cleared by a restart (seat_deliver,
+    clear_session, agy_clear, model_restart, session_restart), and flock
+    on a second open() of the file waits on its own first (11-28: the
+    mover sat 9 minutes on itself, then the reap's did). Counted per
+    thread, not per process: the server imports this module and serves
+    each request on a thread of its own. `wait`: seconds to try before
+    SeatBusy (the reap's), else it waits as long as it takes."""
+    if getattr(_SEAT_RUN, "depth", 0):
+        _SEAT_RUN.depth += 1
+        try:
+            yield
+        finally:
+            _SEAT_RUN.depth -= 1
+        return
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "seat.run"), "a") as f:
+        if wait is None:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        else:
+            end = time.time() + wait
+            while True:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.time() >= end:
+                        raise SeatBusy(f"seat.run held for over {wait:g} s")
+                    time.sleep(1)
+        _SEAT_RUN.depth = 1
+        try:
+            yield
+        finally:
+            _SEAT_RUN.depth = 0
+
+
+def seat_move(rounds=4, wait=None):
     """Bring the seat up to date: who left, whose turn is over, who is next;
-    and do it. One mover at a time; each round reads the entry afresh."""
+    and do it. One mover at a time (seat_run; `wait` its bound); each round
+    reads the entry afresh."""
     S = seat_mod()
     host = os.uname().nodename
-    with S.locked(STATE, "seat.run"):
+    with seat_run(wait):
         moved = []
         for _ in range(rounds):
             now = time.time()
             with S.changing(STATE, host) as s:
                 seat_strays(s, now)
                 queued = {e["name"]: e.get("t") for e in s["queue"]}
-                new, acts = S.step(s, seat_facts(s, now), now)
+                new, acts = S.step(s, seat_facts(s, now), now, pinned_names())
                 s.clear()
                 s.update(new)
             waits = [now - queued[a[1]] for a in acts if a[0] in ("start", "grant") and queued.get(a[1])]
@@ -6718,6 +8901,8 @@ def seat_move(rounds=4):
         h = s["holder"]
         if h and not S.is_crew(h["name"]) and seat_status(agent_info(h["name"])) != "off":
             seat_deliver(h["name"])
+        pins_wake()
+        pins_deliver()
         return moved, s
 
 
@@ -6731,8 +8916,7 @@ def seat_start(name):
     if not load(name):
         err = "no such engineer"
     else:
-        p = subprocess.run([sys.executable, os.path.abspath(__file__), "seat-start", name], input="{}",
-                           capture_output=True, text=True, timeout=240)
+        p = run([sys.executable, os.path.abspath(__file__), "seat-start", name], inp="{}", timeout=240)
         if p.returncode != 0:
             try:
                 err = json.loads(p.stdout.strip().splitlines()[-1]).get("error") or ""
@@ -6743,6 +8927,8 @@ def seat_start(name):
         if err:
             if s["holder"] and s["holder"]["name"] == name:
                 s["holder"] = None
+            if (s.get("pair") or {}).get("name") == name:  # waits for the retry
+                s["pair"] = {"name": name, "until": int(time.time() + S.PAIR_CAP)}
             if load(name):
                 s["queue"].insert(0, {"name": name, "t": int(time.time()), "by": "retry"})
             s["note"] = f"could not start {name}: {err}"
@@ -6797,6 +8983,8 @@ def queue_edit(op, name, to="", expect=""):
         fail("move takes up, down or first", 2)
     if op == "remove" and seat_mod().is_crew(name):
         fail("a scheduled role leaves the queue by its own timeout", 2)
+    if op in ("pair", "unpair") and (seat_mod().is_crew(name) or not load(name)):
+        fail("no engineer called " + name, 4)
     want = [x for x in expect.split(",") if x] if expect else None
     if want is not None and not all(QUEUE_NAME_RE.match(x) for x in want):
         fail("expect is the queue's names, joined by commas", 2)
@@ -6804,7 +8992,11 @@ def queue_edit(op, name, to="", expect=""):
     now = time.time()
     try:
         with S.changing(STATE, os.uname().nodename) as s:
-            if op == "move":
+            if op == "pair":
+                held = S.pair_renew(s, name, now)
+            elif op == "unpair":
+                held = not S.pair_end(s, name, now)
+            elif op == "move":
                 S.move(s, name, to, now, want)
             elif op == "remove":
                 rows = [{"id": r["id"], "title": r.get("title") or ""} for r in S.inbox(name)]
@@ -6833,7 +9025,9 @@ def queue_edit(op, name, to="", expect=""):
     # move's to act on; it acts on nothing a turn is doing
     seat_move_later()
     res = {"ok": True, "seat": seat_brief(s)}
-    if op == "remove":
+    if op in ("pair", "unpair"):
+        res["held"] = held
+    elif op == "remove":
         res["cancelled"] = len(rows)
     elif op == "restore":
         res["name"], res["restored"] = rec["name"], len(rec["orders"])
@@ -6890,7 +9084,7 @@ def jobs_brief(s, now=None):
     if j.get("note"):
         res["note"] = j["note"]
     if j.get("limit"):
-        res["limit"] = {k: j["limit"][k] for k in ("n", "max", "why") if k in j["limit"]}
+        res["limit"] = {k: j["limit"][k] for k in ("n", "max", "why", "at") if k in j["limit"]}
     res["line"] = jobs_line(res)
     return res
 
@@ -6899,10 +9093,16 @@ def jobs_line(jb):
     """The jobs in one line, for `crew list` and `crew poll` (Number One reads
     the seat block's JSON; this is what a glance needs): "cores 2/2: bob
     run.sh 4m, cy buttons.py 1m; 1 waiting (dee)", "held at 1 of 2 (memory
-    pressure 7%): ...", or "no job running" - the console's chip in words."""
+    pressure 7%, last measured 06:20): ...", or "no job running" - the
+    console's chip in words. The limit is measured only when a job is
+    submitted (seat.job_limit), so a held line says when: without it a
+    reading hours old read as the box's state now."""
     lim, runs = jb.get("limit") or {}, jb.get("runs") or []
     n, mx = int(lim.get("n") or 0), int(lim.get("max") or 0)
-    head = (f"held at {n} of {mx}" + (f" ({lim['why']})" if lim.get("why") else "") if mx and n < mx
+    why = lim.get("why") or ""
+    if why and lim.get("at"):
+        why += time.strftime(", last measured %H:%M", time.localtime(lim["at"]))
+    head = (f"held at {n} of {mx}" + (f" ({why})" if why else "") if mx and n < mx
             else f"cores {len(runs)}/{mx}" if mx else f"{len(runs)} running")
     each = ", ".join(f"{r['name']} {clip(r.get('label') or 'a job', 40)} {r['elapsed'] // 60}m" for r in runs)
     q = jb.get("queue") or []
@@ -6925,6 +9125,8 @@ def seat_brief(s, name=None):
     h = s.get("holder")
     r = {"holder": h["name"] if h else None, "queue": [e["name"] for e in s["queue"]],
          "waiting": sorted(s.get("waiting") or {}), "jobs": jobs_brief(s)}
+    if seat_mod().pair_on(s, time.time()):
+        r["pair"] = s["pair"]
     if name and name in r["queue"]:
         r["position"] = r["queue"].index(name) + 1
     if name and job_of(r["jobs"], name):
@@ -7166,7 +9368,9 @@ def job_exec(job, log, tee=False):
     os.makedirs(os.path.dirname(log), exist_ok=True)
     t0 = time.monotonic()
     with open(log, "ab") as lf:
+        # LCARS_JOB_ID: what a job's own verb (live-suite-run) knows it by
         p = subprocess.Popen(["bash", "-c", job["cmd"]], cwd=job["wt"], stdin=subprocess.DEVNULL,
+                             env=dict(os.environ, LCARS_JOB_ID=job["id"]),
                              stdout=subprocess.PIPE if tee else lf, stderr=subprocess.STDOUT, start_new_session=True)
         with open(job_file(job["id"], "pid"), "w") as pf:
             pf.write(str(p.pid))
@@ -7543,12 +9747,14 @@ def cmd_job(name, *args):
     try:
         with S.changing(STATE, os.uname().nodename) as s:
             h = s["holder"]
-            if not h or h["name"] != name:
+            # one pinned has no seat, and needs none: the job line is theirs too
+            seatless = bool((load(name) or {}).get("pinned"))
+            if not seatless and (not h or h["name"] != name):
                 how = "not seated"
             elif S.job_find(s, name)[0]:
                 how = "has one"
             else:
-                how = S.job_submit(s, job, time.time())
+                how = S.job_submit(s, job, time.time(), seatless)
                 place = len(s["jobs"]["queue"])
     except S.Down as e:
         fail(f"the journal does not answer, so the job cannot be queued ({e}); try again in a minute", 3)
@@ -7949,11 +10155,13 @@ def reap_jobs(now=None):
 # turn-ended hook runs model-apply), at the next start when they are off.
 # The reasoning effort (st["effort"], --effort) goes exactly the same way.
 def model_of(name, st):
-    return st.get("model") or (NO1_MODEL if name == NO1 else MODEL)
+    agy = harness_of(st) == "agy"
+    return st.get("model") or (NO1_MODEL if name == NO1 else A.MODEL if agy else MODEL)
 
 
 def effort_of(name, st):
-    return st.get("effort") or (NO1_EFFORT if name == NO1 else EFFORT)
+    agy = harness_of(st) == "agy"
+    return st.get("effort") or (NO1_EFFORT if name == NO1 else A.EFFORT if agy else EFFORT)
 
 
 def restart_pending(st):
@@ -7961,14 +10169,30 @@ def restart_pending(st):
 
 
 def model_fields(name, st):
-    return {"model": model_of(name, st), "model_pending": st.get("model_pending") or "",
-            "model_used": model_used(st), "effort": effort_of(name, st),
+    # Hermes: who answered the last turn (H.last_turn: the model it started
+    # on, or the fallback a limit moved it to, and why), else the session's
+    # row; the one asked for beside it
+    used = model_used(st)
+    hermes = harness_of(st) == "hermes" and H.is_sid(st.get("session"))
+    turn = (H.last_turn(st["session"]) or {}) if hermes else {}
+    row = H.session(st["session"]) if hermes and not turn else None
+    real = H.alias(turn.get("fell_to") or turn.get("model") or (row or {}).get("model"))
+    run = {"model_fallback": H.alias(turn.get("fell_to")), "model_why": turn.get("why") or ""} if hermes else {}
+    return {"harness": harness_of(st), "model": real or model_of(name, st), "model_asked": model_of(name, st), **run,
+            "efforts": list(H.EFFORTS if harness_of(st) == "hermes" else EFFORTS), "model_pending": st.get("model_pending") or "",
+            "model_used": used, "effort": effort_of(name, st),
             "effort_pending": st.get("effort_pending") or ""}
 
 
 def model_used(st):
     """The model that last answered: `message.model` of the transcript's last
-    assistant line (the tail is enough; a turn writes one every step)."""
+    assistant line (the tail is enough; a turn writes one every step). An
+    agy transcript names no model: its hooks' modelName is kept instead."""
+    if harness_of(st) == "agy":
+        return st.get("model_seen") or ""
+    if harness_of(st) == "hermes":
+        row = H.session(st.get("session") or "") if H.is_sid(st.get("session")) else None
+        return st.get("model_seen") or (row or {}).get("model") or ""
     path = transcript(st["session"]) if st.get("session") else None
     if not path:
         return ""
@@ -7998,7 +10222,8 @@ def model_used(st):
 # sum is the whole conversation as the model saw it - which is what each
 # turn costs again, and what dulls an engineer long before Claude Code's own
 # compaction (a blind summary) kicks in. Past ENG_CTX_HANDOVER, Number One
-# hears of it at the end of a turn and orders a handover and a clear itself.
+# hears of an engineer at the end of their turn (ctx_crossing) and orders a
+# handover and a clear; its own handover is the captain's alone.
 ENG_CTX_HANDOVER = 200000
 
 
@@ -8024,12 +10249,14 @@ def context_tokens(path):
             # the first piece may be a line cut by the chunk: kept for the next
             tail, lines = (lines[0], lines[1:]) if end > 0 else (b"", lines)
             for line in reversed(lines):
-                if b'"usage"' not in line:
+                if b'"usage"' not in line and b'"PLANNER_RESPONSE"' not in line:
                     continue
                 try:
                     o = json.loads(line)
                 except ValueError:
                     continue
+                if isinstance(o, dict) and "step_index" in o:  # agy's
+                    o = A.as_claude(o) or {}
                 if o.get("type") != "assistant" or o.get("isSidechain"):
                     continue
                 msg = o.get("message") or {}
@@ -8043,7 +10270,14 @@ def context_tokens(path):
 
 
 def ctx_of(st):
-    return context_tokens(transcript(st["session"])) if st.get("session") else 0
+    """An engineer's context size: from the transcript's usage, or for a
+    session in Hermes (Number One's), its post_api_request hook's file
+    (no1_hermes_ctx.py: Hermes's mirror carries no usage)."""
+    if not st.get("session"):
+        return 0
+    if harness_of(st) == "hermes":
+        return H.context_tokens(st["session"], STATE)
+    return context_tokens(transcript(st["session"]))
 
 
 def ctx_crossing(name, path):
@@ -8063,29 +10297,273 @@ def ctx_crossing(name, path):
     return f"[crew] {name} context {n // 1000}k, over the handover mark" if over else ""
 
 
+# Number One's own gauge in Hermes: the compression point, and when a fresh
+# start is due - 2 compressions since the last one, or 24 h (the captain,
+# 11-04). Only the captain triggers Number One's handover (11-05): the cue
+# is the console's (ctx_due), and Number One is told nothing - no [ctx]
+# note, the 200k one of 0.366.16 gone with it.
+NO1_DUE_COMPRESSIONS = 2
+NO1_DUE_AGE_S = 24 * 3600
+
+
+def no1_gauge(name, st, now=None):
+    """Number One's in Hermes, for the console's gauge (engGaugePaint):
+    `ctx_mark` (the compression point, H.compression_point), `ctx_compressed`
+    (compressions since the fresh start), `ctx_since` (the fresh start's
+    time, epoch seconds) and `ctx_due` (why a handover is due, or ""). {}
+    for anyone else, and under Claude Code: the 200k mark stands there."""
+    if name != NO1 or harness_of(st) != "hermes" or not H.is_sid(st.get("session")):
+        return {}
+    n, since = H.fresh_start(st["session"])
+    now = now or time.time()
+    due = (f"{n} compressions since the fresh start" if n >= NO1_DUE_COMPRESSIONS
+           else "24 h since the fresh start" if since and now - since >= NO1_DUE_AGE_S else "")
+    return {"ctx_mark": H.compression_point(), "ctx_compressed": n, "ctx_since": round(since or 0, 1),
+            "ctx_due": due}
+
+
 def model_restart(name):
-    """Restart an idle engineer's session, resumed, so --model and --effort
-    take the recorded ones. Under seat.run when they take turns in the seat, so no
-    move sees them off for the moment between and seats someone else.
-    "" when done, else why not."""
-    lock = seat_mod().locked(STATE, "seat.run") if seated(name) else contextlib.nullcontext()
+    """Bring an idle engineer's session to the recorded --model and --effort:
+    session_restart, resumed. "" when done, else why not. Number One in
+    Hermes is never restarted for it: the session-scope commands do it in
+    place (hermes_switch)."""
+    if harness_of(load(name) or {}) == "hermes":
+        return hermes_switch(name)
+    return session_restart(name)
+
+
+def session_restart(name):
+    """Restart an idle engineer's session: closed, then started on what is
+    recorded (its conversation, its model and effort). Under seat.run when
+    they take turns in the seat, so no move sees them off for the moment
+    between and seats someone else. "" when done, "not idle" with nothing
+    touched, else why not."""
+    lock = seat_run() if seated(name) else contextlib.nullcontext()  # a mover's own: re-entered
     with lock:
         info = agent_info(name)
         if not info or seat_status(info) != "idle":
             return "not idle"
-        seat_close(name)
-        for _ in range(20):
-            if not agent_info(name):
-                break
-            time.sleep(0.5)
-        p = subprocess.run([sys.executable, os.path.abspath(__file__), "seat-start", name], input="{}",
-                           capture_output=True, text=True, timeout=240)
+        return seat_reopen(name)
+
+
+def seat_reopen(name):
+    """The tab closed, if there is one, and the session started: "" or why
+    not. A restart's second half, its checks and the lock session_restart's."""
+    seat_close(name)
+    for _ in range(20):
+        if not agent_info(name):
+            break
+        time.sleep(0.5)
+    try:
+        p = run([sys.executable, os.path.abspath(__file__), "seat-start", name], inp="{}", timeout=240)
+    except subprocess.TimeoutExpired:
+        return "the start took over 240 s"
     if p.returncode != 0:
         try:
             return json.loads(p.stdout.strip().splitlines()[-1]).get("error") or f"exit {p.returncode}"
         except (ValueError, IndexError, AttributeError):
             return (p.stderr or p.stdout).strip()[-200:] or f"exit {p.returncode}"
     return ""
+
+
+def hermes_switch(name):
+    """The model and effort asked for, brought to Number One's running
+    Hermes session while it is idle - never mid-turn, no restart, so never
+    a bare relaunch, and the guard and the hooks stay the gateway's.
+
+    The model by the gateway's own `session.mutate model`
+    (scripts/hermes_gateway.py), revision-fenced and refused while a turn
+    runs, where a typed `/model` opens a dialog to answer by keys. `-m` on
+    --continue does nothing to a session already made. A commit is recorded
+    per session (model_set, model_sid). It says what a turn starts on, not
+    who answers: an upstream limit falls the turn to the profile's fallback
+    (11-05: "You've reached your Fable limit", every turn, while the pick
+    held), which H.last_turn reads and model-check says.
+
+    The level by the session-scope `/reasoning <level>` typed into the TUI
+    (11-05: `/reasoning high` took the next run to --effort high), after
+    the model, since a model's commit may clear a typed level; recorded
+    once "reasoning: <level>" shows on the screen, per session (effort_set,
+    effort_sid). A new session (a clear, a refresh) is given both again at
+    its start. "" when done, else why not."""
+    st = load(name) or {}
+    info = agent_info(name)
+    if not info or seat_status(info) != "idle":
+        return "not idle"
+    sid = st.get("session") or ""
+    want = model_of(name, st)
+    if H.is_sid(sid) and want in H.MODELS and not (st.get("model_set") == want and st.get("model_sid") == sid):
+        err = hermes_commit_model(name, sid, want)
+        if err:
+            return err
+        st = load(name) or st
+    done = st.get("effort_set") if st.get("effort_sid") == sid else NO1_EFFORT
+    for cmd in H.switch_cmds(effort_of(name, st), done):
+        if seat_status(agent_info(name)) != "idle":
+            return "not idle"  # a turn began between: the turn's end takes the rest
+        _, err = herdr("agent", "prompt", agent(name), cmd, timeout=30)
+        if err:
+            return f"{cmd.split()[0]} not delivered: " + err
+        submit_if_left(name, cmd)
+        level = cmd.split()[1]
+        # recorded only once the TUI says so ("reasoning: high")
+        if not screen_shows(name, "reasoning: " + level):
+            return f"no answer to {cmd} on the screen"
+        st = load(name) or st
+        st["effort_set"], st["effort_sid"] = level, sid
+        save(name, st)
+    return ""
+
+
+def hermes_gateway(op, sid, *args, stdin=None, timeout=120):
+    """scripts/hermes_gateway.py's one line of JSON for `op` on `sid` (its
+    request, if any, on stdin), under Hermes's Python and HERMES_HOME; every
+    failure said as {ok: false, error}, arguments refused (gateway_argv's
+    None, the script's exit 2) as `bad`. The poll's `show` passes a short
+    `timeout`: a hung gateway must not stall it."""
+    argv = H.gateway_argv(op, sid, *args)
+    try:
+        p = argv and run(argv, cwd=HOME, inp=stdin or "", timeout=timeout,
+                         env=dict(os.environ, HERMES_HOME=H.HERMES_HOME))
+        if p and p.returncode != 2:
+            why = ((p.stderr or "").strip().splitlines() or ["the gateway said nothing"])[-1][:200]
+            return json.loads((p.stdout.strip().splitlines() or [json.dumps({"ok": False, "error": why})])[-1])
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        return {"ok": False, "error": "not reached: " + str(e)[:200]}
+    return {"ok": False, "error": "bad"}
+
+
+def ask_fields(name, st, info):
+    """{"ask": the question open on Number One's Hermes session as data}
+    (the gateway's `show`, hermes_gateway.py's ask_of) for the chat's card,
+    or {}: anyone else, a poll not blocked, any failure (the page then reads
+    the screen, as before). Kept 15 s in STATE/no1-ask.json with its
+    session's id, failures too: one run of Hermes's Python (~0.65 s) per
+    keep while the captain reads, never one per poll. A poll not blocked
+    takes the keep away, so an answered question is never shown again; an
+    answer cuts it ({cut}: cmd_answer), and a show begun before the cut is
+    not kept (its ask may be the one answered). Written in place, not by a
+    rename: a torn file reads as no keep, and costs one more run, never a
+    wrong ask."""
+    if name != NO1 or harness_of(st) != "hermes":
+        return {}
+    path, sid = os.path.join(STATE, "no1-ask.json"), st.get("session") or ""
+    if not info or info.get("agent_status") != "blocked":
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        return {}
+    kept = read_json(path)
+    if not (isinstance(kept, dict) and kept.get("sid") == sid and 0 <= time.time() - kept.get("at", 0) < 15):
+        t0, r = time.time(), hermes_gateway("show", sid, timeout=5)
+        ask = r.get("ask") if r.get("ok") else None
+        kept = {"sid": sid, "at": time.time(), "ask": ask if isinstance(ask, dict) else None}
+        if (read_json(path) or {}).get("cut", 0) < t0:
+            with open(path, "w") as f:
+                json.dump(kept, f)
+    return {"ask": kept["ask"]} if kept.get("ask") else {}
+
+
+def cmd_answer(name):
+    """POST /engineer/number-one/answer: the card's answer (stdin, whole) to
+    the open question on Number One's Hermes session. Exit 2 a refusal, 3
+    already answered (the route's 409), 1 any other failure. The ask's keep
+    is cut before and again after: the next poll asks the gateway again, and
+    a show begun before Hermes took the answer is not kept (ask_fields)."""
+    st = load(name) or {}
+    if name != NO1 or harness_of(st) != "hermes":
+        fail("answers go to Number One in Hermes", 2)
+
+    def cut():
+        with open(os.path.join(STATE, "no1-ask.json"), "w") as f:
+            json.dump({"cut": time.time()}, f)
+    cut()
+    r = hermes_gateway("answer", st.get("session") or "", stdin=sys.stdin.read())
+    cut()
+    if not r.get("ok"):
+        err = str(r.get("error"))
+        fail(err, 2 if err == "bad" else 3 if err == "already answered" else 1)
+    out(r)
+
+
+def hermes_commit_model(name, sid, want):
+    """`want` committed on the session through the gateway; "" when done,
+    "not idle" when a turn holds it, else why not. Hermes's large-context
+    guard (the next reply re-reads the context uncached, once) is answered
+    yes by the script: the captain's pick in the console is that consent,
+    and the picker says what a switch costs."""
+    r = hermes_gateway("model", sid, want)
+    if not r.get("ok"):
+        return "not idle" if r.get("error") == "busy" else "the gateway refused the model: " + str(r.get("error"))[:200]
+    st = load(name) or {}
+    st["model_set"], st["model_sid"] = want, sid
+    # a model's commit may clear the level typed before it: given again
+    st.pop("effort_set", None)
+    save(name, st)
+    spawn("model-check", name)
+    return ""
+
+
+def gateway_pid():
+    try:
+        p = run(["systemctl", "--user", "show", "-p", "MainPID", "--value", H.GATEWAY_UNIT], timeout=15)
+        return int(p.stdout.strip() or 0)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
+MODEL_CHECK_S = 3 * 3600
+
+
+MODEL_CHECK_SETTLE_S = 30
+
+
+def cmd_model_check(name, wait=None):
+    """Who answers the next turn: waits for the first `claude -p` child of
+    the gateway not running when this began, gives the turn time to be
+    refused, and reads the turn off the log (H.last_turn). An argv alone
+    proves nothing (11-05: a first run's --model fable, read as taken, was
+    refused by the Fable limit three seconds on). A turn on any model but
+    the one asked for is said to Number One, once. Waits up to `wait`
+    seconds (default three hours)."""
+    st = load(name) or {}
+    if harness_of(st) != "hermes":
+        fail("only a Hermes session's runs are read", 2)
+    gw = gateway_pid()
+    if not gw:
+        fail("the gateway " + H.GATEWAY_UNIT + " is not running", 3)
+    end = time.time() + (int(wait) if wait and str(wait).isdigit() else MODEL_CHECK_S)
+    before = {r["pid"] for r in H.runs(gw)}
+    while time.time() < end:
+        new = [r for r in H.runs(gw) if r["pid"] not in before]
+        if new:
+            time.sleep(MODEL_CHECK_SETTLE_S)
+            st = load(name) or {}
+            want, turn = model_of(name, st), H.last_turn(st.get("session") or "") or {}
+            answered = H.alias(turn.get("fell_to") or turn.get("model"))
+            if answered != want:
+                no1_send(f"[ops] the model check: {want} asked for, your turn ran on {answered or 'unknown'}"
+                         + (f": {turn['why']}" if turn.get("why") else ""))
+            return out({"ok": True, "asked": want, "argv": new[0]["model"], "effort": new[0]["effort"],
+                        "started_on": turn.get("model") or "", "fell_to": turn.get("fell_to") or "",
+                        "why": turn.get("why") or "", "taken": answered == want})
+        time.sleep(1)
+    out({"ok": False, "note": "no model call in the wait"})
+
+
+def screen_shows(name, text, wait=8):
+    """Whether `text` comes up on the engineer's visible screen within
+    `wait` seconds (a slash command's answer, a dialog)."""
+    end = time.time() + wait
+    while True:
+        try:
+            scr = run([HERDR, "agent", "read", agent(name), "--source", "visible", "--lines", "30"], timeout=15).stdout
+        except (OSError, subprocess.SubprocessError):
+            scr = ""
+        if text in scr:
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(0.5)
 
 
 def cmd_setting(name, key, value, allowed):
@@ -8126,11 +10604,13 @@ def cmd_setting(name, key, value, allowed):
 
 
 def cmd_model(name, model):
-    cmd_setting(name, "model", model, MODELS)
+    h = harness_of(load(name))
+    cmd_setting(name, "model", model, (*A.MODELS, *(m for m in [model] if A.model_ok(m))) if h == "agy" else
+                H.MODELS if h == "hermes" else MODELS)
 
 
 def cmd_effort(name, effort):
-    cmd_setting(name, "effort", effort, EFFORTS)
+    cmd_setting(name, "effort", effort, H.EFFORTS if harness_of(load(name)) == "hermes" else EFFORTS)
 
 
 def cmd_model_apply(name):
@@ -8163,19 +10643,23 @@ def cmd_model_apply(name):
     out({"ok": True})
 
 
-def cmd_seat_turn_ended(name, t0="0"):
-    """The Stop hook's seat half; t0 is when the turn began (0: not known)."""
+def cmd_seat_turn_ended(name, t0="0", done=""):
+    """The Stop hook's seat half; t0 is when the turn began (0: not known).
+    `done`: the turn is over as if yielded (refresh_seat_on: a handover)."""
     S = seat_mod()
     time.sleep(2)  # herdr's view of the screen catches up with the Stop hook
     try:
         outcome = None
         with S.changing(STATE, os.uname().nodename) as s:
-            S.turn_ended(s, name, time.time())
+            if done == "done":
+                S.yielded(s, name, None, time.time())
             h = s.get("holder") or {}
+            said_done = h.get("yielded")  # turn_ended spends it under a pair hold
+            S.turn_ended(s, name, time.time())
             if h.get("name") == name:
                 # yielded is a report, unless the yield was a job's
                 # (job_submit yields): that turn hands over to the job line
-                outcome = ("job" if S.job_find(s, name)[0] else "report") if h.get("yielded") else "question"
+                outcome = ("job" if S.job_find(s, name)[0] else "report") if said_done else "question"
         if outcome:
             turn_metrics(name, outcome, int(t0) if str(t0).isdigit() else 0)
         seat_move()
@@ -8212,7 +10696,19 @@ def verb_say(name, *flags):
     return cmd_say(name, "--fresh" in flags, "--json" in flags, thread)
 
 
-def verb_start(name, inp):
+def verb_start(name, inp, *flags):
+    """start <name> [--harness claude|agy|hermes]: the persona on stdin (JSON:
+    title, who, and harness too)."""
+    if flags:
+        if len(flags) != 2 or flags[0] != "--harness":
+            fail("start <name> [--harness " + "|".join(HARNESSES) + "]", 2)
+        try:
+            persona = json.loads(inp or "{}")
+        except ValueError:
+            persona = {}
+        persona = persona if isinstance(persona, dict) else {}
+        persona["harness"] = flags[1]
+        inp = json.dumps(persona)
     return seat_gate_start(name, inp) if seated(name) else cmd_start(name, inp)
 
 
@@ -8220,7 +10716,8 @@ def verb_start(name, inp):
 # name (if any) and then the verb's arguments as strings; arity is the most
 # it takes (None: any number), and a missing one is the function's default.
 VERBS = {
-    "no1-flush": (cmd_no1_flush, False, 0),
+    "no1-flush": (cmd_no1_flush, False, 1),
+    "answered": (cmd_answered, False, 1),
     "no1-send": (cmd_no1_send, False, None),
     "msg-turn": (cmd_msg_turn, False, 3),
     "rooms-migrate": (cmd_rooms_migrate, False, 3),
@@ -8231,6 +10728,8 @@ VERBS = {
     "queue-move": (lambda n="", to="", expect="": queue_edit("move", n, to, expect), False, 3),
     "queue-remove": (lambda n="", expect="": queue_edit("remove", n, "", expect), False, 2),
     "queue-restore": (lambda n="": queue_edit("restore", n), False, 1),
+    "queue-pair": (lambda n="": queue_edit("pair", n), False, 1),
+    "queue-unpair": (lambda n="": queue_edit("unpair", n), False, 1),
     "brief": (lambda role="": cmd_brief(role), False, 1),
     "list": (cmd_list, False, 0),
     "note-names": (cmd_note_names, False, 0),
@@ -8241,30 +10740,42 @@ VERBS = {
     "rollback": (cmd_rollback, False, 0),
     "dismiss": (lambda n: cmd_dismiss(n, False), True, 0),
     "recall": (lambda n: cmd_dismiss(n, True), True, 0),
+    "pin": (lambda n: cmd_pin(n, True), True, 0),
+    "unpin": (lambda n: cmd_pin(n, False), True, 0),
+    "pin-wake": (cmd_pin_wake, True, 0),
     "turn-ended": (lambda n: cmd_hook("turn-ended", n), True, 0),
     "turn-began": (lambda n: cmd_hook("turn-began", n), True, 0),
     "heavy-check": (cmd_heavy_check, True, 0),
     "note-answer": (lambda n, *words: cmd_note_answer(n, " ".join(words)), True, None),
     "attention": (lambda n: cmd_hook("attention", n), True, 0),
-    "seat-turn-ended": (cmd_seat_turn_ended, True, 1),
+    "agy-hook": (cmd_agy_hook, True, 1),
+    "hermes-hook": (cmd_hermes_hook, True, 1),
+    "seat-turn-ended": (cmd_seat_turn_ended, True, 2),
     "model-apply": (cmd_model_apply, True, 0),
     # the seat's own start: it has already decided this one goes in
     "seat-start": (lambda n: cmd_start(n, sys.stdin.read()), True, 0),
     "yield": (lambda n, to="", *words: cmd_yield(n, to, " ".join(words)), True, None),
     "job": (cmd_job, True, None),
     "job-run": (cmd_job_run, False, 1),
+    "live-suite": (cmd_live_suite, True, 1),
+    "live-suite-run": (cmd_live_suite_run, True, 1),
     "job-cancel": (cmd_job_cancel, True, 1),
     "job-next": (lambda: out({"jobs": job_dispatch()["jobs"]}), False, 0),
     "jobs": (cmd_jobs, False, 0),
     "watch": (cmd_watch, False, None),
     "refresh-go": (cmd_refresh_go, True, 2),
+    "refresh-own": (cmd_refresh_own, False, 0),
+    "refresh-own-go": (cmd_refresh_own_go, False, 0),
+    "refresh-check": (cmd_refresh_check, True, 1),
     "thread": (cmd_thread, True, None),
     "room": (cmd_room, True, None),
     "thread-req": (cmd_thread_req, True, 0),
-    "start": (lambda n: verb_start(n, sys.stdin.read()), True, 0),
+    "answer": (cmd_answer, True, 0),
+    "start": (lambda n, *flags: verb_start(n, sys.stdin.read(), *flags), True, 2),
     "diff": (cmd_diff, True, 0),
     "model": (lambda n, model="": cmd_model(n, model), True, 1),
     "effort": (lambda n, effort="": cmd_effort(n, effort), True, 1),
+    "model-check": (lambda n, wait=None: cmd_model_check(n, wait), True, 1),
     "say": (verb_say, True, 3),
     "key": (lambda n, key="": cmd_key(n, key), True, 1),
     "clear": (cmd_clear, True, 0),
@@ -8277,6 +10788,10 @@ VERBS = {
              cmd_poll(n, off, before, None if past == "-" else past, None if thread in (None, "-") else thread),
              True, 4),
     "image": (lambda n, key="": cmd_image(n, key), True, 1),
+    "code-changes": (cmd_code_changes, True, 3),
+    "code-diff": (cmd_code_diff, True, 3),
+    "code-file": (cmd_code_file, True, 4),
+    "code-tour": (cmd_code_tour, True, 0),
     "stop": (cmd_stop, True, 0),
     "deploy": (cmd_deploy, True, 0),
 }
@@ -8300,10 +10815,17 @@ def main(a):
             save(rest[0], st)
     return fn(*rest)
 
-if __name__ == "__main__":
+def cli(argv):
+    """main with the failures every way in says the same: run as a script,
+    and from engineer_main.py (the server's way in, which imports this file
+    so its bytecode is cached)."""
     try:
-        main(sys.argv[1:])
+        main(argv)
     except subprocess.TimeoutExpired as e:
         fail(f"timed out: {' '.join(map(str, e.cmd[:3]))}")
     except RuntimeError as e:
         fail(str(e))
+
+
+if __name__ == "__main__":
+    cli(sys.argv[1:])

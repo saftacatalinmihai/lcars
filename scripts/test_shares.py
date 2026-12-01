@@ -274,8 +274,14 @@ class Run(Base):
         self.get = Samples()
         self.p = mock.patch.object(S, "_get", self.get)
         self.p.start()
+        # a fixed day, a fortnight after the shares: the stand-in answers
+        # cf_rum.json to every 30-day query, so from 11-17 on (two spans
+        # since 10-18) the views were counted twice and the run failed
+        self.clock = mock.patch.object(S, "now_utc", lambda: dt.datetime(2026, 11, 1, 9, 0, tzinfo=dt.timezone.utc))
+        self.clock.start()
 
     def tearDown(self):
+        self.clock.stop()
         self.p.stop()
         self.httpd.shutdown()
         self.httpd.server_close()

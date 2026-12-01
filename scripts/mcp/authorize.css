@@ -1,0 +1,17 @@
+/* The sign-in page of lcars-mcp (docs/design/mcp-server.md 4.1): no script,
+   no font or picture from anywhere, served by the sidecar itself under
+   style-src 'self'. LCARS's black field and its amber, the redirect host in
+   large type so a phishing redirect is the first thing he reads. */
+html { background: #000; color: #f1dfc8; font: 18px/1.45 system-ui, sans-serif; }
+main { max-width: 30rem; margin: 2rem auto; padding: 0 1rem; }
+h1 { color: #ff9c00; text-transform: uppercase; letter-spacing: .06em; font-size: 1.6rem; margin: 0 0 1rem; }
+.lbl { margin: 1.2rem 0 0; color: #b9a58c; }
+.host { font-size: 2rem; font-weight: 700; color: #ffcc66; word-break: break-all; margin: .2rem 0 1.4rem; }
+.err { color: #ff6b5b; font-weight: 600; }
+form { display: grid; gap: .9rem; }
+label { display: flex; gap: .6rem; align-items: center; min-height: 44px; }
+.pp { flex-direction: column; align-items: stretch; gap: .3rem; }
+input[type=password] { font-size: 16px; padding: .7rem; background: #111; color: #fff; border: 2px solid #ff9c00; border-radius: 6px; }
+input[type=checkbox] { width: 24px; height: 24px; accent-color: #ff9c00; }
+button { font: inherit; font-weight: 700; text-transform: uppercase; min-height: 48px; border: 0; border-radius: 24px; background: #ff9c00; color: #000; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 3px solid #99ccff; outline-offset: 2px; }

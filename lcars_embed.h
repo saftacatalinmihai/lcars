@@ -75,7 +75,7 @@ static int HandleEmbed(int client_fd, Arena *arena, const char *body,
 // embeds, and this model's vocabulary is 250,000 tokens - a megabyte a
 // token, held until the server next sleeps. 800 bytes is at most ~350
 // tokens, so ~350MB at the peak on a 2GB box; markdown-heavy text that
-// tokenizes worse than that is caught by EmbedOne's halving. The start of an
+// tokenizes worse than that is cut to fit by EmbedOne. The start of an
 // entry is also what it is about: a 200KB paste is not about its last
 // paragraph.
 #define EMBED_TEXT_BYTES 800
@@ -504,36 +504,76 @@ static bool EmbedStore(sqlite3 *db, sqlite3_stmt *ins, int id,
   return true;
 }
 
-// One text on its own, cut in half up to three times while the service
-// says it is too long. Returns the dimension, 0 for "gave up on this one",
-// -1 for "the service went away".
-static int EmbedOne(Arena *arena, const char *text, float *vec, char *err,
-                    size_t err_size) {
+// How many bytes of a `len`-byte text to try next, after the service
+// refused it. llama-server says how far over it was - "input (544 tokens)
+// is too large to process. increase the physical batch size (current batch
+// size: 512)" - so a text it names is cut in that proportion, less a tenth
+// (tokens are not spread evenly through a text, and the prefix counts too);
+// any other refusal is halved. Code, URLs and symbols tokenize past 512 in
+// 800 bytes where prose runs ~250, so the proportional cut keeps most of
+// such an entry where halving threw away half of it.
+static size_t EmbedFitBytes(const char *err, size_t len) {
+  assert(err != NULL);
+  const char *in = strstr(err, "input (");
+  const char *bs = strstr(err, "batch size: ");
+  if (in && bs && strstr(err, "too large")) {
+    long over = strtol(in + strlen("input ("), NULL, 10);
+    long fit = strtol(bs + strlen("batch size: "), NULL, 10);
+    if (over > fit && fit > 0) {
+      return (size_t)((double)len * (double)fit / (double)over * 0.9);
+    }
+  }
+  return len / 2;
+}
+
+// One text on its own. Asked once as it is - unless `refused`, which says
+// the caller has just been refused this very text, alone, and `err` holds
+// why - then cut to fit (EmbedFitBytes) and asked again, twice at most. An
+// entry refused even then is stored with no vector (dim 0) and one log
+// line, and is not asked about again until it is next edited: before
+// 2026-11-02 entry 3914 (dense with symbols, 544 tokens in 800 bytes) was
+// sent whole three times on every save before a halving fit. Returns the
+// dimension, 0 for "gave up on this one", -1 for "the service went away".
+static int EmbedOne(Arena *arena, int id, const char *text, bool refused,
+                    float *vec, char *err, size_t err_size) {
   assert(arena_valid(arena));
   assert(text != NULL && vec != NULL);
-  size_t len = strlen(text);
+  assert(err != NULL && err_size > 0);
+  size_t whole = strlen(text), len = whole, tried = whole;
   char *cut = arena_alloc(arena, len + 1);
   memcpy(cut, text, len + 1);
-  for (int tries = 0; tries < 4; tries++) {
+  for (int tries = refused ? 1 : 0; tries < 3; tries++) {
+    if (tries > 0) {
+      size_t next = EmbedFitBytes(err, len);
+      len = next < len ? next : len / 2;
+      // back off a UTF-8 continuation byte, so no character is cut in half
+      while (len > 0 && ((unsigned char)cut[len] & 0xC0) == 0x80) {
+        len--;
+      }
+      cut[len] = '\0';
+      if (len < EMBED_MIN_TEXT_BYTES) {
+        break;
+      }
+    }
     const char *one[1] = {cut};
     int dim = 0;
+    tried = len;
     EmbedFail f = EmbedRequest(arena, one, 1, false, EMBED_BATCH_RESPONSE_MAX,
                                vec, &dim, err, err_size);
     if (f == EMBED_OK) {
+      if (len < whole) {
+        printf("Embed: entry %d cut to %zu of %zu bytes to fit\n", id, len,
+               whole);
+      }
       return dim;
     }
     if (f == EMBED_UNREACHABLE) {
       return -1;
     }
-    len /= 2;
-    while (len > 0 && ((unsigned char)cut[len] & 0xC0) == 0x80) {
-      len--;
-    }
-    cut[len] = '\0';
-    if (len < EMBED_MIN_TEXT_BYTES) {
-      break;
-    }
   }
+  printf("Embed: entry %d refused at %zu bytes (%s); stored with no vector "
+         "until it is next edited\n",
+         id, tried, err);
   return 0;
 }
 
@@ -594,12 +634,13 @@ static int EmbedIndexBatch(Arena *arena, sqlite3 *db, float *vecs,
 
   // The rows worth a request go in one batch; the rest are stored as dim 0.
   const char *batch[EMBED_BATCH];
-  int slot[EMBED_BATCH];
+  int slot[EMBED_BATCH], row[EMBED_BATCH];
   int m = 0;
   for (int i = 0; i < n; i++) {
     slot[i] = -1;
     if (worth[i]) {
       slot[i] = m;
+      row[m] = i;
       batch[m++] = texts[i];
     }
   }
@@ -620,9 +661,10 @@ static int EmbedIndexBatch(Arena *arena, sqlite3 *db, float *vecs,
       // Something in the batch was refused. Asked one at a time, the rest
       // go through and the one at fault is cut down or given up on.
       printf("Embed: batch refused (%s); retrying one at a time\n", err);
+      // A batch of one was that text alone: its refusal is already in err.
       for (int j = 0; j < m; j++) {
-        dims[j] = EmbedOne(arena, batch[j], vecs + (size_t)j * EMBED_MAX_DIM,
-                           err, sizeof(err));
+        dims[j] = EmbedOne(arena, ids[row[j]], batch[j], m == 1,
+                           vecs + (size_t)j * EMBED_MAX_DIM, err, sizeof(err));
         if (dims[j] < 0) {
           printf("Embed: %s\n", err);
           return -1;
@@ -808,6 +850,9 @@ static int HandleEmbeddings(int client_fd, Arena *arena, const char *query) {
   }
   char since[32] = "";
   query_get(query, "since", since, sizeof(since));
+  if (g_conn_query_cut) { // a stamp is 19 bytes: a longer one is no stamp
+    return QueryCutRefuse(client_fd);
+  }
 
   sqlite3 *db;
   if (!OpenHTTPDB(client_fd, &db)) {

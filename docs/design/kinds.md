@@ -234,8 +234,11 @@ uses until the owner says otherwise.
 | `project` | `project` | the linker's targets |
 | `meeting` | `meeting` | the linker's editable kinds, crew_tool's prose kinds |
 | `template` | `template` | the template picker |
+| `recipe` | `recipe` | recipes: saved prompts, run with / in the chat (recipes.md) |
+| `plan` | `plan` | the planner's new blocks (docs/design/planner.md 2): a tap on empty time in a band takes the band's kind, "+ Plan" this one |
 | `logseq_journal` | `logseq_journal` | the Logseq import's journals (the CLI's `--kind` still wins) |
 | `imported` | `[logseq_journal]`, a list | the kinds nobody but an import writes: the steward's refusal, the crew's never-write lists, crew_tool's skips |
+| `routine` | `routine`, **fixed** | routines (routines.md): the pages' alone (`IsPatchKind`), no limited login's. The one role whose kind cannot be moved (`KindValueOK`: a 400, and a hand-edited value an `error`): the mapping is a `settings` entry the owner's login writes with no `X-LCARS-Client`, so a movable kind would let lcars-cli point it at one it may write. Its name may be set |
 
 Each role also takes an optional **name**, the words a feature says for it.
 Only `child_sleep` uses one today: the nap chip says "<name>'s nap", and

@@ -5,6 +5,10 @@ shows it under the LCARS badge (`APP_VERSION` in `lcars-ui/index.html`), so a
 page showing an older number is running a cached copy. A feature bumps the
 minor, a fix the patch, in the same commit as `APP_VERSION`.
 
+## 0.434.9 — 2026-12-01
+
+- A snapshot of LCARS at 0.434.9.
+
 ## 0.350.3 — 2026-10-30
 
 - **console:** the first open with no login stored goes straight to the Connection dialog and asks the server nothing - no more five 401s and a "cannot reach … Unauthorized" toast before it; a refused login says "… refused the login for <user>", and a load that then works takes that toast down at once.

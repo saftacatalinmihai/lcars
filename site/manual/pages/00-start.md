@@ -4,7 +4,7 @@ The console is the web app this manual covers: your journal, read and written in
 
 ### The three words to know
 
-- **Entry.** An entry is one thing written down in the journal, on a day, with a kind. A note, a task, a night's sleep and a trip are all entries.
+- **Entry.** An entry is one thing written down in the journal, on a day, with a kind. A note, a task, a measurement and a trip are all entries.
 - **Kind.** A kind is the entry's type, named in your own words. A new journal starts with one kind, `personal_log`, shown as **Personal log**: every new entry gets it until you choose another. To add another, type a name nobody has used in the kind picker: its last row is **new kind**{ui}.
 - **Day.** Every entry belongs to the day it was written. The list is grouped by day, newest first.
 
@@ -14,12 +14,18 @@ For example: at 10:30 on Sunday you write "Dentist moved to Friday". That is one
 
 ### Where things are
 
-- **The header**, along the top: **LCARS**{ui} (a tap clears every filter and goes back to the top), the clock, the version, and buttons. On a phone it carries up to four buttons and **More**{ui} (⋯) for the rest. **More → Header buttons** chooses which four.
+- **The header**, along the top: **LCARS**{ui} (a tap clears every filter and goes back to the top), the clock, the version, and buttons. On a phone it carries up to four buttons and **More**{ui} (⋯) for the rest. **More → Header buttons** chooses which four. A phone on its side with little height (the iPhone Duo's outer display) puts the header down the left edge instead, with **New**{ui} at its foot and **Select**{ui} under **More**{ui}.
 - **The list**, under the search box: every entry, grouped by day. A tap on a row opens it.
 - **New**{ui}, at the bottom right on a phone: a tap starts a new entry. Hold it for more ways to start one.
 - **Filters**{ui}: the **Filters**{ui} button beside the search box opens them as a drawer on a phone. On a desk they are the column on the left.
 
 On a desk the three parts sit side by side: filters, the list, and the open entry.
+
+In between, on a tablet, the iPhone Duo opened, or a desk window narrower than a desk's (under 1100 pixels), the console is two panes: the list runs the full width until you open an entry, then the entry stands beside the list. ✕ closes it and gives the full list back, as **Escape** and Back do. The filters are the phone's drawer, and **New**{ui} is at the list's foot.
+
+On a folding phone half folded, the console can follow the fold, but only once Safari is told where the fold is. On the iPhone Duo, turn on **Device Posture API** and **Viewport Segments API** in Settings > Apps > Safari > Advanced > Feature Flags, then reload the console. Held like a book, the fold is the line between the panes: the list on the left page, the entry on the right, and a sheet opens on the right page. Stood like a laptop, you read on the upper half and tap on the lower: the list's rows and the entry's text above the fold, and the header, the search, **New**{ui}, the entry's buttons and the sheets below it. With the flags off, or opened flat, the console is the two panes above.
+
+The deck follows the fold with the same two flags: stood like a laptop, the ship's view is on the upper half and its buttons, the PADD, the talk sheet and the console on the lower; held like a book, the view is on the left page and the rest on the right.
 
 ![The console at a desk: the filters column on the left, the list in the middle, an entry open in the editor on the right.](img/desk.webp "At a desk. 1 and 2 fold the first two columns away.")
 
@@ -37,7 +43,7 @@ This manual is in the console too: **The manual**{ui} at the foot of the help op
 
 ### What is not here
 
-- **The deck** is the 3D ship, walked in the browser. **Deck**{ui} in the header (or **D**) opens it. It has its own controls, and this manual does not cover them, but for one: its bridge keeps the clock, at night watch (the lights low) from 23:00 to 07:00 in the server's zone (`LCARS_TZ`), and **U** there, or "night watch" and "day watch", change it until the next watch; "watch by hand" stops the clock, "watch by the clock" starts it again.
+- **The deck** is the 3D ship, walked in the browser. **Deck**{ui} in the header (or **D**) opens it. It has its own controls, and this manual does not cover them, but for one: its bridge keeps the clock, at night watch (the lights low) from 23:00 to 07:00 in the server's zone (`LCARS_TZ`), and its own `U` key (the deck's, not the console's), or "night watch" and "day watch", change it until the next watch; "watch by hand" stops the clock, "watch by the clock" starts it again.
 - **Setting up the server** is in the project's README on GitHub: [github.com/saftacatalinmihai/lcars](https://github.com/saftacatalinmihai/lcars).
 - **A feature that is off.** Some features need something on the server, such as a key or a program. When one is off, its door says so. Press **W** for the list (see [When something goes wrong](#trouble)).
 

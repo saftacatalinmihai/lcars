@@ -1,0 +1,24 @@
+#!/usr/sbin/nft -f
+# lcars-mcp's egress by port (docs/design/mcp-server.md 7), for its unit's
+# cgroup alone: loaded by the unit's ExecStartPost at each start (a cgroup
+# match is resolved when the rule is loaded, so a restart needs it again)
+# and deleted by its ExecStopPost. Its addresses are the unit's
+# IPAddressAllow/Deny; this adds what systemd cannot say, the ports.
+table inet lcars_mcp
+delete table inet lcars_mcp
+table inet lcars_mcp {
+ chain out {
+  type filter hook output priority filter; policy accept;
+  socket cgroupv2 level 2 "system.slice/lcars-mcp.service" jump sidecar
+ }
+ chain sidecar {
+  ct state established,related accept      # its answers to tailscaled on :8090
+  oifname "lo" tcp dport 8081 accept         # the journal's strict port (LCARS_STRICT_PORT, no loopback exemption); not 8080, nor any other loopback service
+  udp dport 53 ip daddr 100.100.100.100 accept
+  tcp dport 53 ip daddr 100.100.100.100 accept
+  udp dport 53 ip6 daddr fd7a:115c:a1e0::53 accept
+  tcp dport 53 ip6 daddr fd7a:115c:a1e0::53 accept
+  oifname != "lo" tcp dport 443 accept       # a Client ID Metadata Document (an allowlisted host)
+  counter drop
+ }
+}

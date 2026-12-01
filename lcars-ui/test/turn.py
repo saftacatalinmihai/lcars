@@ -165,18 +165,18 @@ with sync_playwright() as p:
     s = page.evaluate(SCREEN_OF, llw)
     ok(math.hypot(s[0] - w[0], s[1] - w[1]) < 2, "about the pointer (off %.1fpx)" % math.hypot(s[0] - w[0], s[1] - w[1]))
     # a click on a stop opens its popup, upright over it
-    page.evaluate("crs.map.setView([45.6006, 25.5006], 17, {animate:false})")
+    page.evaluate("crs.map.setView([45.6006, 5.5006], 17, {animate:false})")
     page.wait_for_timeout(300)
-    page.evaluate("L.popup().setLatLng([45.6006, 25.5006]).setContent('<b>a popup</b> with a line of text').openOn(crs.map)")
+    page.evaluate("L.popup().setLatLng([45.6006, 5.5006]).setContent('<b>a popup</b> with a line of text').openOn(crs.map)")
     page.wait_for_timeout(300)
     pa = page.evaluate("""(() => { const c = document.querySelector('.leaflet-popup'); if (!c) return null;
       let a = 0; for (let e = c; e && e !== document.body; e = e.parentElement) { const t = getComputedStyle(e).transform; if (t && t !== 'none') { const x = new DOMMatrix(t); a += Math.atan2(x.b, x.a) * 180 / Math.PI; } } return a; })()""")
     ok(pa is not None and abs(pa) < 0.5, "a popup stands upright (net turn %s)" % pa)
     tip = page.evaluate("(() => { const t = document.querySelector('.leaflet-popup-tip').getBoundingClientRect(); return [t.left + t.width / 2, t.bottom]; })()")
-    sp = page.evaluate(SCREEN_OF, [45.6006, 25.5006])
+    sp = page.evaluate(SCREEN_OF, [45.6006, 5.5006])
     ok(abs(tip[0] - sp[0]) < 2 and abs(tip[1] - sp[1]) < 12, "its tip over its spot %s %s" % (tip, sp))
     # a stop dragged on the turned map follows the pointer, upright
-    page.evaluate("crs.map.closePopup(); crs.map.setView([45.6006, 25.5004], 18, {animate:false})")
+    page.evaluate("crs.map.closePopup(); crs.map.setView([45.6006, 5.5004], 18, {animate:false})")
     page.wait_for_timeout(400)
     st = page.evaluate("""(() => { const m = crs.marks.getLayers().find(m => m._icon && m.dragging && !m._crsOff); if (!m) return null;
       window.__dm = m; const r = m._icon.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()""")

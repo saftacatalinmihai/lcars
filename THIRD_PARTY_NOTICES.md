@@ -18,6 +18,11 @@ The release binary embeds these too, so they ship with it.
 | Zstandard's decoder, compiled to wasm inside zstddec | in `lcars-ui/vendor/ktx2loader-0.186.1.mjs` | BSD-3-Clause | Copyright (c) Meta Platforms, Inc. and affiliates |
 | Basis Universal's transcoder (as three r186 ships it) | `lcars-ui/vendor/basis-0.186.1/basis_transcoder.js`, `.wasm` | Apache-2.0 | Copyright (C) 2019-2026 Binomial LLC |
 | Leaflet 1.9.4 | `lcars-ui/vendor/leaflet-1.9.4.js`, `.css` | BSD-2-Clause | Copyright (c) 2010-2023, Vladimir Agafonkin; Copyright (c) 2010-2011, CloudMade |
+| ElevenLabs' JavaScript client 1.36.0 (`@elevenlabs/client`, its `dist/lib.iife.js`), the front door's call | `lcars-ui/vendor/elevenlabs-client-1.36.0.js` | MIT | Copyright (c) 2025 ElevenLabs |
+| LiveKit's JavaScript client 2.x (`livekit-client`), bundled in it | in `lcars-ui/vendor/elevenlabs-client-1.36.0.js` | Apache-2.0 | Copyright 2023 LiveKit, Inc. |
+| What livekit-client carries: protobuf-es (Buf; with Google's varint code), webrtc-adapter, loglevel, events, sdp-transform, tslib | in `lcars-ui/vendor/elevenlabs-client-1.36.0.js` | Apache-2.0 (protobuf-es); BSD-3-Clause (Google's varint code, webrtc-adapter); MIT (loglevel, events, sdp-transform); 0BSD (tslib) | Copyright 2021-2024 Buf Technologies, Inc.; Copyright 2008 Google Inc.; Copyright (c) 2014, The WebRTC project authors; Copyright (c) 2013 Tim Perry; Copyright Joyent, Inc. and other Node contributors; Copyright (c) 2013 Eirik Albrigtsen; Copyright (c) Microsoft Corporation |
+| libsamplerate-js 2.1.2 (`@alexanderolsen/libsamplerate-js`, its audio worklet), the front door's resampler where the microphone cannot be asked for 16 kHz | `lcars-ui/vendor/libsamplerate-2.1.2.worklet.js` | MIT | Copyright (c) 2021 Alexander Olsen |
+| libsamplerate (Secret Rabbit Code), compiled to wasm inside it | in `lcars-ui/vendor/libsamplerate-2.1.2.worklet.js` | BSD-2-Clause | Copyright (c) 2012-2016, Erik de Castro Lopo |
 | The crew's models, textures and clips, from Quaternius's Universal Base Characters and Universal Animation Library 1 and 2 | `lcars-ui/crew/` (its LICENSE.txt lists each) | CC0 1.0 | none (public domain dedication) |
 | Brass Vase 03 by Rico Cilliers, Carved Wooden Elephant by Greg Zaal (Poly Haven) | in `lcars-ui/deck/readyroom.glb` (`lcars-ui/deck/LICENSE.txt`) | CC0 1.0 | none (public domain dedication) |
 | The bridge's captain's chair, generated with Higgsfield (Tripo H3.1 multiview), 0.283.0 | in `lcars-ui/deck/bridge.glb` and its atlas (`lcars-ui/deck/LICENSE.txt`) | the captain's, under Higgsfield's terms for its outputs | the captain |
@@ -61,7 +66,7 @@ either library.
 
 ## Licence texts
 
-### MIT
+### MIT (three.js, meshoptimizer, ElevenLabs' client, libsamplerate-js, and the others marked MIT)
 
 Applies to three.js, ktx-parse, zstddec, meshoptimizer, musl, nghttp2, c-ares, Brotli and
 libpsl, each with its copyright line from the tables above in place of
@@ -89,7 +94,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### BSD-2-Clause (Leaflet)
+### BSD-2-Clause (Leaflet, libsamplerate)
 
 ```
 Copyright (c) 2010-2023, Vladimir Agafonkin
@@ -117,7 +122,7 @@ TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF TH
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### BSD-3-Clause (Zstandard, here and in zstddec)
+### BSD-3-Clause (Zstandard, here and in zstddec; Google's varint code and webrtc-adapter, in livekit-client)
 
 ```
 Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
@@ -202,7 +207,7 @@ freely, subject to the following restrictions:
 The crew's and the Poly Haven models are dedicated to the public domain:
 https://creativecommons.org/publicdomain/zero/1.0/legalcode
 
-### Apache License 2.0 (OpenSSL, Basis Universal)
+### Apache License 2.0 (OpenSSL, Basis Universal, livekit-client, protobuf-es)
 
 ```
 

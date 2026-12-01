@@ -12,9 +12,9 @@
 //                           refused, failed), 60 s at most
 //   POST /publish/card      {url}: `publish.py card <url>`, a link's og:
 //                           title, description, picture and site, 20 s at
-//                           most. A body, not ?url=: a request target is
-//                           cut at 255 bytes (HTTPRequestLine), and a
-//                           shortened link would read another page's card
+//                           most. A body, not ?url=: a request target
+//                           over HTTP_TARGET_MAX is refused, and a link
+//                           belongs in a body
 //
 // The guard, because a post goes out under the captain's name:
 //   1. The owner's login only. Every limited login (Number One, the crew,

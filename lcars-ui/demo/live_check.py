@@ -87,7 +87,7 @@ def main():
         pg.evaluate(f"select({eid})")
         pg.wait_for_timeout(800)
         mark_clear(pg, "an entry open")
-        pg.evaluate("openTasks()")
+        pg.evaluate("openStats()")
         pg.wait_for_timeout(500)
         mark_clear(pg, "a view open")
         pg.evaluate("closeOv()")

@@ -542,6 +542,113 @@ class Calibrated(Fixture, unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(self.st()["eta_done"][-1]["sealed"])
 
+    def clear_rig(self, ran, box="", moves_on=()):
+        """clear_session against stand-ins: `ran` is what Claude Code's
+        history records per try (written as the /clear is typed), `box` the
+        input box after it, `moves_on` the tries whose clear takes. Returns
+        (code, answer, the keys and prompts sent)."""
+        st = self.st()
+        st["session"] = "old"
+        E.save("kim-c32", st)
+        hist = os.path.join(self.tmp, "history.jsonl")
+        open(hist, "w").close()
+        sent, tries = [], []
+
+        def herdr(*a, **k):
+            sent.append(a[1:2] + a[3:])
+            if a[1] == "prompt":
+                tries.append(1)
+                with open(hist, "a") as f:
+                    for d in ran[len(tries) - 1] if len(tries) <= len(ran) else []:
+                        f.write(json.dumps({"display": d, "project": E.wt("kim-c32"),
+                                            "timestamp": int(time.time() * 1000)}) + "\n")
+            return "", None
+
+        def follow(name, st, info):
+            if len(tries) in moves_on:
+                st["session"] = "new"
+        with mock.patch.object(E, "agent_info", return_value={"agent_status": "idle"}), \
+                mock.patch.object(E, "herdr", side_effect=herdr), mock.patch.object(E, "submit_if_left"), \
+                mock.patch.object(E, "follow_session", side_effect=follow), \
+                mock.patch.object(E, "input_box", return_value=box), mock.patch.object(E, "CLAUDE_HISTORY", hist), \
+                mock.patch.object(E.time, "sleep"):
+            code, res = E.clear_session("kim-c32", "old task")
+        return code, res, sent
+
+    def test_a_clear_run_as_another_command_is_dismissed_and_tried_again(self):
+        # okafor-c30, 2026-11-01: the /clear typed as the turn ended was run
+        # as /auto-mode-setup, whose dialog took every key after it
+        code, res, sent = self.clear_rig([["/auto-mode-setup"], ["/clear old task"]], moves_on=(2,))
+        self.assertEqual(code, 0)
+        self.assertTrue(res["cleared"])
+        self.assertEqual(sent, [("prompt", "/clear old task"), ("send-keys", "esc"), ("prompt", "/clear old task")])
+        self.assertEqual(self.st()["session"], "new")
+
+    def test_a_clear_that_will_not_take_says_why_and_is_not_ok(self):
+        code, res, sent = self.clear_rig([["/auto-mode-setup"], ["/auto-mode-setup"]])
+        self.assertEqual(code, 1)
+        self.assertEqual((res["ok"], res["cleared"], res["clean"]), (False, False, True))
+        self.assertIn("ran /auto-mode-setup in place of the /clear", res["error"])
+        self.assertEqual([s[0] for s in sent], ["prompt", "send-keys", "prompt", "send-keys"], "two tries, no more")
+        self.assertEqual(self.st()["session"], "old")
+        # the /clear left unsent: once, and the box is said not to be empty
+        code, res, sent = self.clear_rig([[]], box="❯ /clear old task")
+        self.assertEqual((code, res["clean"]), (1, False))
+        self.assertIn("unsent in the input box", res["error"])
+        self.assertEqual(len(sent), 1)
+        # it ran, and no session was seen: said so, not tried again
+        code, res, sent = self.clear_rig([["/clear old task"]])
+        self.assertEqual((code, res["clean"], len(sent)), (1, True, 1))
+        self.assertIn("the /clear ran, but no new session was seen", res["error"])
+        # nothing taken at all
+        code, res, _ = self.clear_rig([[]], box="❯ ")
+        self.assertIn("took nothing from the input box", res["error"])
+        # the CLI's answer: exit 1 and the reason
+        buf = io.StringIO()
+        with mock.patch.object(E, "clear_session", return_value=(code, res)), contextlib.redirect_stdout(buf), \
+                self.assertRaises(SystemExit) as e:
+            E.cmd_clear("kim-c32", "old task")
+        self.assertEqual(e.exception.code, 1)
+        self.assertIn("took nothing", json.loads(buf.getvalue())["error"])
+
+    def test_history_is_read_for_this_worktree_since_the_typing(self):
+        hist = os.path.join(self.tmp, "history.jsonl")
+        now = time.time()
+        with open(hist, "w") as f:
+            f.write("not json, the seek's cut line\n")
+            for d, p, t in (("/clear old", E.wt("kim-c32"), now - 60), ("/auto-mode-setup", E.wt("kim-c32"), now),
+                            ("/rename x", E.wt("yar-c36"), now), ("hello", E.wt("kim-c32"), now + 1)):
+                f.write(json.dumps({"display": d, "project": p, "timestamp": int(t * 1000)}) + "\n")
+        with mock.patch.object(E, "CLAUDE_HISTORY", hist):
+            self.assertEqual(E.typed_since("kim-c32", now), ["/auto-mode-setup", "hello"])
+        with mock.patch.object(E, "CLAUDE_HISTORY", hist + ".gone"):
+            self.assertEqual(E.typed_since("kim-c32", now), [])
+
+    def test_a_slash_command_waits_for_the_turn_s_end_to_settle(self):
+        path = os.path.join(self.tmp, "t.jsonl")
+        open(path, "w").close()
+        clock = [time.time()]
+        os.utime(path, (clock[0], clock[0]))
+        slept = []
+
+        def sleep(s):
+            slept.append(s)
+            clock[0] += s
+        with mock.patch.object(E, "transcript", return_value=path), mock.patch.object(E.time, "sleep", side_effect=sleep), \
+                mock.patch.object(E.time, "time", side_effect=lambda: clock[0]):
+            E.settle("kim-c32", {"session": "s"})
+            self.assertGreaterEqual(clock[0] - os.path.getmtime(path), E.SLASH_SETTLE_S)
+            # a transcript still being written: given up at the cap
+            slept.clear()
+            with mock.patch.object(E.os.path, "getmtime", side_effect=lambda p: clock[0]):
+                E.settle("kim-c32", {"session": "s"})
+            self.assertLessEqual(sum(slept), E.SLASH_SETTLE_MAX_S + 1)
+            # an old transcript: no wait
+            slept.clear()
+            os.utime(path, (clock[0] - 60, clock[0] - 60))
+            E.settle("kim-c32", {"session": "s"})
+            self.assertEqual(slept, [])
+
     def test_the_brief_line(self):
         st = self.st()
         self.assertEqual(E.eta_record_line(st), "", "no record: no line")

@@ -217,6 +217,17 @@ class Keys(unittest.TestCase):
         self.assertEqual(tl("Grep", pattern="x\ny"), {"n": "Grep", "a": "x"})
         self.assertEqual(E.tool_line({"name": "Bash", "input": {"command": "ls"}})["t"], "Bash: ls")
 
+    def test_an_edit_names_its_file_for_follow(self):
+        p = lambda name, f: E.tool_line({"name": name, "input": {"file_path": f}}).get("p")
+        w = E.ROOT + "/mendez-c35/"
+        self.assertEqual(p("Edit", w + "lcars-ui/index.html"), "lcars-ui/index.html")
+        self.assertEqual(p("Write", w + "a.c"), "a.c")
+        self.assertIsNone(p("Read", w + "a.c"), "a read lands nothing")
+        self.assertIsNone(p("Edit", "/etc/hosts"), "outside the worktrees")
+        self.assertIsNone(p("Edit", E.ROOT + "/mendez-c35"), "a worktree is no file")
+        self.assertIsNone(p("Edit", w + "config/.env"), "a path the view refuses")
+        self.assertIsNone(E.tool_line({"name": "Bash", "input": {"command": "ls"}}).get("p"))
+
     def test_a_split_event_keeps_keys_apart(self):
         ev = {"r": "them", "t": "Done.\n\n[thread deck]\nAnd the deck.", "k": "s:9:0", "at": 1.0}
         res, _ = E.room_marks([ev])

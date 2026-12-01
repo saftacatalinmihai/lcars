@@ -1,0 +1,12 @@
+{
+  "ac": 5,
+  "at": "2026-11-28T18:44:29+00:00",
+  "dupPct": 1.86,
+  "feature": "no1-questions-in-chat",
+  "loc": 122288,
+  "locPerAC": 30.6,
+  "net": 153,
+  "wouldFail": [
+    "net +153 lines > the feature budget 123"
+  ]
+}

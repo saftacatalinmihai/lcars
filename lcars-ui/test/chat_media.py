@@ -110,7 +110,7 @@ class Server:
         eng.write_text(ENGINEER)
         eng.chmod(0o755)
         (tmp / "home").mkdir()
-        env = dict(os.environ, LCARS_EMBED="0", LCARS_CHAT="1", LCARS_CLAUDE_BIN=str(claude),
+        env = dict(os.environ, LCARS_EMBED="0", LCARS_CHAT="1", LCARS_TITLER="0", LCARS_CLAUDE_BIN=str(claude),
                    LCARS_OWNER="Ana", LCARS_VOICE_HINTS='"zana" is Ana',
                    LCARS_CHAT_DIR=str(tmp / "home"), STUB_OUT=str(self.stub_out),
                    LCARS_MEDIA_ROOT=str(root), LCARS_MEDIA_CACHE=str(tmp / "cache"),
@@ -302,6 +302,40 @@ def chat_checks(s, root, files):
         check(s.req("POST", "/chat", body)[0] == 400 and s.claude_saw() is None, "%s: 400" % why)
     st, _, _ = s.req("POST", "/chat", {"message": "x", "attachments": [files["txt"]] * 20})
     check(st == 200 and s.claude_saw()["stdin"].count("Attached file:") == 20, "20 files are taken")
+
+    print("-- POST /chat: the reasoning level --")
+    st, _, _ = s.req("POST", "/chat", {"message": "x", "effort": "high"})
+    argv = (s.claude_saw() or {}).get("argv") or []
+    check(st == 200 and argv[argv.index("--effort") + 1:argv.index("--effort") + 2] == ["high"]
+          if "--effort" in argv else False, "effort high: --effort high (%s)" % argv[:8])
+    st, _, _ = s.req("POST", "/chat", {"message": "x", "effort": ""})
+    check(st == 200 and "--effort" not in (s.claude_saw() or {}).get("argv", ["--effort"]),
+          "no level: no --effort, the model's own")
+    for bad in ("--max", "ultra", "high; rm -rf /", "HIGH"):
+        st, _, j = s.req("POST", "/chat", {"message": "x", "effort": bad})
+        check(st == 400 and s.claude_saw() is None, "effort %r: 400, claude not started (%s)" % (bad, st))
+    st, _, _ = s.req("POST", "/ask", {"message": "x", "effort": "max"})
+    argv = (s.claude_saw() or {}).get("argv") or []
+    check(st == 200 and argv.count("--effort") == 1 and argv[argv.index("--effort") + 1] == "low",
+          "the voice route keeps its own low level")
+
+    print("-- POST /chat: a turn with no tools (a recipe's run) --")
+    st, _, _ = s.req("POST", "/chat", {"session_id": "0a1b2c3d-1111-2222-3333-444455556666", "tools": "none", "message": "x"})
+    argv = (s.claude_saw() or {}).get("argv") or []
+    check(st == 200 and argv[argv.index("--tools") + 1] == "" if "--tools" in argv else False, "tools none: --tools is empty")
+    check(not any(a in argv for a in ("--allowedTools", "Bash(lcars-cli:*)", "Skill(lcars)", "WebSearch")), "and nothing is allowed")
+    check("--permission-mode" in argv and argv[argv.index("--permission-mode") + 1] == "dontAsk", "still dontAsk")
+    check(argv[argv.index("--resume") + 1:argv.index("--resume") + 2] == ["0a1b2c3d-1111-2222-3333-444455556666"], "and it resumes the thread")
+    st, _, _ = s.req("POST", "/chat", {"message": "x"})
+    argv = (s.claude_saw() or {}).get("argv") or []
+    check(st == 200 and "Skill(lcars)" in argv, "without it, the tools as ever")
+    for bad in ("all", "Bash", "none,Bash", "NONE"):
+        st, _, _ = s.req("POST", "/chat", {"message": "x", "tools": bad})
+        check(st == 400 and s.claude_saw() is None, "tools %r: 400, claude not started (%s)" % (bad, st))
+    st, _, _ = s.req("POST", "/chat", {"message": 'quoting \\"tools\\":\\"all\\" in words'})
+    check(st == 200 and "Skill(lcars)" in ((s.claude_saw() or {}).get("argv") or []), "a message quoting the key is a message")
+    st, _, _ = s.req("POST", "/ask", {"message": "x", "tools": "none"})
+    check(st == 200 and "Skill(lcars)" in ((s.claude_saw() or {}).get("argv") or []), "the voice route keeps its tools")
 
     print("-- POST /ask --")
     st, _, j = s.req("POST", "/ask", {"message": "read it", "attachments": [files["txt"]]})

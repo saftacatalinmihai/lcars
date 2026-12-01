@@ -64,13 +64,14 @@ case("axe.py", {"lcars-ui/test/axe.py": []}, ["screens"])
 case("perf.py", {"lcars-ui/test/perf.py": []}, ["perf", "screens"], only=[])
 case("rules.py, whose CASE_OK targets.py reads", {"lcars-ui/test/rules.py": []}, ["audit", "screens"])
 case("ui-rules.md", {"docs/design/ui-rules.md": []}, ["audit"])
+case("code_rules.py and code-rules.md", {"lcars-ui/test/code_rules.py": [], "docs/design/code-rules.md": []}, ["audit"])
 case("synth.py", {"lcars-ui/test/synth.py": []}, ["perf"], only=[])
 case("the course", {"lcars-ui/index.html": [(line_in("plot a course"), line_in("plot a course"))]},
      ["audit", "behaviour", "keyboard", "screens", "perf"], only=["course-zoom", "course-turn"])
 case("the calendar: no frame measured", {"lcars-ui/index.html": [(line_in("the calendar"),) * 2]},
      ["audit", "behaviour", "keyboard", "screens"], advice=["test/dates.sh"])
 case("the editor", {"lcars-ui/index.html": [(line_in("editor"),) * 2]},
-     ["audit", "behaviour", "keyboard", "screens", "perf"], only=["morph", "morph-desktop", "open", "type"], advice=["test/editor.py"])
+     ["audit", "behaviour", "keyboard", "screens", "perf"], only=["morph", "morph-desktop", "open", "split", "type"], advice=["test/editor.py"])
 case("a chat's style", {"lcars-ui/index.html": [(line_in("one chat", "css"),) * 2]},
      ["audit", "behaviour", "keyboard", "screens", "perf"], only=["chat-thread", "eng-thread"], advice=["test/qa_chat.py"])
 case("the engineers", {"lcars-ui/index.html": [(line_in("engineers"),) * 2]},

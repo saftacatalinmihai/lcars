@@ -70,7 +70,7 @@ void SetHTTPServerCredentials(const char *username, const char *password);
   "Access-Control-Allow-Origin: *\r\n"                                         \
   "Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n"   \
   "Access-Control-Allow-Headers: Content-Type, Authorization, "                \
-  "X-LCARS-Client, Idempotency-Key\r\n"                                        \
+  "X-LCARS-Client, X-LCARS-Via, Idempotency-Key\r\n"                           \
   "Access-Control-Max-Age: 86400\r\n"
 
 // How long a connection that has not yet said anything may sit there. Short
@@ -104,6 +104,8 @@ void SetHTTPServerCredentials(const char *username, const char *password);
 // is given up for a new connection when it does not (HTTPSlotAcquire), so
 // this bounds requests in flight, not sockets a browser keeps warm.
 #define HTTP_MAX_CONCURRENT_CONNECTIONS 64
+// listen()'s backlog: twice the cap (see the listen call).
+#define HTTP_LISTEN_BACKLOG 128
 // How long the accept loop waits for an evicted connection's thread to let go
 // of its slot: shutdown() wakes its recv() at once, so this is a ceiling
 // for a box under load, not a delay anyone sees.
@@ -208,35 +210,88 @@ static bool g_auth_enabled = false;
 // (LCARS_STEWARD_USER/LCARS_STEWARD_PASS: the crew notes' runner, applying
 // what a role was asked to add) owns nothing: it creates the captain's own
 // kinds and appends to his entries, and changes nothing that is there.
+// The MCP server's (LCARS_MCP_USER/LCARS_MCP_PASS: the sidecar the vendors'
+// AI apps reach from the internet, docs/design/mcp-server.md) reads only an
+// allowlist of routes, never a classified row, and writes by the steward's
+// guarded rule, narrowed. The routines' (LCARS_ROUTINE_USER/LCARS_ROUTINE_PASS:
+// scripts/routines.py's writes to the captain's own entries,
+// docs/design/routines.md 4.1) reads as the MCP server does and writes less:
+// a new entry of his, a block appended, a few fields of a row PATCHed with
+// if_modified; never its text, its kind, a delete or a classified row.
 // An empty user is "no such login".
+typedef enum {
+  LIMITED_OWN,     // reads all, writes its own kinds (Number One, the crew)
+  LIMITED_STEWARD, // the create-and-append rule (lcars_logins.h)
+  LIMITED_MCP,     // the allowlist and no classified row (lcars_logins.h)
+  LIMITED_ROUTINE, // the MCP server's reads, fewer writes (lcars_logins.h)
+} LimitedRule;
 typedef struct {
   const char *who;      // for messages: "Number One"
   const char *env_user; // the environment variables it is read from
   const char *env_pass;
   const char *owner; // its kinds: <owner>_*, task_<owner>, task_<owner>_*
-  bool steward;      // the create-and-append rule instead (lcars_logins.h)
+  LimitedRule rule;  // what it may do beyond reading (lcars_logins.h)
   char user[128];
   char pass[128];
 } LimitedLogin;
 static LimitedLogin g_login_no1 = {
-    "Number One", "LCARS_NO1_USER", "LCARS_NO1_PASS", "no1", false, {0}, {0}};
+    "Number One", "LCARS_NO1_USER", "LCARS_NO1_PASS", "no1", LIMITED_OWN, {0},
+    {0}};
 static LimitedLogin g_login_crew = {
-    "Crew", "LCARS_CREW_USER", "LCARS_CREW_PASS", "crew", false, {0}, {0}};
+    "Crew", "LCARS_CREW_USER", "LCARS_CREW_PASS", "crew", LIMITED_OWN, {0},
+    {0}};
 static LimitedLogin g_login_steward = {"The steward",
                                        "LCARS_STEWARD_USER",
                                        "LCARS_STEWARD_PASS",
                                        "steward",
-                                       true,
+                                       LIMITED_STEWARD,
+                                       {0},
+                                       {0}};
+static LimitedLogin g_login_mcp = {"The MCP server",
+                                   "LCARS_MCP_USER",
+                                   "LCARS_MCP_PASS",
+                                   "mcp",
+                                   LIMITED_MCP,
+                                   {0},
+                                   {0}};
+// owner "routine" names it in a refusal only: it owns no kind (a routine's
+// own run entries are the crew's, crew_routine), so StewardMayWriteKind does
+// not count it among the logins whose kinds are not the captain's
+static LimitedLogin g_login_routine = {"The routines' login",
+                                       "LCARS_ROUTINE_USER",
+                                       "LCARS_ROUTINE_PASS",
+                                       "routine",
+                                       LIMITED_ROUTINE,
                                        {0},
                                        {0}};
 static LimitedLogin *const g_limited_logins[] = {&g_login_no1, &g_login_crew,
-                                                 &g_login_steward};
+                                                 &g_login_steward, &g_login_mcp,
+                                                 &g_login_routine};
 #define LIMITED_LOGIN_COUNT                                                    \
   (sizeof(g_limited_logins) / sizeof(g_limited_logins[0]))
 // The limited login this request authenticated with, NULL for the main one.
 // Per request, like g_conn_accepts_gzip: reset before anything else reads
 // it, since a keep-alive connection's next request may carry another login.
 static _Thread_local const LimitedLogin *g_conn_login = NULL;
+// The request came through the front door (lcars_frontdoor.h): the main
+// login with X-LCARS-Via: front-door, a tool of the voice agent's that the
+// page runs. Per request, set with g_conn_login after the auth check.
+static _Thread_local bool g_conn_front_door = false;
+// The request's login sees no classified row at all (the MCP server's,
+// docs/design/mcp-server.md 5): not in a list, a search, a count, by id or
+// as a write's target. The other limited logins get a Secret row as its
+// placeholder (kind, dates, done); this one, reached from the internet
+// through the vendors' AI apps, must not learn that one exists. Nor the
+// front door's tools: what they read goes to ElevenLabs and its model. Nor
+// the routines' login: what it reads may reach a model (the judge) and is
+// written unattended into his entries (routines.md 6.3).
+static bool ConnHidesClassified(void) {
+  return (g_conn_login != NULL && (g_conn_login->rule == LIMITED_MCP ||
+                                   g_conn_login->rule == LIMITED_ROUTINE)) ||
+         g_conn_front_door;
+}
+// The clause that says so, for a WHERE (no parameter, so any query can add it)
+#define UNCLASSIFIED_SQL "ifnull(classification, 0) = 0"
 // The request's X-LCARS-Vault header, the vault token (lcars_vault.h): set
 // with g_conn_login after the auth check, empty when absent, and read by the
 // entry writes that touch a row's classification.
@@ -244,6 +299,14 @@ static _Thread_local char g_conn_vault_token[72] = "";
 // The port the server bound, for the one thing that needs to call it back:
 // the chat subprocess's lcars-cli (lcars_chat.h), via LCARS_URL.
 static int g_http_port = 0;
+// LCARS_STRICT_PORT's listener (RunHTTPServer), 0 when unset: a second
+// socket on 127.0.0.1 where loopback earns nothing. MediaPeerIsLoopback
+// answers false for a connection accepted on it, so /media/*, /ui/*,
+// /metrics and the engineers' routes want a login there as from anywhere
+// else. It is for a local caller that is not tailscale serve (the MCP
+// sidecar, docs/design/mcp-server.md section 10), which the main port could
+// not tell apart from it. Written once before any connection exists.
+static int g_strict_port = 0;
 
 void SetHTTPServerCredentials(const char *username, const char *password) {
   if (username) {
@@ -832,10 +895,26 @@ static int hex_digit_value(char c) {
   return -1;
 }
 
+// A query value that did not fit the buffer its reader gave query_get: the
+// key, or NULL. Set by query_get and query_get_nth, which hand back the cut
+// value (present: never taken as absent, which would widen a filter or drop
+// a field); every reader refuses the request when it is set, before acting on
+// anything it read (QueryCutError). Cleared at each request's start; one
+// left set when a handler returns is logged (HandleOneHTTPRequest), the sign
+// of a reader that does not check.
+static _Thread_local const char *g_conn_query_cut = NULL;
+
 // Percent-decodes `src` (up to src_len bytes, '+' meaning space) into `dst`,
-// truncating at dst_size - 1 bytes. Returns the decoded length.
+// truncating at dst_size - 1 bytes. Returns the decoded length; *cut, when
+// given, says whether anything was left over.
+static size_t url_decode_cut(char *dst, size_t dst_size, const char *src,
+                             size_t src_len, bool *cut);
 static size_t url_decode(char *dst, size_t dst_size, const char *src,
                          size_t src_len) {
+  return url_decode_cut(dst, dst_size, src, src_len, NULL);
+}
+static size_t url_decode_cut(char *dst, size_t dst_size, const char *src,
+                             size_t src_len, bool *cut) {
   assert(dst != NULL);
   assert(dst_size > 0);
   assert(src != NULL || src_len == 0);
@@ -854,35 +933,34 @@ static size_t url_decode(char *dst, size_t dst_size, const char *src,
       }
     }
     dst[out++] = c;
+    if (out == dst_size - 1 && cut != NULL) {
+      // full: anything after this byte is what would be lost
+      *cut = i + 1 < src_len;
+    }
   }
   assert(out < dst_size);
   dst[out] = '\0';
   return out;
 }
 
-// Looks `key` up in a raw `a=1&b=2` query string, percent-decoding the value
-// into `out`. Returns false when the key isn't present at all; a valueless
-// key ("?foo") yields an empty string and true, which is what makes
-// "?content=" and flag-style parameters work.
-static bool query_get(const char *query, const char *key, char *out,
-                      size_t out_size) {
-  assert(query != NULL);
-  assert(key != NULL);
-  assert(out != NULL);
-  assert(out_size > 0);
-
+// The `nth` (0 first) occurrence of `key` in a raw `a=1&b=2` query string,
+// percent-decoded into `out`; false when there are not that many. *cut says
+// the value did not fit `out` (what is there is its start).
+static bool query_find(const char *query, const char *key, int nth, char *out,
+                       size_t out_size, bool *cut) {
+  assert(query != NULL && key != NULL && out != NULL && out_size > 0);
+  assert(nth >= 0 && cut != NULL);
+  *cut = false;
   size_t key_len = strlen(key);
   assert(key_len > 0);
-
-  const char *p = query;
-  while (*p) {
+  for (const char *p = query; *p;) {
     const char *amp = strchr(p, '&');
     const char *end = amp ? amp : p + strlen(p);
     const char *eq = memchr(p, '=', (size_t)(end - p));
     size_t name_len = (size_t)((eq ? eq : end) - p);
-    if (name_len == key_len && strncmp(p, key, key_len) == 0) {
+    if (name_len == key_len && strncmp(p, key, key_len) == 0 && nth-- == 0) {
       const char *val = eq ? eq + 1 : end;
-      url_decode(out, out_size, val, (size_t)(end - val));
+      url_decode_cut(out, out_size, val, (size_t)(end - val), cut);
       return true;
     }
     if (!amp) {
@@ -891,6 +969,34 @@ static bool query_get(const char *query, const char *key, char *out,
     p = amp + 1;
   }
   return false;
+}
+
+// Looks `key` up in a raw `a=1&b=2` query string, percent-decoding the value
+// into `out`. Returns false when the key isn't present at all; a valueless
+// key ("?foo") yields an empty string and true, which is what makes
+// "?content=" and flag-style parameters work. A value longer than `out` is
+// present, cut, and named in g_conn_query_cut: its reader refuses the
+// request (QueryCutError, QueryCutRefuse) before acting on it.
+static bool query_get(const char *query, const char *key, char *out,
+                      size_t out_size) {
+  bool cut = false;
+  bool found = query_find(query, key, 0, out, out_size, &cut);
+  if (cut && g_conn_query_cut == NULL) {
+    g_conn_query_cut = key;
+  }
+  return found;
+}
+
+// The `nth` (0 first) occurrence of a key that may repeat (`tag=a&tag=b`),
+// as query_get reads the first, and as it marks a value cut.
+static bool query_get_nth(const char *query, const char *key, int nth,
+                          char *out, size_t out_size) {
+  bool cut = false;
+  bool found = query_find(query, key, nth, out, out_size, &cut);
+  if (cut && g_conn_query_cut == NULL) {
+    g_conn_query_cut = key;
+  }
+  return found;
 }
 
 // Reads an integer query parameter. Returns false if absent; sets *out_ok to
@@ -902,8 +1008,13 @@ static bool query_get_int(const char *query, const char *key, int *out_val,
   assert(out_ok != NULL);
 
   char buf[64];
+  bool cut = false;
   *out_ok = true;
-  if (!query_get(query, key, buf, sizeof(buf))) {
+  if (!query_find(query, key, 0, buf, sizeof(buf), &cut)) {
+    return false;
+  }
+  if (cut) { // longer than any int: refused, never its start parsed
+    *out_ok = false;
     return false;
   }
   char *endptr;
@@ -924,8 +1035,13 @@ static bool query_get_bool(const char *query, const char *key, bool *out_val,
   assert(out_ok != NULL);
 
   char buf[32];
+  bool cut = false;
   *out_ok = true;
-  if (!query_get(query, key, buf, sizeof(buf))) {
+  if (!query_find(query, key, 0, buf, sizeof(buf), &cut)) {
+    return false;
+  }
+  if (cut) { // longer than any flag: refused, never its start parsed
+    *out_ok = false;
     return false;
   }
   if (buf[0] == '\0' || strcasecmp(buf, "1") == 0 ||
@@ -941,6 +1057,25 @@ static bool query_get_bool(const char *query, const char *key, bool *out_val,
   }
   *out_ok = false;
   return false;
+}
+
+// A query value cut (g_conn_query_cut) as a filter's error: true, and `err`
+// says which, when there is one. The readers that build before they act
+// (BuildEntryFilter, ResolveOrderBy) check it once, at their end.
+static bool QueryCutError(char *err, size_t err_size) {
+  if (g_conn_query_cut == NULL) {
+    return false;
+  }
+  snprintf(err, err_size, "'%.64s' is too long", g_conn_query_cut);
+  return true;
+}
+
+// The 400 for a query value cut, from a handler that reads its parameters
+// before acting: answered, and the mark cleared (it has been heard).
+static int QueryCutRefuse(int client_fd) {
+  const char *key = g_conn_query_cut ? g_conn_query_cut : "a query value";
+  g_conn_query_cut = NULL;
+  return SendJSONError(client_fd, 400, "'%.64s' is too long", key);
 }
 
 static const char *find_header_value(const char *headers,
@@ -1036,9 +1171,15 @@ static bool CopyHeaderValue(const char *headers, const char *name, char *out,
   return true;
 }
 
+// The request target (path and query) is read into 2047 bytes, and one
+// longer is answered 414, never cut: it was 255 until the front door, and cut
+// without a word, so a long query arrived as a shorter one and was answered
+// for that (the front door's kinds= list, a list of the captain's kinds).
+#define HTTP_TARGET_MAX 2047
 typedef struct HTTPRequestLine {
   char method[16];
-  char path[256];
+  char path[HTTP_TARGET_MAX + 1];
+  bool too_long; // the target did not fit: a 414
 } HTTPRequestLine;
 
 // Bounds how long any single recv/send on this socket may block. Without it
@@ -1131,19 +1272,25 @@ static bool HTTPAcceptsGzip(const char *req_buf) {
 // the connection, and this preserves that. *out_idle distinguishes the third
 // case, which is not a failure at all: the peer sent nothing, which is how a
 // kept-alive connection normally ends and what an unused preconnect is.
+// *out_started is when the request's first byte was in hand (a carry's: on
+// entry), so the wait for a kept-alive connection's next request is not
+// counted as the request's own time.
 static bool ReadHTTPRequestLine(int client_fd, char *req_buf,
                                 size_t req_buf_size, int carry,
                                 int idle_timeout_seconds, int *out_total_read,
                                 char **out_body_start, int *out_headers_len,
-                                HTTPRequestLine *out_line, bool *out_idle) {
+                                HTTPRequestLine *out_line, bool *out_idle,
+                                double *out_started) {
   assert(client_fd >= 0);
   assert(req_buf != NULL);
   // req_buf[total_read] = '\0' with total_read bounded by req_buf_size - 1.
   assert(req_buf_size > 1);
   assert(out_total_read != NULL && out_body_start != NULL);
   assert(out_headers_len != NULL && out_line != NULL && out_idle != NULL);
+  assert(out_started != NULL);
 
   *out_idle = false;
+  *out_started = GetTimeSeconds();
 
   // `carry` is what the previous request on this connection read past its own
   // body - a pipelined request, or just the head of the next one arriving in
@@ -1169,6 +1316,7 @@ static bool ReadHTTPRequestLine(int client_fd, char *req_buf,
     if (n <= 0)
       break;
     if (!started) {
+      *out_started = GetTimeSeconds();
       SetSocketTimeout(client_fd, HTTP_IO_TIMEOUT_SECONDS);
       started = true;
       if (!HTTPSlotBusy()) {
@@ -1208,10 +1356,15 @@ static bool ReadHTTPRequestLine(int client_fd, char *req_buf,
   // was actually read.
   assert(*out_headers_len > 0 && *out_headers_len <= total_read);
 
-  if (sscanf(req_buf, "%15s %255s", out_line->method, out_line->path) != 2) {
+  // the width is HTTP_TARGET_MAX's, which a static assert holds it to
+  _Static_assert(HTTP_TARGET_MAX == 2047, "the sscanf width below");
+  if (sscanf(req_buf, "%15s %2047s", out_line->method, out_line->path) != 2) {
     printf("HTTP Request Parsing Failure: Cannot parse HTTP method/path\n");
     return false;
   }
+  const char *target = strchr(req_buf, ' ');
+  out_line->too_long =
+      target != NULL && strcspn(target + 1, " \r\n") > HTTP_TARGET_MAX;
   return true;
 }
 
@@ -1291,6 +1444,14 @@ static void EnsureHTTPAuthInit(void) {
   assert(g_auth_user[0] != '\0');
 }
 
+// lcars_metrics.h is included further down, inside this block; its counter
+// is wanted here.
+static void MetricsCountAuthFailure(void);
+// Set by CheckHTTPAuth's refusal, cleared per request: the request is then
+// counted as route "unauthorized", whatever path it asked for
+// (lcars_metrics.h).
+static _Thread_local bool g_conn_auth_failed = false;
+
 static bool CheckHTTPAuth(int client_fd, const char *req_buf) {
   assert(client_fd >= 0);
   assert(req_buf != NULL);
@@ -1350,6 +1511,8 @@ static bool CheckHTTPAuth(int client_fd, const char *req_buf) {
   }
 
   if (!authenticated) {
+    MetricsCountAuthFailure();
+    g_conn_auth_failed = true;
     // Not SendJSONError: this is the one response that also needs a
     // WWW-Authenticate header — except for the web UI's own requests, which
     // say so with X-LCARS-Client. The challenge makes the browser raise its
@@ -1495,6 +1658,13 @@ static bool OpenHTTPDB(int client_fd, sqlite3 **out_db) {
   return true;
 }
 
+// Tags on entries: the kind field's split, the lists, GET /tags
+// (lcars_tags.h). Here, after OpenHTTPDB and the JSON helpers it uses: the
+// row JSON and the writes below use it, and the login gates read a body's
+// kind through it.
+#define LCARS_TAGS_IMPLEMENTATION
+#include "lcars_tags.h"
+
 // The column list every entry-returning query selects, in the order
 // AppendEntryJSON reads.
 // New columns go on the *end*, after length(content): AppendEntryJSON reads
@@ -1504,7 +1674,7 @@ static bool OpenHTTPDB(int client_fd, sqlite3 **out_db) {
   "id, kind, title, content, value_int, value_float, done_bool, deleted, "     \
   "created_at_utc, last_modified_at_utc, length(content), start_date, "        \
   "end_date, ifnull(classification, 0), ifnull(sealed, ''), "                  \
-  "length(ifnull(sealed, ''))"
+  "length(ifnull(sealed, '')), ifnull(tags, '')"
 
 // A report's entry (docs/design/reports-as-entries.md) is its first line,
 // `report:: <type> <rel>`, then up to ~520 KB of the file's text - pictures
@@ -1532,12 +1702,14 @@ static void AppendEntryJSONAs(JSONBuf *b, sqlite3_stmt *stmt,
   const char *end_date = (const char *)sqlite3_column_text(stmt, 12);
   int classification = sqlite3_column_int(stmt, 13);
   const char *sealed = (const char *)sqlite3_column_text(stmt, 14);
+  const char *tags = (const char *)sqlite3_column_text(stmt, 16);
   // A Secret row's envelope goes to the main login only: a limited login
   // gets the placeholder - kind, dates, done, and nothing sealed - so an
   // agent holds no ciphertext to keep or guess at. content_length counts
   // the envelope for the main login, as it is that row's body: the page's
   // lazy body load (content=0, then the bodies) asks for it by that length.
-  bool give_sealed = sealed && sealed[0] && g_conn_login == NULL;
+  bool give_sealed =
+      sealed && sealed[0] && g_conn_login == NULL && !g_conn_front_door;
   int content_length = sqlite3_column_int(stmt, 10) +
                        (give_sealed ? sqlite3_column_int(stmt, 15) : 0);
 
@@ -1547,10 +1719,10 @@ static void AppendEntryJSONAs(JSONBuf *b, sqlite3_stmt *stmt,
   jsonbuf_append_json_string(b, title);
   if (include_content) {
     jsonbuf_append(b, ",\"content\":");
-    const char *nl = report_head && content && kind &&
-                             strcmp(kind, HTTP_REPORT_KIND) == 0
-                         ? strchr(content, '\n')
-                         : NULL;
+    const char *nl =
+        report_head && content && kind && strcmp(kind, HTTP_REPORT_KIND) == 0
+            ? strchr(content, '\n')
+            : NULL;
     if (nl) {
       // the marker alone; a CR before the newline goes with the rest
       size_t n = (size_t)(nl - content);
@@ -1587,6 +1759,10 @@ static void AppendEntryJSONAs(JSONBuf *b, sqlite3_stmt *stmt,
   jsonbuf_append(b, ",\"end_date\":");
   jsonbuf_append_json_string(b, end_date);
   jsonbuf_appendf(b, ",\"classification\":%d", classification);
+  // the list as an array, [] for none (lcars_tags.h); plaintext on a Secret
+  // row too, as its kind is
+  jsonbuf_append(b, ",\"tags\":");
+  AppendTagsJSON(b, tags);
   if (include_content && give_sealed) {
     jsonbuf_append(b, ",\"sealed\":");
     jsonbuf_append_json_string(b, sealed);
@@ -1627,8 +1803,9 @@ static bool QueryReportHead(int client_fd, const char *query, bool dflt_head,
 // Headroom, not a guess. The pre-scheduling filter set already pushed exactly
 // 12 with everything combined (kind 1 + q 2 + date 2 + four ranges 4 + done 1
 // + min_id/max_id 2), so it was sitting on the assert; the scheduling filters
-// below add up to four more.
-#define HTTP_MAX_BINDS 24
+// below add up to four more, and `tag` up to HTTP_MAX_TAG_FILTERS.
+#define HTTP_MAX_TAG_FILTERS 8
+#define HTTP_MAX_BINDS (16 + HTTP_MAX_TAG_FILTERS)
 
 typedef enum SQLBindKind {
   SQL_BIND_INT,
@@ -1652,6 +1829,9 @@ typedef struct SQLFilter {
   size_t where_len;
   SQLBind binds[HTTP_MAX_BINDS];
   int bind_count;
+  // kinds=a,b,c, bound by pointer: a list of a person's kinds outgrows a
+  // bind slot's 512 bytes, and lives here as long as the statement's binds.
+  char kinds[2048];
 } SQLFilter;
 
 static void filter_init(SQLFilter *f) {
@@ -1951,6 +2131,11 @@ static bool BuildEntryFilter(const char *query, SQLFilter *f, char *err,
   char buf[512];
   bool ok = true;
 
+  // first, so no other filter can be read as widening it
+  if (ConnHidesClassified()) {
+    filter_where(f, UNCLASSIFIED_SQL);
+  }
+
   // deleted: excluded by default (matching what the UI shows), `deleted=1`
   // for only the soft-deleted ones, `deleted=all` for everything.
   if (query_get(query, "deleted", buf, sizeof(buf))) {
@@ -1973,6 +2158,49 @@ static bool BuildEntryFilter(const char *query, SQLFilter *f, char *err,
   if (query_get(query, "kind", buf, sizeof(buf))) {
     filter_where(f, "kind = ?");
     filter_push_text(f, buf);
+  }
+
+  // kinds=a,b,c: a row of any of these kinds, in one bind (`kind IN` would
+  // take one per kind, and the binds are few). The front door names the
+  // captain's own kinds: a day's newest rows of every kind were the crew's
+  // hundreds, and his own log fell past any limit the page could ask for.
+  // A kind is a slug, never holding a comma, so `,kind,` inside `,list,`
+  // matches exactly that kind. A list that does not fit is a 400, never cut
+  // (a cut list would quietly drop a kind's rows).
+  if (query_get(query, "kinds", f->kinds, sizeof(f->kinds))) {
+    size_t n = strlen(f->kinds);
+    if (n == 0 || n >= sizeof(f->kinds) - 1) {
+      snprintf(err, err_size,
+               "Invalid 'kinds' value (a comma-separated list, under %zu "
+               "bytes)",
+               sizeof(f->kinds) - 1);
+      return false;
+    }
+    filter_where(f, "instr(',' || ? || ',', ',' || kind || ',') > 0");
+    filter_push_text_ptr(f, f->kinds);
+  }
+
+  // tag=X, repeatable: a row with every tag given (lcars_tags.h). The
+  // stored list wrapped in commas holds `,X,` exactly when the row has X;
+  // instr, not LIKE, as a tag may hold `_` and `%`, and a tag's case counts
+  // as a kind's does. Normalised as a write normalises it, so `tag=a b`
+  // finds what was written "a b".
+  for (int i = 0; query_get_nth(query, "tag", i, buf, sizeof(buf)); i++) {
+    if (i >= HTTP_MAX_TAG_FILTERS) {
+      snprintf(err, err_size, "At most %d 'tag' filters", HTTP_MAX_TAG_FILTERS);
+      return false;
+    }
+    char tag[TAG_MAX_BYTES + 1];
+    char tag_err[128];
+    if (!TagNormalize(buf, strlen(buf), tag, tag_err, sizeof(tag_err)) ||
+        tag[0] == '\0' || strchr(tag, ',') != NULL) {
+      snprintf(err, err_size, "Invalid 'tag' value '%.64s' (one tag)", buf);
+      return false;
+    }
+    char needle[TAG_MAX_BYTES + 3];
+    snprintf(needle, sizeof(needle), ",%s,", tag);
+    filter_where(f, "instr(',' || ifnull(tags, '') || ',', ?) > 0");
+    filter_push_text(f, needle);
   }
 
   if (query_get(query, "q", buf, sizeof(buf)) && buf[0] != '\0') {
@@ -2092,6 +2320,11 @@ static bool BuildEntryFilter(const char *query, SQLFilter *f, char *err,
     snprintf(err, err_size, "Invalid 'max_id' value (integer)");
     return false;
   }
+  // a value too long for its buffer (q, kind, a date, a tag): refused, as
+  // its start would have filtered for something else (built, not yet run)
+  if (QueryCutError(err, err_size)) {
+    return false;
+  }
 
   assert(f->bind_count <= HTTP_MAX_BINDS);
   return true;
@@ -2156,6 +2389,10 @@ static bool ResolveOrderBy(const char *query, char *out_order_by,
       snprintf(err, err_size, "Invalid 'dir' value '%s' (asc or desc)", buf);
       return false;
     }
+  }
+
+  if (QueryCutError(err, err_size)) {
+    return false;
   }
 
   // The secondary sort on id keeps paging stable when the primary column
@@ -2385,10 +2622,16 @@ static int HandleGetEntry(int client_fd, Arena *arena, int id) {
     return 500;
   }
 
+  // a classified row hidden from this login is a 404, as a missing one is,
+  // so a walk over the ids learns nothing
   sqlite3_stmt *stmt;
   int rc = sqlite3_prepare_v2(
-      db, "SELECT " HTTP_ENTRY_COLUMNS " FROM entries WHERE id = ?1;", -1,
-      &stmt, NULL);
+      db,
+      ConnHidesClassified()
+          ? "SELECT " HTTP_ENTRY_COLUMNS
+            " FROM entries WHERE id = ?1 AND " UNCLASSIFIED_SQL ";"
+          : "SELECT " HTTP_ENTRY_COLUMNS " FROM entries WHERE id = ?1;",
+      -1, &stmt, NULL);
   if (rc != SQLITE_OK) {
     int status = SendJSONError(client_fd, 500, "Failed to prepare query: %s",
                                sqlite3_errmsg(db));
@@ -2443,11 +2686,18 @@ static int HandlePostEntry(int client_fd, Arena *arena, const char *body,
   // made by the page before it was sent.
   int classification = 0;
   char *sealed = NULL;
+  // The kind field's tail and `tags` (lcars_tags.h), ~2 KB at the most
+  TagList tags = {0};
 
   if (is_json) {
     json_get_int(body, "classification", &classification);
     json_get_string_arena(arena, body, "sealed", &sealed);
-    json_get_string(body, "kind", kind, sizeof(kind));
+    bool kind_given = false, tags_given = false;
+    char tag_err[160];
+    if (!EntryKindAndTags(body, kind, sizeof(kind), &kind_given, &tags,
+                          &tags_given, tag_err, sizeof(tag_err))) {
+      return SendJSONError(client_fd, 400, "%s", tag_err);
+    }
     json_get_string(body, "title", title, sizeof(title));
     // Arena-backed: entry content is a journal entry, and a fixed buffer
     // would silently drop the tail of anything longer.
@@ -2572,11 +2822,11 @@ static int HandlePostEntry(int client_fd, Arena *arena, const char *body,
   const char *sql =
       "INSERT INTO entries (kind, title, content, value_int, value_float, "
       "done_bool, created_at_utc, last_modified_at_utc, start_date, end_date, "
-      "classification, sealed) "
+      "classification, sealed, tags) "
       "VALUES (?, ?, ?, ?, "
       "?, ?, COALESCE(NULLIF(?, ''), strftime('%Y-%m-%d %H:%M:%S', 'now', "
       "'utc')), COALESCE(NULLIF(?, ''), strftime('%Y-%m-%d %H:%M:%S', "
-      "'now', 'utc')), ?, ?, ?, ?);";
+      "'now', 'utc')), ?, ?, ?, ?, ?);";
   // The two scheduling columns are bound plainly, with no COALESCE: there is
   // no default to fall back to, and '' is the value meant.
   int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
@@ -2594,6 +2844,7 @@ static int HandlePostEntry(int client_fd, Arena *arena, const char *body,
     sqlite3_bind_text(stmt, 10, end_date, -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt, 11, classification);
     sqlite3_bind_text(stmt, 12, secret ? sealed : "", -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 13, tags.text, -1, SQLITE_STATIC);
 
     rc = sqlite3_step(stmt);
     if (rc == SQLITE_DONE) {
@@ -2725,6 +2976,7 @@ static int HandleUpdateEntry(int client_fd, Arena *arena, int id,
   char *sealed = NULL;
   bool has_sealed = false;
   bool has_title = false, has_values = false;
+  TagList tags = {0};
 
   if (is_json) {
     if (json_get_string(body, "if_modified", since, sizeof(since)) &&
@@ -2732,8 +2984,40 @@ static int HandleUpdateEntry(int client_fd, Arena *arena, int id,
       return SendJSONError(client_fd, 400,
                            "if_modified is the row's last_modified_at_utc");
     }
-    if (json_get_string(body, "kind", kind, sizeof(kind))) {
+    // The kind, and the tags it or `tags` names, which replace the list
+    // (lcars_tags.h). A kind alone leaves the list but for a tag equal to
+    // it, taken out in the UPDATE itself: `,<list>,` with `,<kind>,` made
+    // one comma, the commas round it trimmed.
+    bool kind_given = false, tags_given = false;
+    char tag_err[160];
+    if (!EntryKindAndTags(body, kind, sizeof(kind), &kind_given, &tags,
+                          &tags_given, tag_err, sizeof(tag_err))) {
+      return SendJSONError(client_fd, 400, "%s", tag_err);
+    }
+    if (kind_given) {
       ADD_SET_COLUMN("kind");
+      filter_push_text(&values, kind);
+    }
+    if (tags_given && kind_given) {
+      ADD_SET_COLUMN("tags");
+      filter_push_text_ptr(&values, tags.text);
+    } else if (tags_given) {
+      // the row's own kind, read by the UPDATE (its old value), dropped as
+      // EntryKindAndTags drops a kind the body names
+      int n = snprintf(set_clause + set_len, sizeof(set_clause) - set_len,
+                       "%stags = trim(replace(',' || ? || ',', ',' || "
+                       "ifnull(kind, '') || ',', ','), ',')",
+                       set_len > 0 ? ", " : "");
+      assert(n > 0 && (size_t)n < sizeof(set_clause) - set_len);
+      set_len += (size_t)n;
+      filter_push_text_ptr(&values, tags.text);
+    } else if (kind_given && kind[0] != '\0') {
+      int n = snprintf(set_clause + set_len, sizeof(set_clause) - set_len,
+                       "%stags = trim(replace(',' || ifnull(tags, '') || ',', "
+                       "',' || ? || ',', ','), ',')",
+                       set_len > 0 ? ", " : "");
+      assert(n > 0 && (size_t)n < sizeof(set_clause) - set_len);
+      set_len += (size_t)n;
       filter_push_text(&values, kind);
     }
     if (json_get_string(body, "title", title, sizeof(title))) {
@@ -2831,7 +3115,7 @@ static int HandleUpdateEntry(int client_fd, Arena *arena, int id,
                          "No updatable fields in body (kind, title, content, "
                          "value_int, value_float, done_bool, deleted, "
                          "created_at_utc, start_date, end_date, "
-                         "classification, sealed)");
+                         "classification, sealed, tags)");
   }
   if ((has_class || has_sealed) && g_conn_login != NULL) {
     return SendJSONError(client_fd, 403,
@@ -3511,13 +3795,13 @@ static int HandleGetKinds(int client_fd, Arena *arena, const char *query) {
     return 500;
   }
 
+  // ?2: the classified rows counted, unless this login sees none of them
+  // (ConnHidesClassified): a kind only Secret entries use would otherwise
+  // say they exist
   const char *sql =
-      include_deleted
-          ? "SELECT kind, COUNT(*), MAX(last_modified_at_utc) FROM entries "
-            "GROUP BY kind ORDER BY kind ASC;"
-          : "SELECT kind, COUNT(*), MAX(last_modified_at_utc) FROM entries "
-            "WHERE deleted IS NULL OR deleted = 0 GROUP BY kind ORDER BY kind "
-            "ASC;";
+      "SELECT kind, COUNT(*), MAX(last_modified_at_utc) FROM entries "
+      "WHERE (?1 OR deleted IS NULL OR deleted = 0) AND (?2 "
+      "OR " UNCLASSIFIED_SQL ") GROUP BY kind ORDER BY kind ASC;";
   sqlite3_stmt *stmt;
   if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
     int status = SendJSONError(client_fd, 500, "Failed to prepare query: %s",
@@ -3525,6 +3809,8 @@ static int HandleGetKinds(int client_fd, Arena *arena, const char *query) {
     sqlite3_close(db);
     return status;
   }
+  sqlite3_bind_int(stmt, 1, include_deleted ? 1 : 0);
+  sqlite3_bind_int(stmt, 2, ConnHidesClassified() ? 0 : 1);
 
   JSONBuf out;
   jsonbuf_init(&out, arena);
@@ -3636,7 +3922,7 @@ static int HandleIndex(int client_fd) {
       "\"description\":\"liveness probe\"},"
       "{\"method\":\"GET\",\"path\":\"/entries\","
       "\"description\":\"list entries\","
-      "\"params\":[\"kind\",\"q\",\"date\",\"since\",\"until\","
+      "\"params\":[\"kind\",\"tag\",\"q\",\"date\",\"since\",\"until\","
       "\"modified_since\",\"modified_until\",\"scheduled\","
       "\"scheduled_date\",\"scheduled_since\",\"scheduled_until\","
       "\"done\",\"deleted\",\"min_id\","
@@ -3644,12 +3930,13 @@ static int HandleIndex(int client_fd) {
       "{\"method\":\"POST\",\"path\":\"/entries\","
       "\"description\":\"create entry (kind,title,content,value_int,"
       "value_float,done_bool,created_at_utc,last_modified_at_utc,"
-      "start_date,end_date)\"},"
+      "start_date,end_date,tags); kind 'k, t1, t2' is kind k, tags t1 t2\"},"
       "{\"method\":\"GET\",\"path\":\"/entries/{id}\","
       "\"description\":\"one entry\"},"
       "{\"method\":\"PUT|PATCH\",\"path\":\"/entries/{id}\","
       "\"description\":\"partial update (also created_at_utc, start_date, "
-      "end_date); deleted=0 restores; \\\"\\\" unschedules; if_modified "
+      "end_date); tags (or a kind with commas) replaces the list; deleted=0 "
+      "restores; \\\"\\\" unschedules; if_modified "
       "guards it (412 moved, 409 deleted)\"},"
       "{\"method\":\"DELETE\",\"path\":\"/entries/{id}\","
       "\"description\":\"soft delete; a JSON body's if_modified guards it\"},"
@@ -3730,6 +4017,17 @@ static int HandleIndex(int client_fd) {
       "{\"method\":\"GET\",\"path\":\"/zone\","
       "\"description\":\"the captain's zone: {zone} from $LCARS_TZ, or "
       "null\"},"
+      "{\"method\":\"GET\",\"path\":\"/front-door/token\","
+      "\"description\":\"a conversation token for the front door's voice "
+      "agent (the front_door settings entry's agent_id): {token, agent_id}; "
+      "X-LCARS-Via: front-door holds a request to the MCP server's rule\"},"
+      "{\"method\":\"GET\",\"path\":\"/front-door/voices\","
+      "\"description\":\"the account's ElevenLabs voices for the front "
+      "door's picker: {voices: [{id, name, category, gender, accent}]}\"},"
+      "{\"method\":\"GET\",\"path\":\"/front-door/call/<conversation id>\","
+      "\"description\":\"after a call: {status, duration_s, models, overrides, "
+      "cost_usd, llm_charge, call_charge, free_minutes, free_llm_dollars} from "
+      "ElevenLabs' record, never its transcript\"},"
       "{\"method\":\"GET\",\"path\":\"/features\","
       "\"description\":\"what this server can do: {features:[{name,on,"
       "needs,note}]}; needs, the settings an off one lacks (names, never "
@@ -3744,6 +4042,9 @@ static int HandleIndex(int client_fd) {
       "loopback\"},"
       "{\"method\":\"GET\",\"path\":\"/kinds\","
       "\"description\":\"distinct kinds with counts\"},"
+      "{\"method\":\"GET\",\"path\":\"/tags\","
+      "\"description\":\"distinct tags with counts (an entry's kind field "
+      "'kind, tag, tag' or its tags array; GET /entries?tag=X, repeatable)\"},"
       "{\"method\":\"GET|PUT\",\"path\":\"/kinds/roles\","
       "\"description\":\"the kind each feature's role writes: {roles:[{role,"
       "what,kind,kinds,default,list,set,name,rows}],entry,error}; PUT "
@@ -3864,6 +4165,12 @@ static int HandleZone(int client_fd) {
 #define LCARS_SAY_IMPLEMENTATION
 #include "lcars_say.h"
 
+// GET /front-door/token and the X-LCARS-Via gate: the voice agent the
+// captain talks to (lcars_frontdoor.h). After lcars_logins.h, whose rule it
+// shares, and lcars_say.h, whose key check and answer buffer it uses.
+#define LCARS_FRONTDOOR_IMPLEMENTATION
+#include "lcars_frontdoor.h"
+
 // GET /metrics - the readings and counts in Prometheus' text format, for
 // the Grafana Alloy on the box. Uses OpenHTTPDB and JSONBuf from above.
 #define LCARS_METRICS_IMPLEMENTATION
@@ -3873,6 +4180,12 @@ static int HandleZone(int client_fd) {
 // UI's notes. After lcars_say.h and lcars_embed.h, whose state it reads.
 #define LCARS_FEATURES_IMPLEMENTATION
 #include "lcars_features.h"
+
+// The yeoman's title on write: a thread watching for untitled entries with
+// enough text, and POST /titler/<id> (lcars_titler.h). After lcars_events.h
+// (its watcher), lcars_chat.h (claude) and lcars_kinds.h.
+#define LCARS_TITLER_IMPLEMENTATION
+#include "lcars_titler.h"
 
 // ---------------------------------------------------------------------------
 // Idempotent creates
@@ -4176,16 +4489,23 @@ static bool PathIs(const char *path, const char *route) {
 // the header; engineers have the shell already. The /caldav collections are
 // not looked into: their clients hold the password anyway, and lcars-cli
 // speaks no CalDAV.
+// A routine (docs/design/routines.md 4.1, ROUTINE_KIND in lcars_kinds.h) is
+// held so too: the crew's runner runs it on a clock with write power and no
+// tap, so an entry a chat agent or lcars-cli could write would be one it
+// could make run unattended; its consent is the page's save sheet.
 static bool IsPatchKind(const char *kind) {
   assert(kind != NULL);
   return strcmp(kind, "deck_patch") == 0 || strcmp(kind, "ui_patch") == 0 ||
-         strcmp(kind, "social_post") == 0;
+         strcmp(kind, "social_post") == 0 ||
+         strcmp(kind, CREW_INSTRUCTION_KIND) == 0 ||
+         strcmp(kind, ROUTINE_KIND) == 0;
 }
 
 static int PatchKindRefuse(int client_fd) {
   assert(client_fd >= 0);
   return SendJSONError(client_fd, 403,
-                       "deck_patch, ui_patch and social_post entries are "
+                       "deck_patch, ui_patch, social_post, "
+                       "crew_instruction and routine entries are "
                        "written by the LCARS pages only (X-LCARS-Client), "
                        "never by lcars-cli or a chat agent");
 }
@@ -4203,12 +4523,12 @@ static bool PatchKindAllowed(int client_fd, const char *req_buf,
     return true;
   }
   // the kind a create names, or a PUT/PATCH moves a row to: read as the
-  // handlers read it (json_get_string into 128 bytes), so the gate and the
-  // handler never disagree on what the body says
+  // handlers read it (JsonKindField into 128 bytes, a comma's tags apart),
+  // so the gate and the handler never disagree on what the body says
   char kind[LIMITED_KIND_MAX] = {0};
   if (body != NULL && content_type != NULL &&
       strstr(content_type, "application/json") != NULL &&
-      json_get_string(body, "kind", kind, sizeof(kind)) && IsPatchKind(kind)) {
+      JsonKindField(body, kind, sizeof(kind), NULL, 0) && IsPatchKind(kind)) {
     *status = PatchKindRefuse(client_fd);
     return false;
   }
@@ -4227,6 +4547,129 @@ static bool PatchKindAllowed(int client_fd, const char *req_buf,
     return false;
   }
   return true;
+}
+
+// The route a request is counted under in /metrics (lcars_metrics.h): the
+// router's own tests below, in its order, made a name from a fixed list.
+// Kept beside ServeHTTPRequest so the two are read together - a new route
+// there gets its name here (and in METRICS_ROUTES), else it counts as
+// "other", which is safe, only vague. Never the path itself: that is what a
+// client typed, and a label per path is a series per stranger's guess.
+static MetricsRoute HTTPRouteOf(const char *method, const char *path) {
+  assert(method != NULL && path != NULL);
+  bool get = strcmp(method, "GET") == 0 || strcmp(method, "HEAD") == 0;
+  int id = 0, media_id = 0;
+  if (PathIs(path, "/health")) {
+    return METRICS_ROUTE_HEALTH;
+  }
+  if (PathIs(path, "/favicon.ico") ||
+      strncmp(path, "/apple-touch-icon", 17) == 0) {
+    return METRICS_ROUTE_ICON;
+  }
+  if (MediaIsFilePath(path)) {
+    return METRICS_ROUTE_MEDIA_FILE;
+  }
+  if (get && UIIsPath(path)) {
+    return METRICS_ROUTE_UI;
+  }
+  if (PathIs(path, "/metrics")) {
+    return METRICS_ROUTE_METRICS;
+  }
+  if (PathIs(path, "/chat/media")) {
+    return METRICS_ROUTE_CHAT_MEDIA;
+  }
+  if (IsCalDAVRequest(method, path)) {
+    return METRICS_ROUTE_CALDAV;
+  }
+  if (PathIs(path, "/") || PathIs(path, "")) {
+    return METRICS_ROUTE_INDEX;
+  }
+  if (PathIs(path, "/vault")) {
+    return METRICS_ROUTE_VAULT;
+  }
+  if (PathIs(path, "/entries")) {
+    return METRICS_ROUTE_ENTRIES;
+  }
+  if (MatchEntryIdPath(path, &id)) {
+    return METRICS_ROUTE_ENTRY;
+  }
+  if (MatchEntryAppendPath(path, &id)) {
+    return METRICS_ROUTE_ENTRY_APPEND;
+  }
+  if (MatchEntryTitlePath(path, &id)) {
+    return METRICS_ROUTE_ENTRY_TITLE;
+  }
+  if (MatchEntryEndPath(path, &id)) {
+    return METRICS_ROUTE_ENTRY_END;
+  }
+  if (MatchEntryCalDAVPath(path, &id)) {
+    return METRICS_ROUTE_ENTRY_CALDAV;
+  }
+  if (MatchMediaPath(path, &id, &media_id)) {
+    return strcmp(method, "POST") == 0 && media_id == 0
+               ? METRICS_ROUTE_MEDIA_UPLOAD
+               : METRICS_ROUTE_MEDIA_LIST;
+  }
+  if (PathIs(path, "/reports")) {
+    return METRICS_ROUTE_REPORTS;
+  }
+  if (PathIs(path, "/" MEDIA_SUBDIR)) {
+    return METRICS_ROUTE_MEDIA_LIST;
+  }
+  if (strncmp(path, "/tapes/", 7) == 0) {
+    return METRICS_ROUTE_TAPE;
+  }
+  static const struct {
+    const char *path;
+    MetricsRoute route;
+  } plain[] = {
+      {"/transcribe", METRICS_ROUTE_TRANSCRIBE},
+      {"/chat", METRICS_ROUTE_CHAT},
+      {"/events", METRICS_ROUTE_EVENTS},
+      {"/ask", METRICS_ROUTE_ASK},
+      {"/quick", METRICS_ROUTE_QUICK},
+      {"/embeddings", METRICS_ROUTE_EMBEDDINGS},
+      {"/embed", METRICS_ROUTE_EMBED},
+      {"/say/token", METRICS_ROUTE_SAY_TOKEN},
+      {"/say", METRICS_ROUTE_SAY},
+      {"/features", METRICS_ROUTE_FEATURES},
+      {"/maps", METRICS_ROUTE_MAPS},
+      {"/zone", METRICS_ROUTE_ZONE},
+      {"/dump", METRICS_ROUTE_DUMP},
+      {"/kinds/roles", METRICS_ROUTE_KIND_ROLES},
+      {"/theme", METRICS_ROUTE_THEME},
+      {"/kinds", METRICS_ROUTE_KINDS},
+      {"/tags", METRICS_ROUTE_TAGS},
+      {"/stats", METRICS_ROUTE_STATS},
+  };
+  for (size_t i = 0; i < sizeof(plain) / sizeof(plain[0]); i++) {
+    if (PathIs(path, plain[i].path)) {
+      return plain[i].route;
+    }
+  }
+  if (IsEngineerPath(path)) {
+    // the chat's two hot calls apart: "/engineer/<name>" (the poll, every
+    // two seconds while a chat is open) and ".../say"; the name itself
+    // never, the rest together
+    const char *rest = strncmp(path, "/engineer/", 10) == 0 ? path + 10 : "";
+    const char *slash = strchr(rest, '/');
+    if (rest[0] != '\0' && slash == NULL && strcmp(rest, "queue") != 0 &&
+        strcmp(rest, "rollback") != 0) {
+      return METRICS_ROUTE_ENGINEER_POLL;
+    }
+    if (slash != NULL && strcmp(slash, "/say") == 0 &&
+        strncmp(rest, "queue/", 6) != 0) {
+      return METRICS_ROUTE_ENGINEER_SAY;
+    }
+    return METRICS_ROUTE_ENGINEER;
+  }
+  if (IsPublishPath(path)) {
+    return METRICS_ROUTE_PUBLISH;
+  }
+  if (MatchTitlerPath(path, &id)) {
+    return METRICS_ROUTE_TITLER;
+  }
+  return METRICS_ROUTE_OTHER;
 }
 
 // Serves one request on an already-accepted connection. Returns whether the
@@ -4252,12 +4695,20 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
   int headers_len;
   HTTPRequestLine req_line;
   bool idle = false;
+  // req_start -> req_first: the wait for the request (a kept-alive
+  // connection's idle time between polls, seconds on an engineer's chat);
+  // req_first -> req_recv its headers arriving; req_first -> the end, the
+  // request's own time. "rcv" and "proc" once both counted from
+  // req_start, and a 2 s poll looked like a 1.5 s read.
+  double req_first = req_start;
   if (!ReadHTTPRequestLine(client_fd, req_buf, req_buf_size, carry,
                            idle_timeout_seconds, &total_read, &body_start,
-                           &headers_len, &req_line, &idle)) {
+                           &headers_len, &req_line, &idle, &req_first)) {
     return false;
   }
   double req_recv = GetTimeSeconds();
+  MetricsInFlight(1);
+  g_conn_auth_failed = false;
 
   // Settled before any response goes out, because every response helper
   // stamps a Connection header from g_conn_keep_alive - and a header that
@@ -4284,7 +4735,9 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
   // the routes before the auth check never set it; nothing may read the last
   // request's login
   g_conn_login = NULL;
+  g_conn_front_door = false;
   g_conn_vault_token[0] = '\0';
+  g_conn_query_cut = NULL;
 
   // Split "/entries?kind=task" into path and query string in place.
   char *path = req_line.path;
@@ -4312,6 +4765,10 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
   // trust, nothing after the headers can be told apart from the next request.
   if (!length_ok) {
     status_code = SendJSONError(client_fd, 400, "Bad Content-Length");
+    goto end;
+  }
+  if (req_line.too_long) {
+    status_code = SendJSONError(client_fd, 414, "Request target too long");
     goto end;
   }
 
@@ -4399,6 +4856,14 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
   }
   CopyHeaderValue(req_buf, "X-LCARS-Vault:", g_conn_vault_token,
                   sizeof(g_conn_vault_token));
+  // the front door's tools (lcars_frontdoor.h); a limited login has its own
+  // rule, which this would only widen, so it counts on the main login only
+  {
+    char via[32] = "";
+    CopyHeaderValue(req_buf, "X-LCARS-Via:", via, sizeof(via));
+    g_conn_front_door =
+        g_conn_login == NULL && strcasecmp(via, "front-door") == 0;
+  }
 
   // Media uploads are dispatched before the body is read: the body is a
   // photo or a video, far past HTTP_MAX_BODY_BYTES, and is streamed to the
@@ -4407,10 +4872,12 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
   int media_id = 0;
   if (strcmp(method, "POST") == 0 &&
       MatchMediaPath(path, &media_entry_id, &media_id) && media_id == 0) {
-    if (g_conn_login != NULL) {
+    if (g_conn_login != NULL || g_conn_front_door) {
       // before the body is read, so the connection ends (keep-alive is
       // still false for a request with a body)
-      status_code = LimitedRefuse(client_fd, g_conn_login);
+      status_code = g_conn_login != NULL
+                        ? LimitedRefuse(client_fd, g_conn_login)
+                        : FrontDoorRefuse(client_fd);
       goto end;
     }
     status_code = HandleMediaUpload(client_fd, arena, media_entry_id, query,
@@ -4421,8 +4888,9 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
 
   // A chat's file: the same, with no entry (lcars_media.h)
   if (strcmp(method, "POST") == 0 && PathIs(path, "/chat/media")) {
-    status_code = g_conn_login != NULL
-                      ? LimitedRefuse(client_fd, g_conn_login)
+    status_code = g_conn_login != NULL ? LimitedRefuse(client_fd, g_conn_login)
+                  : g_conn_front_door
+                      ? FrontDoorRefuse(client_fd)
                       : HandleChatMediaUpload(client_fd, arena, query, req_buf,
                                               body_start, total_read,
                                               headers_len, client_keep_alive);
@@ -4450,6 +4918,11 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
   if (g_conn_login != NULL &&
       !LimitedAllowed(client_fd, g_conn_login, method, path, body, content_type,
                       &status_code)) {
+    goto end;
+  }
+  // the front door's tools: the MCP server's rule on the captain's login
+  if (g_conn_front_door && !FrontDoorAllowed(client_fd, method, path, body,
+                                             content_type, &status_code)) {
     goto end;
   }
   // the patch kinds are the pages' alone (PatchKindAllowed)
@@ -4574,6 +5047,8 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
                       ? HandleChat(client_fd, arena, body, content_type, true)
                       : SendJSONError(client_fd, 405,
                                       "Method %s not allowed on /ask", method);
+  } else if (MatchTitlerPath(path, &entry_id)) {
+    status_code = HandleTitler(client_fd, arena, method, entry_id);
   } else if (PathIs(path, "/quick")) {
     status_code =
         strcmp(method, "POST") == 0
@@ -4598,6 +5073,13 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
             ? HandleEmbed(client_fd, arena, body, content_type)
             : SendJSONError(client_fd, 405, "Method %s not allowed on /embed",
                             method);
+  } else if (PathIs(path, "/front-door/token")) {
+    status_code = HandleFrontDoorToken(client_fd, arena, method);
+  } else if (PathIs(path, "/front-door/voices")) {
+    status_code = HandleFrontDoorVoices(client_fd, arena, method);
+  } else if (strncmp(path, FRONTDOOR_CALL_PREFIX,
+                     strlen(FRONTDOOR_CALL_PREFIX)) == 0) {
+    status_code = HandleFrontDoorCall(client_fd, arena, method, path);
   } else if (PathIs(path, "/say/token")) {
     status_code = HandleSayToken(client_fd, arena, method);
   } else if (PathIs(path, "/say")) {
@@ -4634,6 +5116,11 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
             ? HandleGetKinds(client_fd, arena, query)
             : SendJSONError(client_fd, 405, "Method %s not allowed on /kinds",
                             method);
+  } else if (PathIs(path, "/tags")) {
+    status_code = strcmp(method, "GET") == 0
+                      ? HandleGetTags(client_fd, arena, query)
+                      : SendJSONError(client_fd, 405,
+                                      "Method %s not allowed on /tags", method);
   } else if (PathIs(path, "/stats")) {
     status_code =
         strcmp(method, "GET") == 0
@@ -4648,9 +5135,24 @@ static bool ServeHTTPRequest(int client_fd, Arena *arena, char *req_buf,
 end: {
   double req_end = GetTimeSeconds();
   if (status_code != 0) {
-    printf("HTTP Reply: %d (rcv %8.2f ms, proc %8.2f ms)\n", status_code,
-           (req_recv - req_start) * 1000.0, (req_end - req_start) * 1000.0);
+    printf("HTTP Reply: %d (idle %8.2f ms, rcv %8.2f ms, proc %8.2f ms)\n",
+           status_code, (req_first - req_start) * 1000.0,
+           (req_recv - req_first) * 1000.0, (req_end - req_first) * 1000.0);
   }
+  // a value cut that its reader answered with a success: a reader that does
+  // not check g_conn_query_cut, to be found and fixed (the class the longer
+  // request line opened one level down)
+  if (g_conn_query_cut != NULL && status_code >= 200 && status_code < 300) {
+    printf("HTTP Warning: '%.64s' was cut to its reader's buffer and the "
+           "request answered %d\n",
+           g_conn_query_cut, status_code);
+  }
+  g_conn_query_cut = NULL;
+  // the log's proc, in /metrics
+  MetricsCountRequest(g_conn_auth_failed ? METRICS_ROUTE_UNAUTHORIZED
+                                         : HTTPRouteOf(method, path),
+                      method, status_code, req_end - req_first);
+  MetricsInFlight(-1);
   if (!g_conn_keep_alive) {
     return false;
   }
@@ -4762,6 +5264,7 @@ static int HTTPSlotAcquire(int client_fd) {
   }
   if (slot >= 0) {
     g_http_slots[slot] = (HTTPSlot){.fd = client_fd, .used = true};
+    MetricsConnectionsOpen(1);
   }
   pthread_mutex_unlock(&g_http_slots_mu);
   return slot;
@@ -4772,6 +5275,7 @@ static void HTTPSlotRelease(int slot) {
   pthread_mutex_lock(&g_http_slots_mu);
   assert(g_http_slots[slot].used);
   g_http_slots[slot] = (HTTPSlot){.fd = -1};
+  MetricsConnectionsOpen(-1);
   pthread_cond_signal(&g_http_slots_freed);
   pthread_mutex_unlock(&g_http_slots_mu);
 }
@@ -4812,75 +5316,8 @@ static void *HTTPConnectionThread(void *arg) {
   return NULL;
 }
 
-void RunHTTPServer(int port) {
-  assert(port > 0 && port <= 65535);
-
-  // LCARS_BIND picks the listening address; unset means every interface, as
-  // it always was (the laptop's app wants phones on the LAN to reach it). The
-  // VPS sets 127.0.0.1: tailscale serve is its only way in, and a server that
-  // listens publicly is held shut by nothing but the firewall. A value that
-  // does not parse refuses to start rather than falling back to "everywhere",
-  // which is the one outcome the setting exists to prevent.
-  struct in_addr bind_addr;
-  bind_addr.s_addr = htonl(INADDR_ANY);
-  const char *bind_env = getenv("LCARS_BIND");
-  if (bind_env != NULL && bind_env[0] != '\0' &&
-      inet_pton(AF_INET, bind_env, &bind_addr) != 1) {
-    fprintf(stderr, "LCARS_BIND='%s' is not an IPv4 address; not starting\n",
-            bind_env);
-    return;
-  }
-
-  // Before any connection exists, so no two threads can race to fill these in.
-  EnsureHTTPAuthInit();
-  g_http_port = port;
-  // Reads its configuration here, before any connection can ask for it.
-  StartEmbedIndexer();
-  SayInit();
-  UIGzInit();
-  UIInit();
-
-  // Close-on-exec, the listener and every connection (accept4 below): the
-  // server spawns children (claude, ffmpeg, engineer.py), and one that
-  // inherited a socket would hold a client the server has hung up on
-  // connected, or the port itself, for as long as it ran. glibc's spawns
-  // also close what is above stderr (addclosefrom_np), but musl has no
-  // such call, and an fd that is never inherited needs no closing.
-  int server_fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (server_fd < 0) {
-    perror("Failed to create HTTP socket");
-    return;
-  }
-
-  int opt = 1;
-  if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
-    perror("setsockopt SO_REUSEADDR failed");
-    close(server_fd);
-    return;
-  }
-
-  struct sockaddr_in address;
-  memset(&address, 0, sizeof(address));
-  address.sin_family = AF_INET;
-  address.sin_addr = bind_addr;
-  address.sin_port = htons(port);
-
-  if (bind(server_fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
-    perror("HTTP bind failed");
-    close(server_fd);
-    return;
-  }
-
-  if (listen(server_fd, 10) < 0) {
-    perror("HTTP listen failed");
-    close(server_fd);
-    return;
-  }
-
-  char bind_text[INET_ADDRSTRLEN];
-  inet_ntop(AF_INET, &bind_addr, bind_text, sizeof(bind_text));
-  printf("HTTP Server running on %s:%d...\n", bind_text, port);
-
+// The accept loop, the main listener's and the strict one's.
+static void HTTPAcceptLoop(int listen_fd) {
   // A thread per connection. This used to be a serial loop - accept, serve,
   // close, repeat - which meant a single slow request held up every other
   // client, and a peer that connected and sent nothing held up the server
@@ -4889,7 +5326,7 @@ void RunHTTPServer(int port) {
   // couple of page loads. Keep-alive makes it worse still: a connection is
   // now meant to stay open across requests.
   while (1) {
-    int client_fd = accept4(server_fd, NULL, NULL, SOCK_CLOEXEC);
+    int client_fd = accept4(listen_fd, NULL, NULL, SOCK_CLOEXEC);
     if (client_fd < 0) {
       continue;
     }
@@ -4905,6 +5342,7 @@ void RunHTTPServer(int port) {
       send(client_fd, busy, sizeof(busy) - 1, MSG_NOSIGNAL);
       close(client_fd);
       HTTPLogRefusal();
+      MetricsCountRefusal();
       continue;
     }
 
@@ -4932,7 +5370,139 @@ void RunHTTPServer(int port) {
     }
     pthread_attr_destroy(&attr);
   }
+}
 
+static void *HTTPAcceptThread(void *arg) {
+  HTTPAcceptLoop((int)(intptr_t)arg);
+  return NULL;
+}
+
+// A listening socket on addr:port (network order addr), or -1 with perror.
+static int HTTPListen(in_addr_t addr, int port) {
+  // Close-on-exec, the listener and every connection (accept4 in the loop):
+  // the server spawns children (claude, ffmpeg, engineer.py), and one that
+  // inherited a socket would hold a client the server has hung up on
+  // connected, or the port itself, for as long as it ran. glibc's spawns
+  // also close what is above stderr (addclosefrom_np), but musl has no
+  // such call, and an fd that is never inherited needs no closing.
+  int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) {
+    perror("Failed to create HTTP socket");
+    return -1;
+  }
+  int opt = 1;
+  if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
+    perror("setsockopt SO_REUSEADDR failed");
+    close(fd);
+    return -1;
+  }
+  struct sockaddr_in address;
+  memset(&address, 0, sizeof(address));
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = addr;
+  address.sin_port = htons(port);
+  if (bind(fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+    perror("HTTP bind failed");
+    close(fd);
+    return -1;
+  }
+  // The queue of connections the kernel holds before accept(): over the
+  // connection cap (HTTP_MAX_CONCURRENT_CONNECTIONS, 64), so a burst of the
+  // most the server would serve at once waits there rather than overflowing.
+  // It was 10: on 2026-10-30 at 05:46 EDT a report page of ~30 posters,
+  // opened through tailscale serve, was ~30 connections at once, and the
+  // kernel logged "Possible SYN flooding on port 127.0.0.1:8080". The
+  // kernel clamps it to net.core.somaxconn (4096 here). test/conncap.py, 5.
+  if (listen(fd, HTTP_LISTEN_BACKLOG) < 0) {
+    perror("HTTP listen failed");
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+void RunHTTPServer(int port) {
+  assert(port > 0 && port <= 65535);
+  MetricsMarkStart(); // lcars_process_start_time_seconds
+
+  // LCARS_BIND picks the listening address; unset means every interface, as
+  // it always was (the laptop's app wants phones on the LAN to reach it). The
+  // VPS sets 127.0.0.1: tailscale serve is its only way in, and a server that
+  // listens publicly is held shut by nothing but the firewall. A value that
+  // does not parse refuses to start rather than falling back to "everywhere",
+  // which is the one outcome the setting exists to prevent.
+  struct in_addr bind_addr;
+  bind_addr.s_addr = htonl(INADDR_ANY);
+  const char *bind_env = getenv("LCARS_BIND");
+  if (bind_env != NULL && bind_env[0] != '\0' &&
+      inet_pton(AF_INET, bind_env, &bind_addr) != 1) {
+    fprintf(stderr, "LCARS_BIND='%s' is not an IPv4 address; not starting\n",
+            bind_env);
+    return;
+  }
+
+  // Before any connection exists, so no two threads can race to fill these in.
+  EnsureHTTPAuthInit();
+  g_http_port = port;
+  // Reads its configuration here, before any connection can ask for it.
+  StartEmbedIndexer();
+  StartTitler();
+  SayInit();
+  FrontDoorInit();
+  UIGzInit();
+  UIInit();
+
+  int server_fd = HTTPListen(bind_addr.s_addr, port);
+  if (server_fd < 0) {
+    return;
+  }
+
+  char bind_text[INET_ADDRSTRLEN];
+  inet_ntop(AF_INET, &bind_addr, bind_text, sizeof(bind_text));
+  printf("HTTP Server running on %s:%d...\n", bind_text, port);
+
+  // The strict listener, when asked for, beside the main one: its own
+  // accept loop on a thread, sharing the slots, so the main listener's own
+  // path is the same as without it. A value that does not parse, the main
+  // port itself, or a bind that fails leaves it off with a line in the log
+  // and the server running: unlike LCARS_BIND's refusal, the fallback here
+  // is the safe one (nothing listens, so nothing is let in).
+  const char *strict_env = getenv("LCARS_STRICT_PORT");
+  if (strict_env != NULL && strict_env[0] != '\0') {
+    char *end = NULL;
+    long strict = strtol(strict_env, &end, 10);
+    if (end == strict_env || *end != '\0' || strict < 1 || strict > 65535 ||
+        strict == port) {
+      fprintf(stderr,
+              "LCARS_STRICT_PORT='%s' is not a port other than %d; no "
+              "strict listener\n",
+              strict_env, port);
+    } else {
+      int strict_fd = HTTPListen(htonl(INADDR_LOOPBACK), (int)strict);
+      pthread_t tid;
+      if (strict_fd < 0) {
+        fprintf(stderr, "LCARS_STRICT_PORT=%ld: no strict listener\n", strict);
+      } else {
+        // Set before the thread starts, which orders the write before any
+        // connection's read of it.
+        g_strict_port = (int)strict;
+        if (pthread_create(&tid, NULL, HTTPAcceptThread,
+                           (void *)(intptr_t)strict_fd) != 0) {
+          g_strict_port = 0;
+          close(strict_fd);
+          fprintf(stderr, "LCARS_STRICT_PORT: no thread; no strict listener\n");
+        } else {
+          pthread_detach(tid);
+          printf("HTTP strict listener on 127.0.0.1:%ld (no loopback "
+                 "exemption)\n",
+                 strict);
+        }
+      }
+    }
+    fflush(stdout);
+  }
+
+  HTTPAcceptLoop(server_fd);
   close(server_fd);
 }
 

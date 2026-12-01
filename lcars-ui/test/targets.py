@@ -19,6 +19,7 @@
 import sys, json, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import perf
+import code_fake
 from playwright.sync_api import sync_playwright
 
 fails = []
@@ -38,6 +39,11 @@ def xok(c, msg, until=None):
 
 # (rule, screen) -> the slice that makes it pass: checks failing today
 UNTIL = {
+    # the desk's day grid under a finger: a block's height is its time (half
+    # an hour is 22px), so a finger's needs the grid's own scale, a slice of
+    # its own (TODO.md); the phone's day is the agenda, whose rows pass
+    ("targets", "the desk under a finger: the day"): "the desk's day grid under a finger",
+    ("targets", "the desk under a finger: the day's agenda"): "the desk's day grid under a finger",
 }
 
 # left out of rule:uppercase, each with why
@@ -90,8 +96,28 @@ CASEDOTS = r"""(skip) => {
   return out;
 }"""
 
-# rule:hints - a key named on a touch screen: a visible <kbd>, or a line
-# ending in "· K" / "· ⏎" the way a picker's keyboard hint does
+# Connected apps (openApps) with one app planted at the list's end (perf.py's
+# fake journal has none), dated 2000 so no refresh lists it first: the
+# later views read st.all[0] and st.view[0]
+# a value's box (docs/design/variables.md): an entry reading a global, an
+# undefined name and an error, its first value tapped; rows of low ids, so
+# the planner's newest 48 are not among them
+# a computer's thread whose turn failed, and one whose message never went
+FAILED_JS = ("(() => { const t = chatNewThread(); t.msgs.push({ role: 'user', text: 'summarize last week' },"
+             " { role: 'asst', parts: [{ t: 'text', s: 'Reading the week' }], err: 'claude exited with 1' },"
+             " { role: 'user', text: 'try again', state: 'failed', why: 'offline' }); chatsOpen(t.id); })()")
+# an engineer's thread with orders waiting for the seat: Number One's and his own
+QUEUED_JS = (f"(() => {{ {code_fake.READY} const at = new Date(Date.now() - 180000).toISOString().slice(0, 19).replace('T', ' ');"
+             " for (const [n, title, c] of [[1, 'No.1: [No.1] fix the valve', '[No.1] fix the valve'], [2, 'captain: check the boiler', 'check the boiler']]) {"
+             f" const r = {{ id: 990000 + n, kind: 'crew_inbox', title: '{code_fake.NAME} ← ' + title, content: c, created_at_utc: at,"
+             " last_modified_at_utc: at, deleted: 0, done_bool: 0, content_length: c.length }; st.all.unshift(r); st.byId.set(r.id, r); }"
+             f" engInboxFollow(); chatsOpen(engThread('{code_fake.NAME}', 'Lt. Fake').id); }})()")
+VAR_JS = "(async () => { const t = \"2000-01-02 09:00:00\"; if (!st.byId.has(4)) { const b = { created_at_utc: t, last_modified_at_utc: t, done_bool: 0, deleted: 0, value_int: 0, value_float: 0 }; const v = Object.assign({ id: 3, kind: kindOf(\"vars\"), title: \"Vars\", content: \"client:: Acme Ltd\\n\" }, b); const e = Object.assign({}, b, { id: 4, kind: \"personal_log\", title: \"Order\", content: \"Ordered {=value} each for {=client}. {=zzq} {=1/0}\\n\\n\" + \"A line of the entry\\u0027s own text, long enough to wrap on a phone and hold the box over words alone.\\n\\n\".repeat(6), value_float: 79.4 }); st.all.push(e, v); st.byId.set(3, v); st.byId.set(4, e); st.bodyGen++; } closeOv(); select(4); setRead(true); await new Promise(r => setTimeout(r, 300)); document.querySelector(\"#rd_content button.var\").click(); })()"
+APPS_JS = "(() => { const t = \"2000-01-01 09:00:00\"; if (!st.byId.has(990001)) { const r = { id: 990001, kind: \"mcp_client\", title: \"Claude (claude.ai)\", content: \"redirect:: claude.ai\\nscopes:: journal.read\\nfirst signed in 2026-11-08 09:00\\n\", created_at_utc: t, last_modified_at_utc: t, done_bool: 0, deleted: 0 }; st.all.push(r); st.byId.set(r.id, r); } openApps(); })()"
+
+# rule:hints - a key named on a touch screen: a visible <kbd>. (A line ending
+# in "· K", the pickers' old hint, went with the dots, 0.408.13: no visible
+# text holds a dot, [dots] below, so it could not be met.)
 KEYHINT = r"""() => {
   const out = [];
   // on screen and on top: a drawer slid out of view, or a sheet over it, is not shown
@@ -104,16 +130,19 @@ KEYHINT = r"""() => {
   // "user input", voice included: words, never a key
   for (const k of document.querySelectorAll('kbd'))
     if (!k.closest('.vsays') && shown(k)) out.push({ kbd: k.textContent.slice(0, 12) });
-  for (const el of document.querySelectorAll('body *')) {
-    const own = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join('').trim();
-    if (/·\s*(\S|⏎|Tab|Esc)$/.test(own) && /·\s*([A-Z?⏎]|Tab|Esc)$/.test(own) && shown(el))
-      out.push({ el: el.id ? '#' + el.id : el.tagName.toLowerCase() + '.' + el.className, text: own.slice(-24) });
-  }
   return out;
 }"""
 
 # selector -> [width, height] its hit area must reach instead of 44x44, and why
+# the planner's blocks, given to the newest 48 rows of perf.py's journal (it has
+# none): spans of 3 to 27 days from a month back to three months ahead
+STAR3_JS = "(async () => { sc.mode = '3d'; openStars(); for (let k = 0; k < 300 && !(sc.v3 && !sc.job); k++) await new Promise(r => setTimeout(r, 100)); starSelect(0); })()"
+PLAN_JS = "(() => { const td = calToday(); st.all.slice(0, 48).forEach((e, i) => { const a = calShiftDays(td, (i * 11) % 120 - 30); e.start_date = fmtUtc(calDate(a)); e.end_date = fmtUtc(new Date(calDate(calShiftDays(a, 2 + i % 25)).getTime() + 86399e3)); }); openPlanner(); })()"
+
 SHORT = {
+    # a block's width is its time (a day in a quarter is 4px): its height is the
+    # 44px target, and its row in the Ahead list under the chart is its full twin
+    ".plb": [4, 44],
     # an outline's lines are 24.5px apart: 44 across, as tall as the gap allows
     ".md button.task": [44, 24],
     ".fbtn": [44, 24],
@@ -144,7 +173,8 @@ PROBE = r"""(short) => {
     // the day's Read are the controls a list row holds
     if (el.matches('.item') || (el.closest('.item') && !el.matches('.tplay'))) continue;
     // a link in prose, an entry's or Statistics' sentences: WCAG 2.5.8's inline exception
-    if (el.matches('.md a, .md a *, .sins a')) continue;
+    // and a value worked out in a sentence ({=...}): the same inline text
+    if (el.matches('.md a, .md a *, .md button.var, .sins a')) continue;
     if (!shown(el)) continue;
     let r = el.getBoundingClientRect();
     let cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -257,11 +287,33 @@ def listrow(pg, width):
         ok(lk and lk["sn"] * 3 >= lk["col"], f"rule:listrow at {width}: after a long kind name the text keeps a third "
            f"of the text column ({lk and lk['sn']} of {lk and lk['col']}px)")
 
-rows = perf.journal(300)
+# a made-up walk template and a use() button for it in the reader's entry
+# (template-calls.md 8.2): its pill measured and checked like any control
+WALK = {"id": 990011, "kind": "template", "title": "Walk", "value_int": 0, "value_float": 0, "done_bool": 0, "deleted": 0,
+        "created_at_utc": "2000-01-01 09:00:00", "last_modified_at_utc": "2000-01-01 09:00:00", "start_date": "", "end_date": "",
+        "content": "input:: k choice(walk|bo_walk) \"Kind\" = walk\ninput:: when time \"When\" = now\nkind:: {=k}\nstart:: {=when}\n\n{=when}\n"}
+WALK["content_length"] = len(WALK["content"])
+USE_LINE = '{=use([[Walk]] as "Bo walk starts", k: bo_walk)}\n\n'
+# a made-up template that changes another entry (template-writes.md): its
+# check sheet, a change row, a made row and a none-open row with Pick...
+CHG = dict(WALK, id=990012, title="Close and note")
+rows = perf.journal(300) + [WALK, CHG]
+CHG["content"] = ("kind:: note\ntitle:: Handover\nchange:: #%d, done: yes, end: 07:00\n"
+                  "change:: latest(kind: zz_none, open: yes, days: 2), end: 07:00\n\nHandover.\n") % rows[3]["id"]
+CHG["content_length"] = len(CHG["content"])
+CHG_JS = "closeEditor(); useTemplate(st.byId.get(990012))"
+# a made-up template made once per project ticked (template-writes.md 2):
+# its sheet's choices toggles, two lit
+EACH = dict(WALK, id=990013, title="Review per project",
+            content="input:: proj choices(alpha|beta|gamma) \"Projects\" = alpha, beta\neach:: proj\nkind:: task\ntitle:: Review {=proj}\n\nx\n")
+EACH["content_length"] = len(EACH["content"])
+rows.append(EACH)
+EACH_JS = "closeOv(); closeEditor(); useTemplate(st.byId.get(990013))"
 # an entry with an outline: TODO and DONE toggles, a branch's fold caret,
 # and a running stopwatch in the reader's meta line
 rows[0]["content"] = ("- TODO water the plants\n- a branch\n  - its leaf\n  - another\n"
-                      "- DONE the other\n\n" + rows[0]["content"])
+                      "- DONE the other\n\n" + USE_LINE + rows[0]["content"])
+rows[0]["content_length"] = len(rows[0]["content"].encode())
 rows[0]["start_date"] = "2026-09-25 09:00:00"
 # rule:listrow's hard rows: a long kind name, a reading and done; and a
 # search's hit inside a link's text (the excerpt cut must not split the link)
@@ -273,6 +325,7 @@ with sync_playwright() as p:
     b = p.chromium.launch()
     ctx = b.new_context(viewport=perf.PHONE, has_touch=True, is_mobile=True, device_scale_factor=2)
     ctx.route(perf.BASE + "/**", perf.serve(rows))
+    ctx.route(perf.BASE + "/engineer**", code_fake.serve)
     ctx.add_init_script("localStorage.setItem('lcars.cfg', JSON.stringify({base:'%s',user:'u',pass:'p'}));" % perf.BASE)
     pg = ctx.new_page()
     errs = []
@@ -282,13 +335,15 @@ with sync_playwright() as p:
     pg.wait_for_timeout(1000)
     ok(pg.evaluate("matchMedia('(pointer:coarse)').matches"), "the page sees a finger (pointer:coarse)")
 
-    def screen(name):
+    def screen(name, rules=True):
         bad = pg.evaluate(PROBE, SHORT)
         for x in bad:
             print("       " + json.dumps(x))
         # rule:targets (ui-rules.md, "Targets")
-        ok(not bad, f"{name}: every control's hit area is 44px (or SHORT's), none under a neighbour's")
-        rendered(name)
+        xok(not bad, f"{name}: every control's hit area is 44px (or SHORT's), none under a neighbour's",
+            UNTIL.get(("targets", name)))
+        if rules:
+            rendered(name)
 
     def rendered(name):
         # rule:uppercase: what is shouted is Antonio's, computed
@@ -317,11 +372,87 @@ with sync_playwright() as p:
 
     # the views past the six screens: (name, how its button opens it, ms to
     # settle, what the screen's middle must be inside once it is up)
-    VIEWS = (("a new entry", "newEntry()", 700, "#editpane"), ("Tasks", "openTasks()", 900, "#tkrows"),
+    VIEWS = (("a new entry", "newEntry()", 700, "#editpane"), ("Tasks", "showAs('tasks')", 900, "#tkrows"),
              ("Statistics", "openStats()", 1200, "#dlg"), ("the chats", "chatsOpen()", 900, "#chrows"),
              ("the help", "helpDoor()", 700, "#v_gest"), ("the palette", "openPalette()", 500, "#dlg"),
-             ("Reports", "openReports()", 900, "#rprows"), ("the graph", "openGraph()", 1500, "#gcanvas"),
-             ("the Day view", "openDay(dayKey(st.view[0].created_at_utc))", 900, "#dayout"))
+             ("Reports", "openReports()", 900, "#rprows"),
+             ("Connected apps", APPS_JS, 900, "#caprows"), ("the graph", "openGraph()", 1500, "#gcanvas"),
+             ("the Day view", "openDay(dayKey(st.view[0].created_at_utc))", 900, "#dayout"),
+             # the code view (code-pairing.md): each step, by what its controls call
+             ("the code's list", code_fake.LIST, 900, "#codrows"),
+             ("the code's diff", code_fake.DIFF_JS, 900, "#codcode"),
+             ("the code's lines picked", code_fake.PICKED, 900, "#codfoot"),
+             ("the code's file", code_fake.FILE_JS, 900, "#codcode"),
+             ("the code following", code_fake.FOLLOW, 900, ".codjust"),
+             ("the review band", code_fake.REVIEW, 900, "#codrevb"),
+             ("the code pinned", code_fake.PINNED, 900, "#codrevb"),
+             ("the code paused", code_fake.PAUSED, 900, "#codfollow"),
+             ("the code's sheet", code_fake.SHEET, 900, "#codscrim .chsheet"),
+             ("the code's commits", code_fake.COMMITS, 900, "#codrows"),
+             ("a commit's files", code_fake.COMMIT, 900, "#codrows"),
+             ("the code's tour", code_fake.TOUR, 900, "#codrows"),
+             ("a stop of the tour", code_fake.STOP, 900, "#codstop"),
+             # Number One's question by data (no1-questions-in-chat, AC-2): its card over the box
+             ("a question by data", code_fake.QUESTION, 900, ".chqcard"),
+             ("an approval by data", code_fake.APPROVAL, 900, ".chqcard"),
+             # a failed turn's Retry and a queued order's Open (chat-rebuild.md 5.3, CO-9 and F)
+             ("a failed turn", FAILED_JS, 900, ".chth .chlog"),
+             ("a queued order", QUEUED_JS, 900, ".chth .chlog"),
+             ("a value's box", VAR_JS, 900, "#varpop"),
+             ("the check sheet", CHG_JS, 700, "#tplRows"),
+             ("the choices sheet", EACH_JS, 700, "#dlg .tplchs"),
+             # the planner, over blocks given to the newest rows here (perf.py's journal has
+             # none): last, since the rows keep their dates for the views after it
+             ("the planner", PLAN_JS, 900, "#plbody"))
+
+    # the agenda under the month, the week and the day; the desk's calendar
+    # (the desk under a finger) is columns, with no agenda to scroll to
+    MAG = "(() => { const m = document.querySelector('.mag'); if (m) m.scrollIntoView(); })()"
+
+    # Uhura's "1px borders" (chat-rebuild.md 5.5, point 0): a chip's, +'s,
+    # the unlit Send's and the toast's ANSWER edge is the fill's own on the
+    # black field; a border that draws (a width and a colour not clear) fails
+    INKED = r"""sel => { const es = [...document.querySelectorAll(sel)].filter(e => e.getClientRects().length);
+      return es.length ? es.flatMap(e => { const cs = getComputedStyle(e);
+        return ['top', 'right', 'bottom', 'left'].filter(k => parseFloat(cs['border-' + k + '-width']) > 0 &&
+          !/rgba\([^)]*,\s*0\)|transparent/.test(cs['border-' + k + '-color'])).map(k => sel + ' ' + k + ' ' + cs['border-' + k + '-color']); })
+        : [sel + ' not on screen']; }"""
+
+    def inked(name, sels):
+        found = [x for sel in sels for x in pg.evaluate(INKED, sel)]
+        ok(not found, f"{name} at {pg.viewport_size['width']}px: each of {', '.join(sels)} on screen, no border drawn ({found})")
+
+    def asked(name):
+        """An ask's card drawn from the data (its choices, never the screen's
+        chips), the page no wider than the screen, the message box on it."""
+        a = pg.evaluate("""() => { const c = [...document.querySelectorAll('.chqcard')].find(x => !x.hidden);
+          const m = c ? c.closest('.chth') || c.parentElement : document, b = m.querySelector('.chbox').getBoundingClientRect();
+          return { n: m.querySelectorAll('.chqcard .oqc[data-l]').length, chips: m.querySelectorAll('.chqcard .chqopt').length,
+                   wide: document.scrollingElement.scrollWidth - innerWidth,
+                   box: b.height > 0 && b.top >= 0 && b.bottom <= innerHeight && b.left >= 0 && b.right <= innerWidth }; }""")
+        ok(a["n"] == (2 if "question" in name else 3) and not a["chips"] and a["wide"] <= 0 and a["box"],
+           f"{name} at {pg.viewport_size['width']}px: the card's choices from the data, no wider than the screen, the box on it ({a})")
+        inked(name, [".chqcard .oqc"])
+
+    def foot(name):
+        """The thread's foot (chat-rebuild.md 5.4): the toast clear of the
+        composer and the last message (ruling 2), ‹ one fill on a phone and
+        none beside the list (ID-6, LA-2), the box a fill alone (CO-1)."""
+        pg.evaluate("toast('Number One is waiting on your answer', false, { label: 'Answer', fn() {} })")
+        pg.wait_for_timeout(700)
+        inked(name, ["#dlg .chth .chplus", "#dlg .chth .chsend:not(.lit)", "#toast .tact"])
+        f = pg.evaluate(r"""() => { const R = e => e && e.getBoundingClientRect(), th = document.querySelector('#dlg .chth');
+          const meet = (a, b) => !!a && !!b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          const ms = th.querySelectorAll('.chlog .chm'), t = R(document.getElementById('toast')), bk = th.querySelector('.chhdr .chback');
+          const bs = getComputedStyle(bk), xs = getComputedStyle(th.querySelector('.chbox'));
+          return { comp: meet(t, R(th.querySelector('.chcomp'))), last: meet(t, R(ms[ms.length - 1])),
+                   back: bs.display === 'none' ? 'hidden' : /rgba\(0, 0, 0, 0\)|transparent/.test(bs.backgroundColor) ? 'none' : 'fill',
+                   box: xs.boxShadow + '|' + xs.resize }; }""")
+        pg.evaluate("hideToast()")
+        w = pg.viewport_size["width"]
+        ok(not f["comp"] and not f["last"], f"{name} at {w}px: the toast meets neither the composer nor the last message ({f})")
+        ok(f["back"] == ("hidden" if w >= 600 else "fill"), f"{name} at {w}px: ‹ a fill on a phone, none beside the list ({f})")
+        ok(f["box"] == "none|none", f"{name} at {w}px: the box a fill alone, no shadow, no grip ({f})")
 
     def walk(each):
         """The six screens, then VIEWS, each handed to `each` once it is up."""
@@ -331,9 +462,36 @@ with sync_playwright() as p:
         pg.evaluate("select(st.view[0].id)")
         pg.wait_for_timeout(700)
         each("the reader")
+        ok(pg.locator("#rd_content button.varcall").count() == 1, "the reader shows the use() button among its controls")
+        # the yeoman's title by the title: a proposal planted in the page, the
+        # open row's title lent for the look and given back
+        lent = pg.evaluate("""() => { const t = st.sel.title, id = st.sel.id;
+          const rep = { id: 9999999, kind: "crew_yeoman", title: "Title for #" + id, deleted: 0, last_modified_at_utc: "2026-11-05 08:00:00",
+            created_at_utc: "2026-11-05 08:00:00", content: "x\\n\\ntitle " + id + " to a walk round the lake with the dog\\n" };
+          st.all.unshift(rep); st.byId.set(rep.id, rep); st.sel.title = ""; ytPaint(); return t; }""")
+        pg.wait_for_timeout(200)
+        ok(pg.locator("#rd_yt [data-yt=dismiss]").count() == 1, "the reader shows the yeoman's strip")
+        each("the yeoman's title")
+        pg.evaluate("""t => { st.sel.title = t; st.byId.delete(9999999); st.all.shift(); ytPaint(); }""", lent)
         pg.click("#rwmode button[data-v=edit]")
         pg.wait_for_timeout(500)
         each("the editor")
+        # the receptionist's held changes (receptionist-console.md C): the
+        # strip over the text, its Save and Undo; dropped unsaved after
+        pg.evaluate("fdoorHold(); markDirty(false); fdoorHeldNote('text added', null)")
+        pg.wait_for_timeout(200)
+        ok(pg.evaluate("!document.querySelector('#fdheld').hidden"), "the editor shows the receptionist's strip")
+        each("the receptionist's strip")
+        # and its bar minimised to the chip over the editor (R1's addendum)
+        # the editor from its top: a screen above may have scrolled a control
+        # into the middle of its scroller, where the chip floats over it
+        pg.evaluate("$('#edbody').scrollTop = 0")
+        pg.evaluate("fdoor.state = 'listening'; fdoor.line = 'adding a line to the entry'; fdoor.auto = 'mini'; fdoorPaint()")
+        pg.wait_for_timeout(300)
+        ok(pg.evaluate("getComputedStyle(document.querySelector('#fdexpand')).display !== 'none'"), "the receptionist's chip is up")
+        each("the receptionist's chip")
+        pg.evaluate("fdoor.state = 'off'; fdoor.auto = ''; fdoor.line = ''; fdoorPaint()")
+        pg.evaluate("fdoorHeldDrop(); setForm(st.sel); setClean()")
         pg.evaluate("closeEditor()")
         pg.wait_for_timeout(400)
         pg.click("#bMore")
@@ -341,9 +499,11 @@ with sync_playwright() as p:
         each("the ⋯ sheet")
         pg.keyboard.press("Escape")
         pg.wait_for_timeout(400)
-        pg.click("#bFilters")
-        pg.wait_for_timeout(500)
-        each("the filters drawer")
+        # the desk's filters are a column, on every screen above: no drawer
+        if not pg.evaluate("deskLay()"):
+            pg.click("#bFilters")
+            pg.wait_for_timeout(500)
+            each("the filters drawer")
         # the month (UI review slice 4, rule:month): the dot grid's days, the
         # arrows, the scales, and the chosen day's agenda under the grid with its rows
         pg.evaluate("closeDrawer()")
@@ -351,7 +511,7 @@ with sync_playwright() as p:
         pg.evaluate("calOpen('month', dayKey(st.all[0].created_at_utc))")
         pg.wait_for_timeout(500)
         each("the month")
-        pg.evaluate("document.querySelector('.mag').scrollIntoView()")
+        pg.evaluate(MAG)
         pg.wait_for_timeout(300)
         each("the month's agenda")
         # the week and the day (the design pass's slice 4, rule:weekday): the
@@ -359,26 +519,26 @@ with sync_playwright() as p:
         pg.evaluate("calOpen('week', dayKey(st.all[0].created_at_utc))")
         pg.wait_for_timeout(500)
         each("the week")
-        pg.evaluate("document.querySelector('.mag').scrollIntoView()")
+        pg.evaluate(MAG)
         pg.wait_for_timeout(300)
         each("the week's agenda")
         pg.evaluate("calOpen('day', dayKey(st.all[0].created_at_utc))")
         pg.wait_for_timeout(500)
         each("the day")
-        pg.evaluate("document.querySelector('.mag').scrollIntoView()")
+        pg.evaluate(MAG)
         pg.wait_for_timeout(300)
         each("the day's agenda")
         # the day's free runs opened into an hour a row (calDayUnfold), every
         # one of them a target, on a day ahead with nothing in it
         pg.evaluate("""() => { let d = calShiftDays(calToday(), 9);
             while ((calIndex().get(d) || []).length || (calSchedIndex().get(d) || []).length) d = calShiftDays(d, 1);
-            calOpen('day', d); calDayUnfold(0, 24); document.querySelector('.mag').scrollIntoView(); }""")
+            calOpen('day', d); calDayUnfold(0, 24); const m = document.querySelector('.mag'); if (m) m.scrollIntoView(); }""")
         pg.wait_for_timeout(400)
         each("the day's hours")
         pg.evaluate("closeOv()")
         pg.wait_for_timeout(300)
         # select mode (the design pass's slice 5, rule:select): the bar's
-        # All and Done, and the four actions in the list's foot
+        # All, Done and Recipe, and the other actions in the list's foot
         pg.evaluate("pickMode(true); pickToggle(st.view[0].id); pickToggle(st.view[1].id)")
         pg.wait_for_timeout(400)
         each("select mode")
@@ -405,13 +565,117 @@ with sync_playwright() as p:
                     return [Math.round(r.width), Math.round(r.height), r.right <= o.left + 0.5]; })""")
                 ok(tk and all(w >= 44 and h >= 44 and apart for w, h, apart in tk),
                    f"Tasks: each row's tick is 44px each way, apart from the row's open button ({tk[:3]})")
+                # rule:layouts, the pane's switch (views-as-layouts.md 4.6): five segments, each
+                # 44px tall, the whole row inside the screen, Tasks lit
+                sw = pg.evaluate("""() => [...document.querySelectorAll('#laysw button')].map(b => {
+                    const r = b.getBoundingClientRect();
+                    return [b.dataset.v, Math.round(r.width), Math.round(r.height), r.left >= 0 && r.right <= innerWidth,
+                            b.getAttribute('aria-pressed'), b.scrollWidth <= b.clientWidth + 1]; })""")
+                ok(len(sw) == 5 and all(h >= 44 and w >= 44 and inside and fits for _, w, h, inside, _, fits in sw),
+                   f"the switch: five segments, each 44px or more each way, inside the screen, no label cut ({sw})")
+                ok([v for v, _, _, _, on, _ in sw if on == "true"] == ["tasks"], f"the switch: Tasks pressed, alone ({sw})")
+            if name.endswith("by data"):
+                asked(name)
+            if name == "a queued order":
+                foot(name)
             each(name)
-        pg.evaluate("closeOv(); closeEditor()")
+        pg.evaluate("closeOv(); closeEditor(); showAs('list', { quiet: true })")
         pg.wait_for_timeout(300)
 
     pills = pg.evaluate("""() => [...document.querySelectorAll('header .pill')]
         .filter(b => b.getBoundingClientRect().width > 0).map(b => [b.id, b.getBoundingClientRect().height])""")
     ok(pills and all(h >= 44 for _, h in pills), f"the header's pills are 44px tall: {pills}")
+
+    # beside the clock at 390 and 375: an alert's "2 overdue" whole, the
+    # counts given way, and with the outbox's capsule up ⋯ still on the
+    # screen (short 23: "84 LIV" and "2…"; the capsule pushed ⋯ off it)
+    for w in (390, 375):
+        pg.set_viewport_size({"width": w, "height": 852})
+        for name, js in (("an alert", "a.hidden = false; a.dataset.level = 'red'; a.textContent = '2 overdue'"),
+                         ("the outbox and a yellow alert", "a.hidden = false; a.dataset.level = 'yellow'; a.textContent = '2 waiting';"
+                          " q.hidden = false; q.innerHTML = '<span>offline</span><span>2 waiting</span>'")):
+            hd = pg.evaluate("""js => { const a = $('#halert'), q = $('#hq'); eval(js);
+              const cut = el => el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth + 1;
+              const r = { cut: [a, q].filter(cut).map(el => el.id), stat: $('#hstat').getClientRects().length > 0,
+                out: [...document.querySelectorAll('header button, header .brand')]
+                  .filter(el => el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 0.5).map(el => el.id) };
+              a.hidden = q.hidden = true; return r; }""", js)
+            ok(not hd["cut"] and not hd["stat"] and not hd["out"],
+               f"the header at {w}px with {name}: none cut, the counts given way, nothing past the edge ({hd})")
+    # a chat's talk row, Speaker up (short 15: cut to "Spea" at the edge),
+    # at rest and in a conversation: every button whole and on the screen
+    pg.evaluate("chatsOpen(chatNewThread().id)")
+    pg.wait_for_timeout(600)
+    for w in (390, 375, 320):
+        pg.set_viewport_size({"width": w, "height": 852})
+        for name, js in (("at rest", ""), ("in a conversation", "t.classList.add('conv'); $('#convl').textContent = 'End conversation';"
+                          " $('#convst').textContent = 'listening'; $('#talkout').textContent = 'Earpiece';")):
+            tk = pg.evaluate("""js => { const t = $('#chtalk'); t.hidden = false; $('#talkout').hidden = false; eval(js);
+              const bs = [...t.querySelectorAll('button')].filter(el => el.getClientRects().length);
+              const r = { n: bs.length, cut: bs.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.id),
+                out: bs.filter(el => el.getBoundingClientRect().right > innerWidth + 0.5).map(el => el.id) };
+              t.classList.remove('conv'); convPaint(); return r; }""", js)
+            ok(tk["n"] >= 2 and not tk["cut"] and not tk["out"], f"a chat's talk row at {w}px {name}: every button whole, on the screen ({tk})")
+    pg.evaluate("$('#chtalk').hidden = true; $('#talkout').hidden = true; convPaint(); closeOv()")
+    # the chats list's foot and head (Uhura's 5c re-score, items 1-3): a
+    # toast up pads #chrows so no row's preview or mark is under it at the
+    # list's end, the + sheet's whole box (its heading too) clear of it, the
+    # status line's count whole at 320 with the seat's fact after it, cut if
+    # it must be; at a desk the "Not here" pane has no ‹ beside the list's
+    pg.evaluate("""() => { for (let i = 0; i < 16; i++) { const t = chatNewThread(); t.at = Date.now() - i * 60000;
+        t.msgs.push({ role: 'user', text: 'a made-up question ' + i, at: t.at }); } chatsList(); }""")
+    LFOOT = r"""() => { const R = e => e.getBoundingClientRect(), t = R(document.getElementById('toast')), rows = document.getElementById('chrows');
+      const meet = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      return { n: rows.querySelectorAll('.chrow').length,
+               hit: [...rows.children].filter(e => e.getClientRects().length && meet(R(e), t)).map(e => e.textContent.slice(0, 24)) }; }"""
+    LSHEET = r"""() => { const R = e => e.getBoundingClientRect(), t = R(document.getElementById('toast')), s = R(document.querySelector('#chnewsc .chsheet'));
+      return { sheet: s.height > 0, meet: t.left < s.right && t.right > s.left && t.top < s.bottom && t.bottom > s.top }; }"""
+    LSTAT = r"""() => { const l = document.getElementById('chlstat'); l.hidden = false;
+      l.innerHTML = '<span>12 waiting</span><span>working: Lieutenant Harry Kim</span>';
+      const L = l.getBoundingClientRect(), c = l.children[0].getBoundingClientRect(), p = document.getElementById('chnew').getBoundingClientRect();
+      const r = { whole: c.left >= L.left - 0.5 && c.right <= L.right + 0.5, inside: L.top >= p.bottom - 0.5 && L.right <= document.querySelector('.chlistp .chhdr').getBoundingClientRect().right + 0.5 && l.scrollWidth <= l.clientWidth,
+                  first: l.children[0].textContent, wide: document.scrollingElement.scrollWidth - innerWidth };
+      chatListPaint(); return r; }"""
+    for w in (393, 320):
+        pg.set_viewport_size({"width": w, "height": 852})
+        pg.wait_for_timeout(300)
+        # at the list's end before the toast, kept at its end under it (as the log is)
+        pg.evaluate("(r => { r.scrollTop = r.scrollHeight; })(document.getElementById('chrows'))")
+        pg.evaluate("toast('Number One is waiting on your answer', false, { label: 'Answer', fn() {} })")
+        pg.wait_for_timeout(700)
+        lf = pg.evaluate(LFOOT)
+        ok(lf["n"] >= 12 and not lf["hit"], f"the chats list at {w}px: a toast up, nothing of the list under it at its end ({lf})")
+        # rooms polish 6 (6b's b11): the journal's foot under the overlay is
+        # no reason to climb - the toast lifted by it sat on a row mid-list
+        up = pg.evaluate("document.getElementById('toast').style.bottom")
+        ok(not up, f"the chats list at {w}px: the toast at its own foot, never lifted by the page under the chats ({up!r})")
+        pg.evaluate("chatNewSheet(true)")
+        pg.wait_for_timeout(700)
+        sh = pg.evaluate(LSHEET)
+        ok(sh["sheet"] and not sh["meet"], f"the + sheet at {w}px: the toast clear of its whole box, its heading too ({sh})")
+        pg.evaluate("chatNewSheet(false); hideToast()")
+        pg.wait_for_timeout(300)
+        pad = pg.evaluate("document.getElementById('chrows').style.paddingBottom")
+        ok(not pad, f"the chats list at {w}px: the toast gone, its padding gone with it ({pad!r})")
+        ls = pg.evaluate(LSTAT)
+        ok(ls["whole"] and ls["inside"] and ls["first"] == "12 waiting" and ls["wide"] <= 0,
+           f"the chats' status line at {w}px: the count first and whole, a row of its own under the buttons, never cut (8c, {ls})")
+    # beside a thread (the split, the desk): the list's pane is 272-340px, its line a row of its own there too (8c)
+    for w in (669, 1280):
+        pg.set_viewport_size({"width": w, "height": 800})
+        pg.wait_for_timeout(300)
+        ls = pg.evaluate(LSTAT)
+        ok(ls["whole"] and ls["inside"] and ls["wide"] <= 0, f"the chats' status line at {w}px, the list's pane: a row of its own, never cut (8c, {ls})")
+    pg.set_viewport_size({"width": 1280, "height": 800})
+    pg.wait_for_timeout(300)
+    pg.evaluate("chatsShow('sid-gone-targets')")
+    pg.wait_for_timeout(300)
+    gb = pg.evaluate("""() => ({ gone: getComputedStyle(document.querySelector('.chgone')).display,
+      back: getComputedStyle(document.getElementById('chgoneb')).display, list: getComputedStyle(document.querySelector('.chlistp')).display })""")
+    ok(gb["gone"] != "none" and gb["list"] != "none" and gb["back"] == "none",
+       f"Not here at 1280px: beside the list, no ‹ of its own (LA-2, as a thread's) ({gb})")
+    pg.evaluate("closeOv()")
+    pg.set_viewport_size(perf.PHONE)
 
     def phone(name):
         if name == "the list":
@@ -443,6 +707,25 @@ with sync_playwright() as p:
     def reflow(name):
         if name == "the list":
             listrow(pg, 320)
+        if name == "select mode":
+            # rule "Select mode": the bar is one line, Recipe in it. With no
+            # pick it is hidden here, for the count at its longest; with
+            # picks, the longest count the bar can say
+            def oneline(say):
+                return pg.evaluate("""() => { const b = document.querySelector('#pickbar').getBoundingClientRect();
+                    const k = ['#pkcount', '#pkrcp', '#pkall', '#pkdone'].map(s => document.querySelector(s)).filter(x => x.offsetWidth);
+                    const r = k.map(x => x.getBoundingClientRect());
+                    return { n: k.length, right: Math.max(...r.map(x => x.right)) <= b.right + 1,
+                             row: r.every(x => x.top < r[0].bottom && x.bottom > r[0].top), sizes: r.map(x => Math.round(x.width)) }; }""")
+            pg.evaluate("pickClear()")
+            pg.wait_for_timeout(200)
+            o = oneline("none")
+            ok(o["n"] == 3 and o["right"] and o["row"], f"select mode at 320px, nothing picked: the bar on one line ({o})")
+            pg.evaluate("pickToggle(st.view[0].id); pickToggle(st.view[1].id)")
+            pg.wait_for_timeout(200)
+            pg.evaluate("document.querySelector('#pkcount').textContent = '200 picked'")
+            o = oneline("many")
+            ok(o["n"] == 4 and o["right"] and o["row"], f"select mode at 320px, 200 picked: the bar on one line, Recipe in it ({o})")
         w = pg.evaluate("""() => { const e = document.scrollingElement;
             const wide = [...document.querySelectorAll('body *')].filter(x => {
               const r = x.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 1
@@ -470,10 +753,140 @@ with sync_playwright() as p:
     pg.click("#rwmode button[data-v=edit]")
     pg.wait_for_timeout(500)
     casedots("the desk's editor")
+    # the classification chip keeps its width from Unclassified to Secret, so
+    # the finger that tapped its middle is still on it (short 5)
+    cw = pg.evaluate("""() => { const c = $('#edcls'), w = () => Math.round(c.getBoundingClientRect().width);
+      const a = w(); c.dataset.s = 'on'; c.textContent = '▮ Secret'; const b = w(); clsChipPaint(); return [a, b]; }""")
+    ok(cw[0] > 0 and cw[0] == cw[1], f"the editor's Unclassified chip is as wide as its Secret ({cw})")
     pg.evaluate("closeEditor(); calOpen('month', dayKey(st.all[0].created_at_utc))")
     pg.wait_for_timeout(500)
     casedots("the desk's month")
+    # rule:dots past the views: a toast, the voice's read-out, a computer's
+    # thread with its meta line, the chats' crew rows (the queue's preview),
+    # each written the way the page writes them (a " · " between facts) and
+    # drawn apart (factsSet, factsHtml)
+    pg.evaluate("closeOv(); toast('saved · #12 · 3 more', false, { label: 'Undo', fn() {} })")
+    pg.wait_for_timeout(300)
+    tf = pg.evaluate("[...document.querySelectorAll('#toast .tmsg > span')].map(s => s.textContent)")
+    ok(tf == ["saved", "#12", "3 more"], f"rule:dots: a toast's facts each their own span ({tf})")
+    casedots("a toast")
+    pg.evaluate("hideToast(); vx.on = true; vNote('only idea · 12 shown'); vPaint()")
+    pg.wait_for_timeout(200)
+    casedots("the voice's read-out")
+    pg.evaluate("vx.on = false; vNote(''); vPaint()")
+    pg.evaluate("""() => {
+      localStorage.setItem('lcars.deck.engkey', JSON.stringify('k'));
+      if (typeof feat !== 'undefined' && feat.map) feat.map.set('engineers', { on: true, needs: [] });
+      const t = chatNewThread();
+      t.msgs.push({ role: 'user', text: 'what did I log?' });
+      t.msgs.push({ role: 'asst', parts: [{ t: 'text', s: 'Three entries.' }], meta: 'claude-sonnet-5 · 4.2s · $0.012' });
+      t.title = 'A question'; t.at = Date.now();
+      eng.seat = { holder: 'perf-a1b', queue: [{ name: 'perf-b2c' }], jobs: { running: [], queue: [] } };
+      chatsOpen(t.id); }""")
+    pg.wait_for_timeout(600)
+    mt = pg.evaluate("[...document.querySelectorAll('.cmeta.facts > span')].map(s => s.textContent)")
+    ok(mt[-3:] == ["claude-sonnet-5", "4.2s", "$0.012"], f"rule:dots: a reply's meta line, facts apart ({mt[-3:]})")
+    casedots("a computer's thread")
+    pg.evaluate("chatsOpen()")
+    pg.wait_for_timeout(600)
+    casedots("the chats, the crew's rows")
+    pg.evaluate("closeOv()")
+    # a narrow window's header (the tablet's below 1100, the desk's at it):
+    # every control on the screen, ⋯ last of them (short 30, at 840x1212: ⋯
+    # ran 20px past the edge), with the lock and an alert shown as well
+    pg.evaluate("closeOv()")
+    for w, extra in ((600, False), (669, False), (669, True), (840, True), (951, True), (1099, True), (1100, True)):
+        pg.set_viewport_size({"width": w, "height": 1212})
+        if extra:
+            pg.evaluate("() => { $('#bCls').hidden = false; const a = $('#halert'); a.hidden = false; a.textContent = 'RED ALERT'; }")
+        pg.wait_for_timeout(150)
+        out = pg.evaluate("""() => [...document.querySelectorAll('header button, header .brand')]
+          .filter(el => el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 0.5)
+          .map(el => el.id || el.className)""")
+        ok(not out, f"the header at {w}px{' (lock and alert up)' if extra else ''}: nothing past the edge ({out})")
+    pg.evaluate("() => { $('#bCls').hidden = true; $('#halert').hidden = true; }")
+    pg.set_viewport_size({"width": 1280, "height": 800})
     ok(not errs, f"no page errors on the desk: {errs}")
+
+    # rule:targets is a finger's at every width (C3, iphone-duo.md 8): the
+    # desk's three columns at 1280x800 under a finger (an iPad's window, the
+    # open Duo's at a large one), the same walk, and the column grips are
+    # 44px buttons: a tap steps the width, a double tap resets it (gripStep)
+    tctx = b.new_context(viewport={"width": 1280, "height": 800}, has_touch=True)
+    tctx.route(perf.BASE + "/**", perf.serve(rows))
+    tctx.route(perf.BASE + "/engineer**", code_fake.serve)
+    tctx.add_init_script("localStorage.setItem('lcars.cfg', JSON.stringify({base:'%s',user:'u',pass:'p'}));" % perf.BASE)
+    pg = tctx.new_page()
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(perf.PAGE)
+    pg.wait_for_selector("#list .item")
+    pg.wait_for_timeout(1000)
+    ok(pg.evaluate("matchMedia('(pointer:coarse)').matches && deskLay()"), "the desk at 1280 sees a finger (pointer:coarse, the desk's layout)")
+    # a grip is a zero-width line; its button's square is found along the
+    # line's middle height (it may stand on either side of the line)
+    GRIP = r"""(id) => { const g = document.getElementById(id), r = g.getBoundingClientRect();
+      const cy = r.top + r.height / 2, hit = (x, y) => document.elementFromPoint(x, y) === g;
+      const xs = []; for (let x = r.left - 60; x <= r.left + 60; x++) if (hit(x, cy)) xs.push(x);
+      const cx = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : r.left;
+      let l = 0, rr = 0, u = 0, d = 0;
+      while (l < 60 && hit(cx - l - 1, cy)) l++;
+      while (rr < 60 && hit(cx + rr + 1, cy)) rr++;
+      while (u < 60 && hit(cx, cy - u - 1)) u++;
+      while (d < 60 && hit(cx, cy + d + 1)) d++;
+      return { w: l + rr + 1, h: u + d + 1, x: cx, y: cy,
+               v: getComputedStyle(document.documentElement).getPropertyValue(g._grip.prop).trim() }; }"""
+    for gid in ("sidegrip", "listgrip"):
+        g = pg.evaluate(GRIP, gid)
+        ok(g["w"] >= 43 and g["h"] >= 43, f"rule:targets: the desk's #{gid} is a finger's button, 44px each way ({g['w']}x{g['h']})")
+        seen = [g["v"]]
+        for _ in range(3):
+            # the grip rides the column's edge: found again before each tap
+            g = pg.evaluate(GRIP, gid)
+            pg.touchscreen.tap(g["x"], g["y"])
+            pg.wait_for_timeout(500)
+            seen.append(pg.evaluate(GRIP, gid)["v"])
+        g = pg.evaluate(GRIP, gid)
+        px = [int(v.rstrip("px")) for v in seen]
+        ok(len(set(px)) == 3 and px[3] == px[0] and px[1] > px[0] and px[2] < px[0],
+           f"#{gid}: a tap steps the column default, wide, narrow, default ({seen})")
+        pg.touchscreen.tap(g["x"], g["y"])
+        pg.wait_for_timeout(80)
+        pg.touchscreen.tap(g["x"], g["y"])
+        pg.wait_for_timeout(300)
+        rs = pg.evaluate("id => [document.documentElement.style.getPropertyValue(document.getElementById(id)._grip.prop), localStorage.getItem(document.getElementById(id)._grip.key)]", gid)
+        ok(rs == ["", None], f"#{gid}: a double tap resets the column to its default ({rs})")
+    def desk_touch(name):
+        # the targets and the key hints are the pointer's; the casing, the
+        # dots and the uppercase face are every pointer's, and the desk's
+        # mouse walk above holds them
+        name = "the desk under a finger: " + name
+        screen(name, rules=False)
+        kh = pg.evaluate(KEYHINT)
+        ok(not kh, f"{name}: no key hint shown on a touch screen ({len(kh)})")
+    walk(desk_touch)
+    ok(not errs, f"no page errors on the desk under a finger: {errs}")
+    b.close()
+
+    # the star chart in 3D, a star picked (the card's Open, Fly, Back, Next,
+    # the 2D / 3D chip): in a browser of its own, started with perf.ARGS3D -
+    # three.js is a module, which Chromium refuses from file:// without them,
+    # and WebGL is software here, which slows every view under the screens
+    # stage's load, so the walk above runs without them
+    b = p.chromium.launch(args=perf.ARGS3D)
+    ctx = b.new_context(viewport=perf.PHONE, has_touch=True, is_mobile=True, device_scale_factor=2)
+    ctx.route(perf.BASE + "/**", perf.serve(rows))
+    ctx.add_init_script("localStorage.setItem('lcars.cfg', JSON.stringify({base:'%s',user:'u',pass:'p'}));" % perf.BASE)
+    pg = ctx.new_page()
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(perf.PAGE)
+    pg.wait_for_selector("#list .item")
+    pg.wait_for_timeout(1000)
+    pg.evaluate(STAR3_JS)
+    pg.wait_for_timeout(300)
+    ok(pg.evaluate("!!sc.v3 && document.querySelector('#scard').classList.contains('on')"),
+       "the star chart in 3D is up, a star picked")
+    screen("the star chart in 3D")
+    ok(not errs, f"no page errors in the star chart: {errs}")
     b.close()
 
 print(f"targets: {len(fails)} failures")

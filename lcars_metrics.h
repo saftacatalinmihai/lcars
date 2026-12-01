@@ -8,7 +8,7 @@
 //   lcars_reading{kind}                    the latest reading of each kind
 //   lcars_reading_timestamp_seconds{kind}  when it was measured (unix time)
 //   lcars_entries_total{kind}              live entries of each kind
-//   (and the crew's, below)
+//   (and the server's own requests, and the crew's, below)
 //
 // A reading is exactly what the web UI's reading()/measureSeries() call one
 // (index.html): a live row whose value_float is non-zero, else whose
@@ -62,6 +62,98 @@
 // LCARS_HTTP_IMPLEMENTATION block (SendHTTPResponse, OpenHTTPDB, JSONBuf).
 
 static int HandleMetrics(int client_fd, Arena *arena, const char *method);
+
+// And the server's own requests (docs/ops/http-metrics.md), counted in
+// process memory from the end of each request (ServeHTTPRequest's `end:`),
+// the accept loop's refusals and CheckHTTPAuth's failures:
+//
+//   lcars_http_requests_total{route,method,status}   counter
+//   lcars_http_request_seconds{route,method}         histogram: from the
+//       request's first byte to its reply sent - the log's "proc"
+//   lcars_http_in_flight, lcars_http_connections_open           gauges
+//   lcars_http_connections_refused_total, lcars_http_auth_failures_total
+//   lcars_build_info{version} 1, lcars_process_start_time_seconds
+//
+// Every label is from a fixed list, never from what a client typed: the
+// route is the router's name for what answered (HTTPRouteOf), anything it
+// does not know is `other`; a method outside g_metrics_methods is `other`, a
+// status outside g_metrics_statuses `other`; and a request refused by the
+// auth check is route `unauthorized` whatever its path, so a stranger's
+// scan of the public port adds a handful of series, not one per route. A
+// series is written once it has counted something. Grafana Cloud bills by
+// series, and route x method x status in use is a few dozen.
+//
+// The counts are fixed arrays of 64-bit counters added to with relaxed
+// atomics: a thread per connection, no lock and no allocation on the hot
+// path. A scrape reads each bucket once and builds the cumulative buckets
+// and _count from those same reads, so the +Inf bucket always equals
+// _count even while requests land mid-scrape; _sum (kept in nanoseconds)
+// may lag them by the requests in between, as any exporter's does.
+// Process memory only: a restart (a deploy) starts them at zero, which is
+// what rate() expects of a counter and what lcars_process_start_time_seconds
+// marks.
+
+#define METRICS_ROUTES(X)                                                      \
+  X(OTHER, "other")                                                            \
+  X(UNAUTHORIZED, "unauthorized")                                              \
+  X(INDEX, "index")                                                            \
+  X(HEALTH, "health")                                                          \
+  X(ICON, "icon")                                                              \
+  X(MEDIA_FILE, "media_file")                                                  \
+  X(UI, "ui")                                                                  \
+  X(METRICS, "metrics")                                                        \
+  X(MEDIA_UPLOAD, "media_upload")                                              \
+  X(CHAT_MEDIA, "chat_media")                                                  \
+  X(CALDAV, "caldav")                                                          \
+  X(VAULT, "vault")                                                            \
+  X(ENTRIES, "entries")                                                        \
+  X(ENTRY, "entry")                                                            \
+  X(ENTRY_APPEND, "entry_append")                                              \
+  X(ENTRY_TITLE, "entry_title")                                                \
+  X(ENTRY_END, "entry_end")                                                    \
+  X(ENTRY_CALDAV, "entry_caldav")                                              \
+  X(MEDIA_LIST, "media_list")                                                  \
+  X(REPORTS, "reports")                                                        \
+  X(TAPE, "tape")                                                              \
+  X(TRANSCRIBE, "transcribe")                                                  \
+  X(CHAT, "chat")                                                              \
+  X(EVENTS, "events")                                                          \
+  X(ASK, "ask")                                                                \
+  X(QUICK, "quick")                                                            \
+  X(TITLER, "titler")                                                          \
+  X(ENGINEER, "engineer")                                                      \
+  X(ENGINEER_POLL, "engineer_poll")                                            \
+  X(ENGINEER_SAY, "engineer_say")                                              \
+  X(PUBLISH, "publish")                                                        \
+  X(EMBEDDINGS, "embeddings")                                                  \
+  X(EMBED, "embed")                                                            \
+  X(SAY_TOKEN, "say_token")                                                    \
+  X(SAY, "say")                                                                \
+  X(FEATURES, "features")                                                      \
+  X(MAPS, "maps")                                                              \
+  X(ZONE, "zone")                                                              \
+  X(DUMP, "dump")                                                              \
+  X(KIND_ROLES, "kind_roles")                                                  \
+  X(THEME, "theme")                                                            \
+  X(KINDS, "kinds")                                                            \
+  X(TAGS, "tags")                                                              \
+  X(STATS, "stats")
+
+#define METRICS_ROUTE_ENUM(id, name) METRICS_ROUTE_##id,
+typedef enum {
+  METRICS_ROUTES(METRICS_ROUTE_ENUM) METRICS_ROUTE_COUNT
+} MetricsRoute;
+#undef METRICS_ROUTE_ENUM
+
+// One request answered: its route (HTTPRouteOf), method, status (0 when
+// none was sent) and seconds from its first byte to its reply sent.
+static void MetricsCountRequest(MetricsRoute route, const char *method,
+                                int status, double seconds);
+static void MetricsInFlight(int delta);        // a request begun (+1) or done
+static void MetricsConnectionsOpen(int delta); // a slot taken (+1) or let go
+static void MetricsCountRefusal(void);         // every slot mid-request: 503
+static void MetricsCountAuthFailure(void);     // CheckHTTPAuth's 401
+static void MetricsMarkStart(void);            // RunHTTPServer, once
 
 #ifdef LCARS_METRICS_IMPLEMENTATION
 
@@ -397,6 +489,211 @@ static void MetricsAppendEng(JSONBuf *out) {
   }
 }
 
+// --- the server's requests ---
+
+#define METRICS_ROUTE_NAME(id, name) name,
+static const char *const g_metrics_route_names[METRICS_ROUTE_COUNT] = {
+    METRICS_ROUTES(METRICS_ROUTE_NAME)};
+#undef METRICS_ROUTE_NAME
+
+// The methods counted by name, `other` last. CalDAV's are among them: iOS
+// Reminders speaks PROPFIND and REPORT all day.
+static const char *const g_metrics_methods[] = {
+    "GET",     "HEAD",     "POST",   "PUT",        "PATCH", "DELETE",
+    "OPTIONS", "PROPFIND", "REPORT", "MKCALENDAR", "other"};
+#define METRICS_METHOD_COUNT                                                   \
+  ((int)(sizeof(g_metrics_methods) / sizeof(g_metrics_methods[0])))
+
+// The statuses this server sends, `other` last; 0 is a request that ended
+// with no reply (the client gone under it).
+static const int g_metrics_statuses[] = {0,   200, 201, 204, 206, 207, 301, 304,
+                                         400, 401, 403, 404, 405, 409, 412, 413,
+                                         416, 429, 500, 502, 503, 504, -1};
+#define METRICS_STATUS_COUNT                                                   \
+  ((int)(sizeof(g_metrics_statuses) / sizeof(g_metrics_statuses[0])))
+
+// The histogram's upper bounds, in seconds: an entry is a few milliseconds,
+// the chat and a transcription seconds; +Inf is the slot after the last.
+static const double g_metrics_buckets[] = {
+    0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30};
+// The same, as their `le` labels: written out, since %g makes 10 "1e+01"
+// and an le that differs from scrape to scrape is a new series.
+static const char *const g_metrics_bucket_les[] = {
+    "0.001", "0.0025", "0.005", "0.01", "0.025", "0.05", "0.1", "0.25",
+    "0.5",   "1",      "2.5",   "5",    "10",    "30",   "+Inf"};
+#define METRICS_BUCKET_COUNT                                                   \
+  ((int)(sizeof(g_metrics_buckets) / sizeof(g_metrics_buckets[0])))
+_Static_assert(sizeof(g_metrics_bucket_les) / sizeof(g_metrics_bucket_les[0]) ==
+                   sizeof(g_metrics_buckets) / sizeof(g_metrics_buckets[0]) + 1,
+               "one le per bucket, and +Inf");
+
+// ~80KB and ~60KB of counters in .bss, each bucket not cumulative (the
+// scrape sums them); every one only ever added to.
+static uint64_t g_metrics_requests[METRICS_ROUTE_COUNT][METRICS_METHOD_COUNT]
+                                  [METRICS_STATUS_COUNT];
+static uint64_t g_metrics_hist[METRICS_ROUTE_COUNT][METRICS_METHOD_COUNT]
+                              [METRICS_BUCKET_COUNT + 1];
+static uint64_t g_metrics_hist_ns[METRICS_ROUTE_COUNT][METRICS_METHOD_COUNT];
+static int64_t g_metrics_in_flight;
+static int64_t g_metrics_conns_open;
+static uint64_t g_metrics_refused;
+static uint64_t g_metrics_auth_failures;
+static int64_t g_metrics_start_time; // unix seconds; 0 until marked
+
+static int MetricsMethodIndex(const char *method) {
+  for (int i = 0; i < METRICS_METHOD_COUNT - 1; i++) {
+    if (strcmp(method, g_metrics_methods[i]) == 0) {
+      return i;
+    }
+  }
+  return METRICS_METHOD_COUNT - 1;
+}
+
+static int MetricsStatusIndex(int status) {
+  for (int i = 0; i < METRICS_STATUS_COUNT - 1; i++) {
+    if (status == g_metrics_statuses[i]) {
+      return i;
+    }
+  }
+  return METRICS_STATUS_COUNT - 1;
+}
+
+static void MetricsCountRequest(MetricsRoute route, const char *method,
+                                int status, double seconds) {
+  assert(method != NULL);
+  int r = (route >= 0 && route < METRICS_ROUTE_COUNT) ? (int)route
+                                                      : METRICS_ROUTE_OTHER;
+  int m = MetricsMethodIndex(method);
+  int b = 0;
+  while (b < METRICS_BUCKET_COUNT && seconds > g_metrics_buckets[b]) {
+    b++;
+  }
+  uint64_t ns = seconds > 0 ? (uint64_t)(seconds * 1e9) : 0;
+  __atomic_fetch_add(&g_metrics_requests[r][m][MetricsStatusIndex(status)], 1,
+                     __ATOMIC_RELAXED);
+  __atomic_fetch_add(&g_metrics_hist[r][m][b], 1, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&g_metrics_hist_ns[r][m], ns, __ATOMIC_RELAXED);
+}
+
+static void MetricsInFlight(int delta) {
+  __atomic_fetch_add(&g_metrics_in_flight, delta, __ATOMIC_RELAXED);
+}
+
+static void MetricsConnectionsOpen(int delta) {
+  __atomic_fetch_add(&g_metrics_conns_open, delta, __ATOMIC_RELAXED);
+}
+
+static void MetricsCountRefusal(void) {
+  __atomic_fetch_add(&g_metrics_refused, 1, __ATOMIC_RELAXED);
+}
+
+static void MetricsCountAuthFailure(void) {
+  __atomic_fetch_add(&g_metrics_auth_failures, 1, __ATOMIC_RELAXED);
+}
+
+static void MetricsMarkStart(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  __atomic_store_n(&g_metrics_start_time, (int64_t)ts.tv_sec, __ATOMIC_RELAXED);
+}
+
+static uint64_t MetricsLoad(const uint64_t *p) {
+  return __atomic_load_n(p, __ATOMIC_RELAXED);
+}
+
+// The section HandleMetrics writes after the journal's numbers.
+static void MetricsAppendHTTP(JSONBuf *out) {
+  assert(out != NULL);
+  jsonbuf_append(out, "# HELP lcars_http_requests_total Requests answered, "
+                      "by route, method and status.\n"
+                      "# TYPE lcars_http_requests_total counter\n");
+  for (int r = 0; r < METRICS_ROUTE_COUNT; r++) {
+    for (int m = 0; m < METRICS_METHOD_COUNT; m++) {
+      for (int st = 0; st < METRICS_STATUS_COUNT; st++) {
+        uint64_t n = MetricsLoad(&g_metrics_requests[r][m][st]);
+        if (n == 0) {
+          continue;
+        }
+        jsonbuf_appendf(out,
+                        "lcars_http_requests_total{route=\"%s\",method=\"%s\",",
+                        g_metrics_route_names[r], g_metrics_methods[m]);
+        if (g_metrics_statuses[st] < 0) {
+          jsonbuf_append(out, "status=\"other\"} ");
+        } else {
+          jsonbuf_appendf(out, "status=\"%d\"} ", g_metrics_statuses[st]);
+        }
+        jsonbuf_appendf(out, "%llu\n", (unsigned long long)n);
+      }
+    }
+  }
+  jsonbuf_append(out, "# HELP lcars_http_request_seconds The server's own "
+                      "time per request, from its first byte to its reply "
+                      "sent.\n"
+                      "# TYPE lcars_http_request_seconds histogram\n");
+  for (int r = 0; r < METRICS_ROUTE_COUNT; r++) {
+    for (int m = 0; m < METRICS_METHOD_COUNT; m++) {
+      uint64_t got[METRICS_BUCKET_COUNT + 1];
+      uint64_t count = 0;
+      for (int b = 0; b <= METRICS_BUCKET_COUNT; b++) {
+        got[b] = MetricsLoad(&g_metrics_hist[r][m][b]);
+        count += got[b];
+      }
+      if (count == 0) {
+        continue;
+      }
+      char labels[64];
+      snprintf(labels, sizeof(labels), "route=\"%s\",method=\"%s\"",
+               g_metrics_route_names[r], g_metrics_methods[m]);
+      uint64_t cum = 0;
+      for (int b = 0; b <= METRICS_BUCKET_COUNT; b++) {
+        cum += got[b];
+        jsonbuf_appendf(
+            out, "lcars_http_request_seconds_bucket{%s,le=\"%s\"} %llu\n",
+            labels, g_metrics_bucket_les[b], (unsigned long long)cum);
+      }
+      jsonbuf_appendf(out, "lcars_http_request_seconds_sum{%s} %.9f\n", labels,
+                      (double)MetricsLoad(&g_metrics_hist_ns[r][m]) / 1e9);
+      jsonbuf_appendf(out, "lcars_http_request_seconds_count{%s} %llu\n",
+                      labels, (unsigned long long)count);
+    }
+  }
+  jsonbuf_appendf(
+      out,
+      "# HELP lcars_http_in_flight Requests being handled, this scrape's "
+      "own included.\n"
+      "# TYPE lcars_http_in_flight gauge\n"
+      "lcars_http_in_flight %lld\n"
+      "# HELP lcars_http_connections_open Connections holding a slot, kept-"
+      "alive idle ones included (the cap is %d).\n"
+      "# TYPE lcars_http_connections_open gauge\n"
+      "lcars_http_connections_open %lld\n"
+      "# HELP lcars_http_connections_refused_total Connections refused with "
+      "503: every slot mid-request.\n"
+      "# TYPE lcars_http_connections_refused_total counter\n"
+      "lcars_http_connections_refused_total %llu\n"
+      "# HELP lcars_http_auth_failures_total Requests the auth check "
+      "refused (401).\n"
+      "# TYPE lcars_http_auth_failures_total counter\n"
+      "lcars_http_auth_failures_total %llu\n"
+      "# HELP lcars_build_info The server's version.\n"
+      "# TYPE lcars_build_info gauge\n"
+      "lcars_build_info{version=\"",
+      (long long)__atomic_load_n(&g_metrics_in_flight, __ATOMIC_RELAXED),
+      HTTP_MAX_CONCURRENT_CONNECTIONS,
+      (long long)__atomic_load_n(&g_metrics_conns_open, __ATOMIC_RELAXED),
+      (unsigned long long)MetricsLoad(&g_metrics_refused),
+      (unsigned long long)MetricsLoad(&g_metrics_auth_failures));
+  MetricsAppendLabel(out, LCARS_VERSION_STRING);
+  jsonbuf_appendf(
+      out,
+      "\"} 1\n"
+      "# HELP lcars_process_start_time_seconds When the server started "
+      "(unix time).\n"
+      "# TYPE lcars_process_start_time_seconds gauge\n"
+      "lcars_process_start_time_seconds %lld\n",
+      (long long)__atomic_load_n(&g_metrics_start_time, __ATOMIC_RELAXED));
+}
+
 static int HandleMetrics(int client_fd, Arena *arena, const char *method) {
   assert(client_fd >= 0);
   assert(arena_valid(arena));
@@ -459,6 +756,7 @@ static int HandleMetrics(int client_fd, Arena *arena, const char *method) {
   }
   ok = ok && rc == SQLITE_DONE;
   if (ok) {
+    MetricsAppendHTTP(&out);
     MetricsAppendEng(&out);
   }
 

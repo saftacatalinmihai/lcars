@@ -10,7 +10,8 @@ notes: today list get stats kinds agenda
 Each night, look for untidiness in the journal and propose fixes. You change nothing: the captain decides.
 
 Not yours, so leave it out entirely: links ([[...]]), Context blocks, and the titles of entries still called
-"HTTP Entry" - the linker does those every night at 23:12. A twin row is still a duplicate whatever its title. Imported journals (<kinds:imported>)
+"HTTP Entry" - the linker does those every night at 23:12, and most already have a "Title for #id" proposal in your
+ledger, written within seconds of the entry and waiting by its title for the captain. A twin row is still a duplicate whatever its title. Imported journals (<kinds:imported>)
 are frozen.
 
 1. Run `hygiene`. It lists secret-shaped strings, candidate duplicates, odd kinds, missing or broken dates and
@@ -46,7 +47,8 @@ Against the ledger, by the exact change:
 - dismissed, or undone (applied and put back): the captain's answer is no. Never propose it again.
 - pending (proposed before, neither applied nor dismissed): not in full again. All of them go on one line at the
   end: "Still pending from earlier nights: 4, see #<the latest report that has them>." Drop one that no longer
-  holds (the row is gone or fixed) without a word.
+  holds (the row is gone or fixed) without a word. A pending "title" from a "Title for #id" row is not counted: it
+  waits by the entry's title, not in your report.
 - new: in full, as above.
 At most fifteen lines of new findings; say how many more there were. If there is nothing new, say "Journal tidy."
 (and the pending line, if any) and stop. URGENT never, except for a secret as above.

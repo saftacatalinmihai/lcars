@@ -63,3 +63,9 @@ scripts/node_modules
 /bin/
 # the explainer, staged by deploy.sh from $LCARS_LANDING_EXPLAINER; a local copy for the preview
 site/landing/public/video/explainer.mp4
+# An agy crew member's brief (a rule) and hooks, written by engineer.py at
+# each start (docs/design/crew-harnesses.md): theirs, never committed.
+/.agents/
+
+# the growth gate: a worktree's own state, baselines and the stop counter (docs/design/sdlc-agents.md 7)
+.sdlc/local/

@@ -130,8 +130,16 @@ entries(id INTEGER PK AUTOINCREMENT, kind TEXT, title TEXT, content TEXT,
         value_int INTEGER, value_float REAL, value_blob BLOB,
         done_bool INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0,
         created_at_utc TEXT, last_modified_at_utc TEXT,
-        start_date TEXT DEFAULT '', end_date TEXT DEFAULT '')
+        start_date TEXT DEFAULT '', end_date TEXT DEFAULT '',
+        classification INTEGER DEFAULT 0, sealed TEXT DEFAULT '',
+        tags TEXT DEFAULT '')
 ```
+
+`tags` (docs/design/tags.md, `lcars_tags.h`) is one comma-joined list, no
+spaces, `''` for none: an entry has one kind and any number of tags. A write's
+`kind` of `"workout, running, outdoors"` is kind `workout`, tags running and
+outdoors, on the server so every client gets the rule; every row's JSON
+carries `tags` as an array.
 
 `start_date`/`end_date` are **scheduling**, and deliberately not the two stamps
 above them: those say when the row was touched, these say what span of time it
@@ -177,8 +185,9 @@ renamed for a mapping.
   `sleep`, `child_sleep` (the nap chip), `child_vocab`, `drive`, `trip`
   (the courses), `workout` (Strava), `counter`, `share`, `page`, `person`,
   `project`, `meeting`, `template`, `logseq_journal` (the import's days),
-  and `imported`, a list (the kinds only an import writes, frozen for the
-  crew). Each also takes a **name**, the words a feature says for it:
+  `imported`, a list (the kinds only an import writes, frozen for the
+  crew), and `routine` (routines.md: written by the pages only, and its
+  kind fixed - a mapping lcars-cli could edit must not move it). Each also takes a **name**, the words a feature says for it:
   only `child_sleep`'s is read, as the nap chip's "<name>'s nap" and the
   name a sentence and the voice order match ("the nap" with none).
 - **The mapping** is the journal's one `settings` entry titled `kinds`
@@ -255,7 +264,7 @@ anyone can send those headers, so nothing decides anything on them. Basic auth: 
 | `DELETE /entries/<id>/media/<media_id>` | Soft delete of one attachment; the file stays on the NAS |
 | `GET`/`HEAD` `/media/<path>` | The file at a row's `path`, with Range requests — from the VPS's disk cache when it holds a copy, else the NAS. No auth from loopback (tailscale serve's proxy). See "Media" below |
 | `GET /reports` | The hosted reports `scripts/report.py` published, newest first: `[{path, title, type, bytes, published_utc}]`, from a walk of `<root>/media/reports/` (no table). 503 when the NAS is not mounted. See "Reports" under "Media" |
-| `POST /transcribe` | Speech to text. The body is **raw audio, not JSON**: 16 kHz mono signed 16-bit little-endian PCM. Answers `{"text":…,"bytes":…,"duration_ms":…}`, relayed to Deepgram. 503 with no `DEEPGRAM_API_KEY`, 502 if Deepgram fails |
+| `POST /transcribe` | Speech to text. The body is **raw audio, not JSON**: 16 kHz mono signed 16-bit little-endian PCM. Answers `{"text":…,"language":…,"bytes":…,"duration_ms":…}` (`language` the one heard, or null), relayed to Deepgram with `language=multi`. 503 with no `DEEPGRAM_API_KEY`, 502 if Deepgram fails |
 | `GET /embeddings` | Every live entry's vector, `{model, dim, live, done, rows:[[id, base64 int8]], mark}`, streamed and gzipped; `?since=<mark>` for what was embedded since. `live`/`done` are the indexer's progress. See "Embeddings" below |
 | `POST /embed` | One text's vector, same encoding: body `{text}`. What a search by meaning compares against. 503 when the embedding service is off or unreachable |
 | `GET`/`POST` `/say` | Text to speech for the deck's crew. `POST {text, voice, format?}` (text up to 2000 bytes, `voice` the provider's name for one) answers `audio/mpeg`, chunked, as the provider makes it, or with `format: "pcm"` raw 16-bit mono 24kHz PCM (`audio/L16;rate=24000;channels=1`); `GET` answers `{provider}`. 503 with no voice configured, 502 when the provider refuses (its message quoted) or cannot be reached. Not for the limited logins. See "Voice for the crew" below |
@@ -271,6 +280,7 @@ anyone can send those headers, so nothing decides anything on them. Basic auth: 
 | `GET /features` | `{features:[{name,on,needs,note}]}`: media, media_ffmpeg, computer, navigator, maps, transcription, speech, embeddings, caldav, strava, logseq, engineers, number_one, crew, reports. `needs` names what an off one lacks, never a value; the page's one source for what is off (docs/design/open-source.md 2a). The owner's login only: a limited login gets 403 |
 | `GET /dump` | Every row matching the `/entries` filters (plus `order`/`dir`/`content=0`) in **one streamed response**, gzipped when the client offers it. No `limit`/`offset` — those are a 400, since a client that sent them meant a page. What the web UI's cold load and boot sync ask for |
 | `GET /kinds` | Distinct kinds with `count` and newest `last_modified_at_utc` (`?deleted=1` to count deleted rows too) |
+| `GET /tags` | Distinct tags with `count` and newest `last_modified_at_utc`, as `/kinds` (`?deleted=1` too). A tag is written through `POST`/`PATCH /entries`: `tags` (an array or one comma string) or a `kind` with commas, its first token the kind; on `PATCH` either replaces the list. 400 for a tag over 64 bytes, a 33rd, a control byte (`lcars-ui/test/tags.py`) |
 | `GET /kinds/roles` | Each role's kind (`lcars_kinds.h`): `{roles:[{role,what,kind,kinds,default,list,set,name,rows}],entry,error}`. `PUT` `{<role>:{kind,name}\|null}` sets them, the owner's login only (400 on a bad kind, nothing written; 409 when the entry is not JSON) |
 | `GET /stats` | Totals — count, distinct kinds, done, content bytes, oldest/newest. Accepts the same filters as `/entries`, so it is also "how many rows does this query have" |
 | `OPTIONS *` | CORS preflight (allows `*`), plus the `DAV:`/`Allow:` headers a CalDAV client probes for. Unauthenticated, like `/health` |
@@ -287,6 +297,7 @@ date used as an upper bound widens to the end of that day. Not the zoned
 ISO shape the writes take: an unescaped `+` in a query string is a space), `done=0|1`,
 `deleted=0|1|all` (**default `0`** — the list excludes soft-deleted entries,
 matching the UI; the old behaviour is `deleted=all`), `min_id=`/`max_id=`,
+`tag=` (repeatable: a row with every tag given; with `kind=`, both),
 `scheduled=0|1` ("has a `start_date` at all"), `scheduled_since=`/
 `scheduled_until=` on `start_date`, `scheduled_date=YYYY-MM-DD` — which is an
 *overlap* test rather than an equality one, so a block running 23:00 to 01:00
@@ -422,8 +433,9 @@ background Claude, a Shortcut or Reminders.
 - In the page ("server push": `evStart`, `pushSync`) it is `fetch()`
   streaming, not `EventSource`, which can send neither Basic auth nor
   `X-LCARS-Client`. A server without the route (404) is not asked again.
-  Open views (the task board, the calendar) are not redrawn by a push; the
-  list, the reader and the counts are.
+  The list, the reader and the counts are redrawn by a push, and so is an
+  open view (the task board, the calendar, the planner, the media view):
+  see "Pages", "an open view follows the journal".
 
 ### Media (`lcars_media.h`)
 
@@ -595,7 +607,7 @@ Speech-to-text over the API, so anything that can record can write to the
 journal by voice. The Even Realities G2 app in `evenhub/` is the reason it
 exists — the glasses have a microphone and no keyboard — but nothing about
 the route is specific to it. Since 0.176.0 it is Deepgram's: the body is
-relayed to the pre-recorded `/v1/listen` (`nova-3`, `smart_format`, so the
+relayed to the pre-recorded `/v1/listen` (`nova-3`, `language=multi`, `smart_format`, so the
 text comes punctuated) with the server's `DEEPGRAM_API_KEY`, the one the
 crew's voice and the console's dictation already use. Until then it was
 Vosk, offline, with a 70MB model beside the binary.
@@ -613,7 +625,7 @@ Vosk, offline, with a 70MB model beside the binary.
   separate so the route composes, so the insert path's backdating and validation
   are not duplicated, and above all so a client can show the user what was heard
   before committing it. `POST /entries` with the returned text is the other half.
-- The answer is `{text, bytes, duration_ms}` and nothing else of Deepgram's.
+- The answer is `{text, language, bytes, duration_ms}` (`language` the one heard, `null` if Deepgram names none) and nothing else of Deepgram's.
   Silence is a success with an empty string, not an error. A body that is not a
   whole number of 16-bit samples is a 400, and `Content-Type: application/json`
   is a 415 — almost certainly a client that meant to post an entry. No key is
@@ -678,7 +690,7 @@ citations as entry links.
   that cannot go fails the message, its words kept in the bubble with
   Retry. The message's `files` (path, url, name, mime, bytes, w, h,
   state) go to `/chat` as `attachments` (`chatPost`) or to engineer say
-  (`engSend`); an engineer's transcript's "Attached file:" lines are read
+  (`CHAT_ADAPT.poll`); an engineer's transcript's "Attached file:" lines are read
   back into files (`chatFilesFrom`, in `engFold`). The bubble
   (`chatFilesHtml`, above the words): pictures inline, one at its aspect
   (4:3 until it loads, then kept in `f.w`/`f.h`), two to four a grid of
@@ -805,6 +817,12 @@ which does everything; its comments hold the detail.
 - **One git worktree per engineer**, `~/lcars-eng/<name>` on `eng/<name>`.
   Their brief (`--append-system-prompt-file`; herdr will not type newlines
   into a shell) forbids touching production's checkout.
+- **Two harnesses.** A member started `--harness agy` runs Google's
+  Antigravity CLI (Gemini, natively multimodal: the crew's reviews of
+  pictures, audio and video) in the same kind of tab, worktree and seat:
+  its brief an always-on rule and its hooks a `hooks.json` in the
+  worktree's ignored `.agents/`, its transcript read as Claude Code's
+  (`scripts/harness_agy.py`; docs/design/crew-harnesses.md).
 - **Dialogs come back to the deck.** Engineers start in the captain's
   normal permission mode, so a step can stop at a question; herdr reports
   the agent `blocked`, the poll carries the screen's text, and the deck
@@ -850,7 +868,7 @@ which does everything; its comments hold the detail.
   an environment herdr's tab would have to carry; strict also keeps out a
   server added later. The briefs say to search with fff.
 - **The console has them too**, as threads in its Chats (`chat.eng`,
-  `engSend`, `engPoll`): the same conversation, answers, Deploy and Roll
+  `CHAT_ADAPT.poll`, `engPoll`): the same conversation, answers, Deploy and Roll
   back; the deck's talk sheet is that same chat in a frame. Promoting and relieving
   stay the deck's, since who is an engineer is the deck place's `eng` map.
   *Dismiss* only marks `dismissed` in `<name>.json`; nothing is removed.
@@ -937,7 +955,10 @@ which does everything; its comments hold the detail.
     conversation), unless he is dismissed. A plain stop does not keep him off;
     dismiss does.
   - **The captain's answers come back to him.** A question is a reminder
-    the captain ticks off, perhaps with notes. `reap` also runs
+    the captain ticks off, perhaps with notes. Open questions holds an
+    answer ten seconds for Undo and then posts `/engineer/answered`, and it
+    is typed at once, or waits out his turn (docs/design/questions.md, "The
+    hold"). `reap`, the net under that, also runs
     `no1_answers`, a read-only look at `lcars.db` for `task_no1`/
     `task_no1_*` rows done and not yet told, each typed to him as
     `[captain] ticked off your question #<id>: …`, through his inbox, the
@@ -1076,7 +1097,8 @@ the entries nearest it in meaning. Both run on one vector per entry.
   `http://127.0.0.1:8091/v1/embeddings`; `$LCARS_EMBED_MODEL`,
   `$LCARS_EMBED_KEY` for a hosted one; `$LCARS_EMBED=0` turns it all off). By
   default that is `scripts/lcars-embed.service`: llama.cpp's llama-server
-  with multilingual-e5-small (384 dimensions), because a journal may be written
+  with multilingual-e5-small (384 dimensions; `-t 3`, three of the four
+  cores, 2.7x `-t 1`'s speed with the same vectors: star-chart-3d.md B1), because a journal may be written
   in more than one language, and an English model puts every entry in
   another language in one cluster of its own. e5 expects `passage: ` / `query: ` in front of its text, so a
   model whose name contains `e5` gets them.
@@ -1086,7 +1108,9 @@ the entries nearest it in meaning. Both run on one vector per entry.
   once it has sat unedited for a minute, or every debounced save would
   re-embed it. A service that cannot be reached is waited out (5 minutes)
   and logged once; a batch it refuses is retried one entry at a time, and an
-  entry it still refuses is halved until it fits. Rows too short to mean
+  entry it still refuses is cut to fit (in the proportion llama-server names,
+  "input (544 tokens) is too large", else by half) and asked at most twice
+  more, then stored with no vector until it is next edited. Rows too short to mean
   anything get a zero-length vector so they are not asked about again.
 - **What is embedded** is the title (not the `HTTP Entry` placeholder) and
   the first 800 bytes of the body, *cleaned*: property lines (`type::`,
@@ -1146,7 +1170,7 @@ In the page (`lcars-ui/index.html`, "stellar cartography"):
   leading `~`. The query goes to `/embed` once its typing settles, and the
   answer is a set of ids with their closeness (`st.meanHits`, the same
   background rule at 2 standard deviations, 12 to 50 rows), which
-  `makeRowFilter` applies — so the calendar and the statistics scope agree
+  `rowFilter` applies — so the calendar and the statistics scope agree
   with the list — and `refresh()` ranks by, above the chosen sort. It is the
   one path that fetches vectors on a device that never charted: the user
   asked a question only they can answer.
@@ -1288,7 +1312,7 @@ handshake are on their way is queued. Interim words show live in the box;
 on release the capture stops, `CloseStream` brings back the final words
 and Deepgram's close, and the text goes through `talkHost.send` exactly as if
 typed (so in the deck's sheet the deck's `crewOrderSaid` still catches
-orders, an engineer's thread hands it to `engSend`). One socket at a time: a press while the last is still
+orders, an engineer's thread hands it to the poll adapter, `CHAT_ADAPT`). One socket at a time: a press while the last is still
 finishing sends that one first. A press stops a reply being spoken
 (`sayStop`). A refused microphone, no key, or a refused socket is a toast,
 and typing works as ever. `/v1/auth/grant` wants a key with Member rights;
@@ -1302,7 +1326,7 @@ utterance goes through `talkHost.send` by itself. It is sent on Deepgram's
 silence: that comes at every pause for thought, and a sentence cut in two
 is two questions, each answered. Fewer than `CONV_MIN_WORDS` (1) real
 words - with letters, not "um" (`CONV_FILLER`) - is a cough or the room and
-is dropped; one is enough, so "Yes." and "No." are answers. For an engineer or Number One, `engSend` prefixes
+is dropped; one is enough, so "Yes." and "No." are answers. For an engineer or Number One, the poll adapter prefixes
 `CONV_NOTE` ("[conversation] Answer in one or two spoken sentences first;
 act or read code after.") so the session's first text block is a spoken
 answer, and the thread strips it from the captain's line (`engPlain`); the
@@ -1661,9 +1685,58 @@ entry open behind a view).
   once it is up, `closeOv()` clears `st.route`, and `ROUTES` maps a name back
   to its opener for Back/Forward and a bookmark (`applyPage`,
   `openBootRoute` once the rows are in).
+- **The pane's layouts** (docs/design/views-as-layouts.md, slice 2; "the
+  pane's layouts" in index.html). The list's column is the journal pane,
+  and `showAs(name)` turns it: `LAYS` is the five (List, Tasks, Month,
+  Planner, Media), the switch `#laysw` its control. Tasks is drawn in the
+  pane (`tasksDraw` into `#lay`, a region laid over `#listwrap`, its own
+  row in `#layown`); Month, the Planner and Media are sheets until their
+  slices, opened by their segments, lit while up. Three things stand under
+  it. **`st.lay` beside `st.route`**: a dialog can be over a layout, so
+  the pane's layout is its own state; `./tasks` is a `ROUTES` row with
+  `lay` and never sets `st.route`; the entry beside or over a layout rides
+  in the query (`./tasks?e=5`, `e=new`), and `stepOf` makes that a step of
+  its own (`pushes`: a layout one step over the list, an entry one over the
+  layout). **`closeOv()` is the overlay's alone**: a layout is left by
+  `layLeave()`, and a view's own teardown is a function of its own
+  (`calLeave`, `planLeave`, `tasksLeave`) run by whoever holds the view.
+  **`refresh()` in two**: the rows (`st.view`) at every call, the list's
+  DOM by `listPaint(keep)` only while the List shows; else `listWait` keeps
+  its place, lets its rows go and marks it stale (`fillList` and `renderTo`
+  stand down), and `listShow` draws it once on its return. The list stays
+  laid out under a layout (`visibility:hidden`), so one never made stale
+  is shown again untouched. A filter the layout does not read is put out
+  (`layDim`, `FILTER_AT`), the Kind chips carry its counts (`layCounts`),
+  and the search box is read by Tasks against its lines (`taskWords`).
 - Framed by the deck, nothing pushes (the frame's steps would join the
   deck's history); the deck asks the frame which entry is open
   (`lcarsDeckSel`) rather than reading its hash.
+- **The views read one filter rule** (docs/design/views-as-layouts.md,
+  slice 1). `rowFilter(skips)` is the one answer to "does this row pass
+  the page's filters", for the list, the calendar, the planner, the task
+  board, the media view and the statistics. Every filter has a name
+  (`CONTROLS`' `name`, and `FACETS` for the kinds, the tags, "on this day"
+  and what shapes the search), and a view that cannot honour one says so
+  by name in `SKIPS`: the calendar and the planner the Written dates and
+  the sort; Tasks the state, done, new, the sort, Search in and By meaning
+  (the words it reads against its lines); the media view those and the
+  page's search whole. `filterCount(skips)` counts what is
+  narrowing a view by the same list (`activeFilters`, `calFilterCount`).
+  A name no filter has throws.
+- **An open view follows the journal** (`viewFollow`, called by
+  `refresh()` when a view is up). The task board, the calendar, the
+  planner and the media view register when they open (`viewShows`, in one
+  of two slots: `pane` for a layout, `ov` for a sheet, since one can be
+  over the other) and are drawn again when the filters' signature (`st.sig`) or the
+  journal's (the row count, the newest id, `st.bodyGen`) has moved since
+  they last drew (`viewDrew`): a push, a sync, a save. The paint waits
+  for the end of the turn, so a view's own write, which paints it right
+  after its `refresh()`, draws it once. Never under a gesture in flight
+  (a drag, a block being named, a tick on the wire, a film playing): the
+  paint is owed until it ends. The board keeps its scroll and its focused
+  row on such a paint, and its own tick's landing draws nothing
+  (`viewKeeps`). The media view redraws from the list it holds; `GET
+  /media` is still read only at its opening.
 - Old links (`#q=…&e=…`, which CalDAV still writes into each reminder's
   `URL`) are read as the query and rewritten in place.
 
@@ -1696,6 +1769,13 @@ reports from the rows it holds, so the view needs no endpoint of its own.
   Views list): the roles, their latest time and the same unread marks, read
   from the same localStorage key; clicking it opens `./crew` in the console
   (`DECK_VIEWS.crew`).
+- **The yeoman's title on write** (`lcars_titler.h`, `ytHtml`,
+  docs/design/titler.md): a server thread on the `/events` counter runs one
+  haiku per untitled entry of 25 words or more and writes the answer as a
+  `crew_yeoman` proposal "Title for #<id>"; the reader and the editor show it
+  by the entry's title with Apply (a PATCH with `if_modified`) and Dismiss.
+  At most 30 runs an hour; `$LCARS_TITLER=0` (or `$LCARS_CHAT=0`) turns it
+  off, thread and `POST /titler/<id>` alike.
 - **The yeoman's proposals** (`yeoHtml`, "the yeoman's proposals"): a
   `crew_yeoman` report's lines end with the change as the captain would say it, and
   four shapes of it - `delete N`, `set kind of N to K`, `set due of N to
@@ -2498,7 +2578,10 @@ Unattended jobs on the VPS that each leave one journal entry a run: the
 ops brief at 06:30, the historian (daily, and the month on the 1st), the
 science officer's weekly numbers, the yeoman's hygiene list, the security
 audit, the librarian's docs-against-code check, the counselor's Sunday
-reading of the week's personal logs, the hourly social drafter (gated: no
+reading of the week's personal logs, the weekly review on Sunday evening
+(docs/design/weekly-review.md: a `crew_review` entry the captain answers in
+place, the one crew report a note is read from, and only `@review`), the
+hourly social drafter (gated: no
 model in an hour with nothing to draft), and, with no model, the
 ship's health, the nightly web suite, the blog post's shares and the hourly social watch. A role is a file, `crew/<role>.md`:
 front matter (schedule, model, the verbs it may run, WebFetch domains,
@@ -2541,7 +2624,9 @@ themselves it writes through `crew.py unit`, as every user unit in
 is set, every `OnCalendar=` gets the zone put after it, and the embeddings unit takes llama.cpp's and the model's paths
 from `LCARS_LLAMA_DIR`/`LCARS_EMBED_GGUF`, ~/.config/lcars/embed.env) starts
 `lcars-crew@<role>.service`, which runs `crew.py run <role>`: Nice 15, idle
-I/O, `MemoryHigh=1G`, `MemoryMax=1500M`. The runner takes a global flock
+I/O, `MemoryHigh=1G`, `MemoryMax=1500M` (a role's `memory_high`/`memory_max`
+become its own `lcars-crew@<role>.service.d/memory.conf`: qa's 3584M/4G,
+the job line's for the same run.sh). The runner takes a global flock
 (one crew run at a time: a run's claude or qa suite wants the cores the
 seated engineer tests on), waits for `min_free_mb` (default 1000, the
 MemoryHigh) of MemAvailable, checks `/health`, then runs `claude -p`

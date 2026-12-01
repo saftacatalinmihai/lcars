@@ -132,6 +132,10 @@ def main():
                 "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
             ctx = browser.new_context(viewport={"width": 1280, "height": 860})
             ctx.add_init_script(FAKE_REC)
+            # the page's connection, this origin: with none it opens Connection
+            # and reads nothing (the test's list never came, from some time
+            # after 18 Oct until 0.423.9)
+            ctx.add_init_script("localStorage.setItem('lcars.cfg', JSON.stringify({base: location.origin, user: 'u', pass: 'p'}))")
             for pat in ("/entries*", "/entries/**", "/stats*", "/tapes/**"):
                 ctx.route(origin + pat, handle)
             page = ctx.new_page()
@@ -164,15 +168,17 @@ def main():
                   "the toggle starts a recognition session")
             check(page.evaluate("() => document.body.dataset.voice") == "on",
                   "the read-out is up")
-            check(page.evaluate('() => $("#vmode").textContent') == "orders · no wake word",
+            # the mode's two facts ([dots]): drawn apart by a .fgap, a comma
+            # between them for the screen reader only, so its text reads so
+            check(page.evaluate('() => $("#vmode").textContent') == "orders, no wake word",
                   "and it opens listening for orders, not dictating")
             page.evaluate("() => window.__say('start dictation', true)")
-            soon(lambda: page.evaluate('() => $("#vmode").textContent') == "dictation · rec")
+            soon(lambda: page.evaluate('() => $("#vmode").textContent') == "dictation, rec")
             # and the tape's first slice is on the server: a tape stopped with
             # nothing streamed is not attached (the 800ms this replaced was
             # buying that time too)
             soon(lambda: any(tapes.values()))
-            check(page.evaluate('() => $("#vmode").textContent') == "dictation · rec",
+            check(page.evaluate('() => $("#vmode").textContent') == "dictation, rec",
                   "a bare \"start dictation\" starts typing, and the tape with it")
 
             page.evaluate("() => window.__say('half a sentence', false)")
@@ -220,7 +226,7 @@ def main():
             check(re.search(r"One more\n\[🎙 dictation \d\d:\d\d\]"
                             r"\(media/2026/09/24/e1200-dictation\.m4a\)\n$", val) is not None,
                   "and links it on the line after the dictated text: " + repr(val[-80:]))
-            check(page.evaluate('() => $("#vmode").textContent') == "orders · no wake word",
+            check(page.evaluate('() => $("#vmode").textContent') == "orders, no wake word",
                   "paused, the read-out says the wake word is optional")
             page.evaluate("() => window.__say('clear the field', true)")
             page.wait_for_timeout(150)

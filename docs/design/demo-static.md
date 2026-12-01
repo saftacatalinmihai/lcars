@@ -150,6 +150,15 @@ every text file it wrote for a tailnet host, the VPS's address, the captain's na
 Anthropic or Mapy key, a login or the engineers' key, and deletes the
 folder if it finds one. The fixture is the reel's made-up journal.
 
+One host is the captain's alone: his blog's media host, in `CSP_IMG`
+since 0.351.0 so his entries draw its pictures inline, carries his name.
+Its line in the csp block ends `// private host`, and the build drops every
+line so marked from `index.html` before the audit (the export does the
+same, open-source.md "The export"): the demo shows none of his entries, so
+it needs no picture from there, and the audit is not loosened for it.
+images.unsplash.com and cdn.logseq.com stay; they are anyone's. A new
+host of the captain's own goes on a line of its own with the same mark.
+
 **Every cached file by its content.** The host (the bucket's,
 behind Cloudflare) caches `.js`, `.css`, fonts and pictures for four hours
 (max-age 14400), HTML and JSON not at all, and nobody of ours can purge

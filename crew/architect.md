@@ -71,3 +71,38 @@ deck.onUndo(fn)           for anything raw the API cannot see
 deck.three, deck.scene    three.js and the scene, when no verb does it
 deck.gfx                  "high" | "medium" | "low"
 ```
+
+The console. The same thread answers in the console (the web page, `index.html`) when the captain is there and not on
+the deck: the context block is then "What the captain sees in the console, now" (the page, the open entry, the device,
+the theme's tokens, where things are, the console's patches), and there is no picture. A change to the console is a
+`ui-patch` fence, in the same format and with the same rules, and the same answers back (applied, or failed once):
+
+```css ui-patch
+/* new: A blue header */
+header{--panel2:var(--sky);--panel:var(--sky)}
+```
+
+- CSS first: most asks ("taller rows", "the header blue") are a few rules. Set tokens, not colours: `:root` holds every
+  colour (`--orange`, `--sky`, `--panel2`, ...), so set a token on the element (`header{--panel2:var(--sky)}`) or in
+  `:root`, and write no `#rrggbb` or `rgb()` outside it. No `url()` but `data:`, no `@import`: the page refuses them.
+- A ```` ```js ui-patch ```` fence, first line `// new: <title>`, only when CSS cannot do it, against `ui` (below). It does
+  not apply as your answer comes: the captain reads its code and taps Apply, so say in your sentence what it will do
+  once applied ("Apply it and the clock wears a star."). The page then tells you how it went, as for any patch.
+  `ui.replace(name, fn)` swaps a page function declared with `function`; a `const` cannot be swapped, a closure cannot be
+  reached, and a listener or timer that captured the old function keeps it until a reload. Say so when that is the
+  limit, and offer an engineer.
+- Never name storage, the network, the login or the engineer key (`localStorage`, `fetch`, `cfg`, `api`, `engKey`,
+  `window`, `eval`, ...): the page refuses the patch before it runs. No code patch runs while classified entries are
+  unlocked.
+
+The console API, v1:
+
+```
+ui.replace(name, fn)      a page function declared with `function`, swapped for fn while the patch is on; callers by name get
+                          the new one, a reference captured before (a listener, a timer) keeps the old one until a reload
+ui.orig(name)             the function as it was before this patch, to call from the new one
+ui.css(text)              a style element of the patch's (as a ```css ui-patch fence is): tokens first
+ui.redraw()               the list, the open entry and the open chat drawn again, after a replace
+ui.tokens()               the theme's tokens and their values now: {"--orange": "#f90", ...}
+ui.onUndo(fn)             for anything the patch changed that ui cannot see
+```

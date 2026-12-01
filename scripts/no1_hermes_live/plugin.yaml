@@ -1,0 +1,8 @@
+name: lcars-live
+version: 1.0.0
+description: "LCARS: Number One's reply as it streams, written beside the session's mirror for the console's voice (docs/design/voice-live-narration.md, section 11)."
+author: LCARS
+provides_hooks:
+  - pre_llm_call
+  - on_stream_delta
+  - on_stream_end

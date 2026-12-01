@@ -65,6 +65,19 @@
 // A role's name (the words a feature says for it), with the NUL
 #define KIND_NAME_MAX 64
 
+// The routine role's kind (docs/design/routines.md 4.1): an entry the crew's
+// runner runs on a clock with write power and no tap, so only the pages may
+// write one (lcars_http.h, IsPatchKind) and no limited login has it among
+// the captain's kinds (lcars_logins.h). It is a role, so the page and the
+// scripts ask kindOf("routine") as for any other, but its kind is FIXED: the
+// mapping is the `settings` entry titled `kinds`, which the owner's login
+// writes with no X-LCARS-Client (lcars-cli, so any chat agent), and a
+// routine kind it could re-point at a kind of its choosing ("journal") is a
+// routine it could write - the gate's whole point gone. KindValueOK refuses
+// any other kind for it, so PUT /kinds/roles answers 400 and a hand-edited
+// entry's value is an `error` and the default.
+#define ROUTINE_KIND "routine"
+
 typedef struct KindRole {
   const char *role; // the slug features name
   const char *def;  // the kind a new journal uses
@@ -101,10 +114,20 @@ static const KindRole g_kind_roles[] = {
     {"project", "project", "projects: the linker", false},
     {"meeting", "meeting", "meetings: the linker, the crew's prose", false},
     {"template", "template", "templates: the template picker", false},
+    {"recipe", "recipe", "recipes: saved prompts, run with / in the chat",
+     false},
+    {"vars", "vars", "variables: the globals' entries, {=name} in any entry",
+     false},
+    {"plan", "plan", "the planner's new blocks", false},
     {"logseq_journal", "logseq_journal", "the Logseq import's journal days",
      false},
     {"imported", "logseq_journal",
      "kinds only an import writes: frozen for the crew", true},
+    // ROUTINE_KIND, spelled out: test_crew.py reads this table as text
+    {"routine", "routine",
+     "routines: the crew's scheduled checks, saved by the pages only "
+     "(fixed)",
+     false},
 };
 #define KIND_ROLE_COUNT (sizeof(g_kind_roles) / sizeof(g_kind_roles[0]))
 
@@ -134,13 +157,13 @@ static const KindRole *KindRoleNamed(const char *role) {
 
 // `kind` is the app's own (docs/design/kinds.md 2.3): the settings that
 // hold this mapping, the deck's, and every limited login's namespace -
-// <o>_* and task_<o>[_*] for the three owners, whether or not the login is
+// <o>_* and task_<o>[_*] for the four owners, whether or not the login is
 // configured on this box (it may be tomorrow, and find its kinds taken).
 static bool KindIsAppOwn(const char *kind) {
   assert(kind != NULL);
   static const char *const fixed[] = {KINDS_ENTRY_KIND, "space",
                                       "holo_program"};
-  static const char *const owners[] = {"crew", "no1", "steward"};
+  static const char *const owners[] = {"crew", "no1", "steward", "mcp"};
   for (size_t i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++) {
     if (strcmp(kind, fixed[i]) == 0) {
       return true;
@@ -165,7 +188,7 @@ static bool KindIsAppOwn(const char *kind) {
 // whatever the mapping makes it.
 static bool KindIsLoginTask(const char *task, const char *kind, size_t len) {
   assert(task != NULL && kind != NULL);
-  static const char *const owners[] = {"crew", "no1", "steward"};
+  static const char *const owners[] = {"crew", "no1", "steward", "mcp"};
   size_t t = strlen(task);
   if (len <= t || strncmp(kind, task, t) != 0 || kind[t] != '_') {
     return false;
@@ -212,6 +235,11 @@ static bool KindValueOK(const KindRole *r, const char *v, char *why,
                         size_t why_size) {
   assert(r != NULL && v != NULL);
   size_t total = strlen(v);
+  if (strcmp(r->def, ROUTINE_KIND) == 0 && strcmp(v, ROUTINE_KIND) != 0) {
+    snprintf(why, why_size, "the routine role's kind is fixed: %s",
+             ROUTINE_KIND);
+    return false;
+  }
   if (total >= (r->list ? KIND_LIST_MAX : KIND_MAX)) {
     snprintf(why, why_size, "too long");
     return false;

@@ -1,6 +1,6 @@
 /* ===== a DOM small enough to fit in QuickJS, big enough to boot the app ===== */
 "use strict";
-var TEST = { confirmAnswer: true, mobile: false, hashFirst: false,
+var TEST = { confirmAnswer: true, mobile: false, hashFirst: false, mqFns: [],
             log: [], fetches: [], asserts: 0, fails: [] };
 
 var VOID = { area:1, base:1, br:1, col:1, embed:1, hr:1, img:1, input:1, link:1,
@@ -236,6 +236,14 @@ El.prototype.insertBefore = function (n, ref) {
   return n;
 };
 El.prototype.prepend = function (n) { this.insertBefore(n, this.childNodes[0] || null); };
+// a pinned engineer's mark goes in first in the thread's title (engPinMark)
+El.prototype.insertAdjacentHTML = function (pos, html) {
+  var tmp = document.createElement("div"), p = this.parentNode;
+  tmp.innerHTML = html;
+  var into = /^(afterbegin|beforeend)$/.test(pos) ? this : p, sib = this.parentNode ? p.childNodes[p.childNodes.indexOf(this) + 1] : null;
+  var ref = pos === "afterbegin" ? this.childNodes[0] : pos === "beforebegin" ? this : pos === "afterend" ? sib : null;
+  tmp.childNodes.slice().forEach(function (k) { into.insertBefore(k, ref || null); });
+};
 El.prototype.after = function (n) {
   var p = this.parentNode;
   if (!p) return;
@@ -636,8 +644,29 @@ var window = {
   _on: {},
   addEventListener: function (t, fn) { (this._on[t] = this._on[t] || []).push(fn); },
   isSecureContext: false,
-  // the chat dock asks for a desk (min-width:900px, a fine pointer): TEST.desk
-  matchMedia: function (q) { return { matches: /max-width:820px/.test(q) ? TEST.mobile : /hover:none/.test(q) ? !!TEST.touch : /min-width:900px/.test(q) ? !!TEST.desk : false }; },
+  // The page's ladder (LAD_Q) by its words: the phone's (max-width:599px) is
+  // TEST.mobile, the tablet's (min-height:421px) TEST.tablet, the desk's
+  // (min-width:1100px) neither; two panes (min-width:600px) any but the
+  // phone; the short phone on its side TEST.short; a finger (pointer:coarse)
+  // TEST.coarse, or the phone's and the tablet's when unset; a
+  // desk with a fine pointer TEST.desk. Live, as a MediaQueryList
+  // is: matches is read when asked, and the change listeners are kept
+  // (TEST.mqFire runs them).
+  matchMedia: function (q) {
+    var at = function () {
+      if (/pointer:\s*fine/.test(q)) return !!TEST.desk;
+      if (/orientation:landscape/.test(q)) return !!TEST.short;
+      if (/max-width:599px/.test(q)) return !!TEST.mobile;
+      if (/min-height:421px/.test(q)) return !TEST.mobile && !!TEST.tablet;
+      if (/min-width:1100px/.test(q)) return !TEST.mobile && !TEST.tablet;
+      if (/min-width:600px/.test(q)) return !TEST.mobile;
+      if (/pointer:\s*coarse/.test(q)) return TEST.coarse == null ? !!TEST.mobile || !!TEST.tablet : !!TEST.coarse;
+      if (/hover:none/.test(q)) return !!TEST.touch;
+      return false;
+    };
+    return { media: q, get matches() { return at(); },
+             addEventListener: function (t, fn) { if (t === "change") TEST.mqFns.push(fn); } };
+  },
 };
 var navigator = { clipboard: null };
 var location = { protocol: "http:", origin: "http://127.0.0.1:8099", host: "127.0.0.1:8099",

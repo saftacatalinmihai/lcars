@@ -16,7 +16,14 @@ server over an empty database on raw sockets and checks:
   3. every slot mid-request: a new connection is a 503, and the log says
      so in one line with a count - and a second refusal straight after
      writes no second line (rate limited);
-  4. once those let go, the server answers again.
+  4. once those let go, the server answers again;
+  5. the listen backlog (HTTP_LISTEN_BACKLOG, 128) is over the cap: `ss`
+     reads it off the listening socket, and a burst of CAP connections
+     made while the server is stopped (SIGSTOP: nothing accepted, all of
+     them in the kernel's queue) is answered in full within a second of
+     it going on. Over a backlog of 10, as before, the rest wait out a
+     dropped handshake's retransmit (1s and up) - what a report page of
+     ~30 pictures did on 2026-10-30 ("Possible SYN flooding").
 
     python3 test/conncap.py            # builds the server first (~30s)
     LCARS_TEST_BIN=/path/to/lcars python3 test/conncap.py
@@ -26,7 +33,9 @@ Nothing here touches the journal or a running server.
 import os
 import pathlib
 import shutil
+import signal
 import socket
+import subprocess
 import sys
 import time
 import killclean  # its scratch goes when the run is killed
@@ -37,6 +46,7 @@ from metrics import Server  # noqa: E402
 from framing import AUTH  # noqa: E402
 
 CAP = 64  # HTTP_MAX_CONCURRENT_CONNECTIONS in lcars_http.h
+BACKLOG = 128  # HTTP_LISTEN_BACKLOG
 
 fails = []
 checks = [0]
@@ -119,6 +129,57 @@ def refusal_lines(log):
     return [l for l in log.read_text().splitlines() if "HTTP: refused" in l]
 
 
+def listen_backlog(port):
+    """A listening socket's backlog, which `ss` shows as its Send-Q; None
+    with no ss."""
+    if not shutil.which("ss"):
+        return None
+    out = subprocess.run(["ss", "-Hltn", f"sport = :{port}"], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 3 and f[0] == "LISTEN":
+            return int(f[2])
+    return None
+
+
+def burst(port, n):
+    """n connections at once while the server accepts none (stopped), each
+    one request; how many were answered 200, and how long after the server
+    went on the last answer took."""
+    close = GET.replace(b"keep-alive", b"close")
+    socks = []
+    os.kill(pid[0], signal.SIGSTOP)
+    try:
+        for _ in range(n):
+            c = socket.socket()
+            c.setblocking(False)
+            c.connect_ex(("127.0.0.1", port))
+            socks.append(c)
+        time.sleep(0.3)  # every handshake the kernel will take is done
+        for c in socks:
+            c.setblocking(True)
+            c.settimeout(10)
+            try:
+                c.sendall(close)
+            except OSError:
+                pass
+    finally:
+        os.kill(pid[0], signal.SIGCONT)
+    t0 = time.monotonic()
+    ok = 0
+    for c in socks:
+        try:
+            st, _ = read_response(c)
+        except OSError:
+            st = None
+        ok += st == 200
+        c.close()
+    return ok, time.monotonic() - t0
+
+
+pid = [0]
+
+
 def drain(socks):
     for s in socks:
         s.close()
@@ -131,6 +192,7 @@ def main():
         binary = tmp / "lcars"
         build(binary)
     s = Server(binary, tmp)
+    pid[0] = s.proc.pid  # stdbuf execs the server: the same process
     log = tmp / "server.log"
     try:
         print("1. every slot an idle keep-alive")
@@ -180,6 +242,18 @@ def main():
         st = fresh_request(s.port)
         check(st == 200, f"the server answers once they let go ({st})")
         check(s.proc.poll() is None, "the server is still up")
+
+        print("5. a burst of connections")
+        b = listen_backlog(s.port)
+        if b is None:
+            print("  skip the backlog's size: no ss")
+        else:
+            check(b == BACKLOG, f"the listen backlog is {BACKLOG}, over the cap of {CAP} ({b})")
+        ok, took = burst(s.port, CAP)
+        check(ok == CAP and took < 1.0,
+              f"{CAP} connections made at once while nothing is accepted: all answered, "
+              f"within a second ({ok} in {took:.2f}s)")
+        check(fresh_request(s.port) == 200 and s.proc.poll() is None, "and the server answers after")
     finally:
         s.stop()
     if fails:

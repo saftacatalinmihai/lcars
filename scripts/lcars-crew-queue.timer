@@ -1,0 +1,10 @@
+# Every five minutes; see lcars-crew-queue.service. Installed by `crew.py install`.
+[Unit]
+Description=LCARS crew: catch-up queue, every five minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

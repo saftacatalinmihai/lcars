@@ -344,7 +344,7 @@ def top(page, srv, ids, phone):
     # of kind chips offering the same choice again under it
     page.evaluate("newEntry()")
     page.wait_for_timeout(100)
-    kc = page.evaluate("""() => [[...document.querySelectorAll('#editpane .kc')].filter(c => !c.closest('#esug')).length,
+    kc = page.evaluate("""() => [[...document.querySelectorAll('#editpane .kc')].filter(c => !c.closest('#esug') && c.id !== 'edtagadd' && !c.classList.contains('tgx')).length,
       !!document.querySelector('#edkind') && document.querySelector('#edkind').offsetParent !== null]""")
     check(kc == [0, True], f"{tag}: a new entry's one kind control is the chip  (row chips, chip shown: {kc})")
     ctop = page.evaluate("document.querySelector('#content').getBoundingClientRect().top")
@@ -433,6 +433,26 @@ def drafts(page, srv, dialogs, phone):
         page.wait_for_timeout(500)
         check(len(rows_with(srv, text)) == 1, f"{tag}: nor by leaving it untouched")
         check("not kept" in page.inner_text("#toast"), f"{tag}: the toast says it was not kept  ({page.inner_text('#toast')!r})")
+    # a template with inputs (variables.md 7): the sheet's Fill is a draft
+    # under the same rule as a copy - nothing written until an edit or Save
+    filled = f"{tag} filled 7.5 from the sheet"
+    page.evaluate("""(filled) => { const t = { id: 999123, kind: kindOf('template'), title: 'Sheet test', deleted: 0,
+      content: 'kind:: note\\ninput:: n number \\"N\\"\\n\\n' + filled.replace('7.5', '{=n}'), value_int: 0, value_float: 0,
+      done_bool: 0, created_at_utc: '2026-01-01 09:00:00', last_modified_at_utc: '' };
+      t.content_length = t.content.length; st.all.unshift(t); st.byId.set(t.id, t); useTemplate(t); }""", filled)
+    page.wait_for_selector("#tplIn0", timeout=3000)
+    page.fill("#tplIn0", "7.5")
+    page.click("#tplOk")
+    page.wait_for_function("st.isNew", timeout=3000)
+    body = page.evaluate("$('#content').value")
+    check(body == filled, f"{tag}: a template's Fill opens its draft  ({body!r})")
+    page.wait_for_timeout(3600)
+    check(not rows_with(srv, filled), f"{tag}: a filled template is not written by a pause")
+    check(page.text_content(chip).strip() == "● Save new", f"{tag}: its chip asks for the Save  ({page.inner_text(chip)!r})")
+    page.evaluate("closeEditor()")
+    page.wait_for_timeout(500)
+    check(not rows_with(srv, filled), f"{tag}: nor by leaving it untouched")
+    page.evaluate("st.all = st.all.filter(e => e.id !== 999123); st.byId.delete(999123)")
     page.wait_for_timeout(200)
 
 
@@ -590,7 +610,7 @@ def run(p, srv, ids):
         page.wait_for_timeout(300)
         sh = shown_hidden(page)
         check(not sh, f"phone, {v} open: nothing hidden is shown  (got {sh})")
-        page.evaluate("closeOv()")
+        page.evaluate("closeOv(); showAs('list', { quiet: true })")
     page.evaluate("setClean(); closeEditor()")
     # the box is taller than the room an iPhone's keyboard leaves (at most
     # ~64% of the screen in portrait): WebKit centres a focused field that
@@ -657,20 +677,7 @@ def run(p, srv, ids):
     check(not small, f"rule:deskread: the desk's filters column has no text under --fs-meta  ({small})")
     check(fs["head"] == 0, f"rule:deskread: the head shows no kind badge or date cut short ({fs['head']} shown)")
     # rule:one-control: Dictate capped on a desk (the critic: 612px at 1440,
-    # 1092 at 1920, louder than New), and ⋯ reachable with the chat dock's
-    # list open over the lower right (the dock gives way to the bar)
-    def dock_over_bar(pg, tag):
-        pg.evaluate(f"select({ids['log']}); setRead(true)")
-        pg.evaluate("dockExpand(false)")
-        pg.wait_for_timeout(300)
-        r = pg.evaluate("""() => { const m = document.querySelector('#bEdMore').getBoundingClientRect();
-          const e = document.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2);
-          const l = document.querySelector('#dock .dklist');
-          return { hit: !!(e && e.closest('#bEdMore')), by: e ? e.outerHTML.slice(0, 60) : null,
-                   list: !!(l && l.getBoundingClientRect().height > 0) }; }""")
-        check(r["list"] and r["hit"], f"desktop {tag}: the dock's list open, ⋯ is not under it  ({r})")
-        pg.evaluate("dockCollapse(); closeEditor()")
-    dock_over_bar(page, "1280")
+    # 1092 at 1920, louder than New)
     pg2, errs2, _ = open_page(1440, 900, False)
     pg2.evaluate(f"select({ids['log']}); setRead(true)")
     pg2.wait_for_timeout(200)
@@ -679,7 +686,6 @@ def run(p, srv, ids):
     pg2.evaluate("closeEditor()")
     pg2.context.close()
     pg3, errs3, _ = open_page(1920, 1080, False)
-    dock_over_bar(pg3, "1920")
     check(not errs2 and not errs3, f"desktop 1440 and 1920: no page errors  ({(errs2 + errs3)[:3]})")
     pg3.context.close()
     check(not shown_hidden(page), "desktop: nothing hidden is shown")

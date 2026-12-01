@@ -241,6 +241,55 @@ def lamp(name, h, shade_r, floor):
 GEN_BUDGETS = {"quarters_sofa": 3000, "quarters_bed": 3000}
 
 
+def pull_fabric(ob, toward="cabin_fabric"):
+    """Pull the generated sofa's base colour to the cabins' taupe, as
+    bridge.py's pull_leather does the chairs' leather: Tripo's weave came out
+    a shade greyer and darker than `cabin_fabric`, the armchairs' beside it
+    (its texels' mean in linear light: saturation 0.49 and value 0.18 to the
+    taupe's 0.62 and 0.25). A Hue/Saturation node before Base Color, which
+    the bake carries into the atlas, set from the means of the coloured
+    texels (the fabric: 98% of the texture; the legs' near-black is left
+    out of the means, and a node's hue turn and gains barely move it)."""
+    import colorsys
+
+    import numpy as np
+    def lin(c):
+        return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    hexv = C.PALETTE[toward][0]
+    t = lin(np.array([(hexv >> 16) & 255, (hexv >> 8) & 255, hexv & 255], np.float64) / 255)
+    th, ts, tv = colorsys.rgb_to_hsv(*t)
+    for slot in ob.material_slots:
+        m = slot.material
+        bsdf = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None) if m and m.use_nodes else None
+        if not bsdf or not bsdf.inputs["Base Color"].is_linked:
+            continue
+        link = bsdf.inputs["Base Color"].links[0]
+        tex = link.from_node
+        if tex.type != "TEX_IMAGE" or not tex.image:
+            continue
+        px = np.empty(len(tex.image.pixels), np.float32)
+        tex.image.pixels.foreach_get(px)
+        rgb = lin(px.reshape(-1, 4)[:, :3].astype(np.float64))
+        mx, mn = rgb.max(1), rgb.min(1)
+        d = np.maximum(mx - mn, 1e-6)
+        r, g, b = rgb[:, 0], rgb[:, 1], rgb[:, 2]
+        h = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) / 6
+        sat = (mx - mn) / np.maximum(mx, 1e-6)
+        cloth = (sat > 0.2) & (mx > 0.01)
+        if cloth.sum() < 1000:
+            continue
+        a = h[cloth] * 2 * math.pi
+        mh = math.atan2(float(np.sin(a).mean()), float(np.cos(a).mean())) / (2 * math.pi) % 1
+        ms, mv = float(sat[cloth].mean()), float(mx[cloth].mean())
+        hs = m.node_tree.nodes.new("ShaderNodeHueSaturation")
+        hs.inputs["Hue"].default_value = 0.5 + ((th - mh + 0.5) % 1 - 0.5)
+        hs.inputs["Saturation"].default_value = min(1.5, max(0.5, ts / ms))
+        hs.inputs["Value"].default_value = min(1.5, max(0.5, tv / mv))
+        m.node_tree.links.new(link.from_socket, hs.inputs["Color"])
+        m.node_tree.links.new(hs.outputs["Color"], bsdf.inputs["Base Color"])
+        print(f"[deck-models] quarters/{ob.name}: fabric hue {mh:.3f} -> {th:.3f}, saturation {ms:.2f} x{hs.inputs['Saturation'].default_value:.2f}, value {mv:.3f} x{hs.inputs['Value'].default_value:.2f}")
+
+
 def generated(src):
     """{prop: low}, {low: original} and the licence files of the props in
     build.sh's folder, as bridge.py's chairs; the narrow bed, when the double
@@ -249,6 +298,8 @@ def generated(src):
     lic = C.pack_licences(src)
     lows, sources = C.import_pack(src, "quarters", budgets=GEN_BUDGETS)
     got = {lo.name: lo for lo in lows}
+    if "quarters_sofa" in got:
+        pull_fabric(sources[got["quarters_sofa"]])
     if "quarters_bed" in got:
         lo, hi = got["quarters_bed"], sources[got["quarters_bed"]]
         nlo, nhi = lo.copy(), hi.copy()

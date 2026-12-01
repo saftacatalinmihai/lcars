@@ -107,7 +107,7 @@ Heavy, always through `engineer.py job`: `lcars-ui/test/run.sh` (full or
 `PERF=0`, and `--changed` when it picks QuickJS, keyboard, screens or perf),
 `perf.py`, `buttons.py`, `qa_chat.py`, `keyboard.py` and its shards,
 `dates.sh`, `architect.py`, `deckvoice.py`, `editor.py`, `classified.py`,
-`deckshots.py`, `deckmem.py`, `shots.py`, `scripts/deck-models/build.sh` (the rooms),
+`deckshots.py`, `deckmem.py`, `deckduo.py`, `duo.py`, `shots.py`, `scripts/deck-models/build.sh` (the rooms),
 `make lcars-release`, `make lcars-one`, `make lcars-embed`. (`back.py` was
 on the order's list; at 21 s it is light by its own measure.)
 
@@ -280,7 +280,7 @@ check: watch `engineer.py jobs` and the log.
 **The classifier** (`heavy_command`, not wired): heavy = a part running
 `run.sh` (not `--changed`), `perf.py`, `buttons.py`, `qa_chat.py`,
 `keyboard.py`, `dates.sh`, `architect.py`, `deckvoice.py`, `editor.py`,
-`classified.py`, `deckshots.py`, `deckmem.py`, `shots.py`, `deck-models/build.sh`, or
+`classified.py`, `deckshots.py`, `deckmem.py`, `deckduo.py`, `duo.py`, `shots.py`, `deck-models/build.sh`, or
 `make lcars-release|lcars-one|lcars-embed|lcars-static`; never a command
 that runs `engineer.py`. The deny text, `HEAVY_DENY.format(what, eng,
 name)`: "{what} is a heavy command: run it as `{eng} job {name} -- <the
@@ -842,6 +842,41 @@ run.sh takes ~2.9-3.0 GB of the box, against the 1.8 GB its class said.
   own, if the line ever waits on them, wants a measurement first.
 
 
+## As built: the nightly QA's own bounds (2026-11-23)
+
+The nightly (crew/qa.md, `lcars-crew@qa.service`, `crew.py run_qa`: the
+same `PERF=0 KB=0` run.sh in a `git archive` copy on /tmp against the
+newest hourly backup) is not a job of the line: it takes `cores.lock`
+exclusive (`heavy: true`) but ran under the crew template's
+`MemoryHigh=1G`/`MemoryMax=1500M`, sized when it peaked at 540 MB (10-14).
+From 11-12 it timed out at 1200 s every night, its unit's accounting "1G
+memory peak, 580-630M memory swap peak" and 6-8 minutes of CPU over 20 of
+wall. Measured on 11-23 through the job line, one run at a time, run_qa as
+the timer runs it (posting nothing) in a transient user unit with the
+template's Nice=15, CPUWeight=20, IOSchedulingClass=idle:
+
+| bounds | wall | memory.peak | swap.peak | memory.events high / max / oom | box swap used before |
+|---|---:|---:|---:|---|---:|
+| 1G / 1500M | 279 s, pass | 1085 MB | 661 MB | 21957 / 0 / 0 | 346 of 975 MB |
+| 3584M / 4G | 186 s, pass | 1955 MB | 0 | 0 / 0 / 0 | 346 of 975 MB |
+
+Under 1G the run is held at MemoryHigh for its whole length, and with
+the others' 346 MB its 661 MB fill the box's swap; at the quiet hour this
+was measured it still ended, half again as slow, where at 01:40 it did
+not. The night's own load (its swap-in at the idle I/O class behind the
+others' I/O) was not reproduced; the 4G run needs none of it. So qa
+declares `memory_high: 3584M`, `memory_max: 4G` (the `parallel` class's
+units for the same run.sh) and `min_free_mb: 3584`, and `crew.py install`
+writes them as `lcars-crew@qa.service.d/memory.conf`; every other role
+keeps the template's. The timeout stays 1200 s (186 s measured).
+
+A second cause hid under the timeouts: the openAlert frame check
+(0.423.4, 11-20) threw on a journal with exactly one overdue task, which
+openAlert opens instead of drawing a sheet of one row. The 11-23 hourly
+backup had one; a journal with none or several passes, so it hangs on the
+open tasks and the clock, not on the nightly's copy (no .git, /tmp). The
+check now gives the sheet a second reason (a save under way).
+
 ## As built: the watchdog, and inline jobs that outlive the turn (2026-10-25)
 
 **What happened.** Mendez ran `dates.sh` on the synthetic journal inline
@@ -959,6 +994,18 @@ minutes from reap, and from housekeeping's sweep):
   process holds it and no job names it. Its `scratchpad/` stays, with
   `MOVED.txt` saying where the files went, for the engineer when
   resumed; a scratchpad holding only that note is not taken again.
+- a big one does not wait (2026-11-05: a 585MB scratch Hermes install
+  in an idle engineer's scratchpad, swap at 95%): a session of
+  `SCRATCH_BIG_MB` (200) or more goes once untouched for `SCRATCH_BIG_H`
+  (2) hours, ended or current, by every other rule here. A process
+  holds a session by its binary and its mapped files too (`/proc/<pid>/exe`,
+  `maps`), since a venv's libraries are in neither its command line nor
+  its open files.
+- short of room, the wait is short for less: housekeeping's run, with
+  swap over `SWAP_HIGH_PCT` or /tmp over `TMP_USED_HIGH_MB`, asks again
+  at `SCRATCH_PRESSED_MB` (100) before it measures (`relieve`), and
+  alarms only on what is still over. The entry and the log say what it
+  took; a notice still due says so too.
 - Number One's sessions, current and past, are never taken (it is
   always on); nor a project a claude with no session record runs in, nor
   anything when the state or the seat cannot be read.
@@ -978,3 +1025,51 @@ tmpfs, 381 files (38MB) moved to their research folders; number-one,
 mendez-c35 and zimmerman-c39 kept. `/tmp/claude-1000` 738MB to 119MB,
 /tmp 741MB to 123MB, swap 772MB to 160MB of 975.
 
+## Pinned engineers (the captain's order of 2026-11-07)
+
+Every engineer runs with `--remote-control <session name>`, so the Claude
+app's Code tab lists them, but only while the process lives, and the seat
+and reap stop anyone idle. A pin keeps one running, for the captain to talk
+to from the app. It lives in `<name>.json` as `pinned: <unix time>`: engineer.py's
+own record, no schema, no journal entry; a pin or an unpin is a line in the
+seat's log.
+
+A pinned engineer **works outside the seat** (the captain's word of the same
+day, over the first plan, where they gave it up when idle and an order
+waited its turn): nobody in its line waits on them, they wait on nobody, and
+only a heavy job queues, in the job line.
+
+- **Reap** (`cmd_reap`) keeps them, past `IDLE_MINUTES`.
+- **`seat_strays`** skips them: never closed, never adopted, idle or at work.
+- **`seat.step(s, facts, now, pinned)`**: the only change there, at its top.
+  One pinned leaves the line, and the seat, at work or not, with no action:
+  the rest of `step` never meets them, so nothing else in it needed to know.
+  A relief cannot reach them either.
+- **`say`** types to them at once, as to anyone running. A message to one
+  off, a job's result, a DM: all go through the inbox and `want` as ever;
+  the next move drops them from the line, and `pins_deliver` hands an idle one
+  their inbox.
+- **`pins_wake`**, from every `seat_move` and from reap, starts anyone pinned
+  and found off (a crash, a box restart, a bare relaunch), through `pin-wake`,
+  detached, each once per `PIN_RETRY`: `seat-start`, its memory check included,
+  then the inbox. A failure is a line in the seat's log, and tried again.
+- **`cmd_job`**: `job_submit(seatless=True)` for one pinned, who need not
+  hold the seat. Inline when the job line is empty, whoever wants the seat
+  (a yield would pass nothing); else queued, held until their turn ends
+  (`job_next` reads them idle). So the cores stay one heavy run's; a light
+  build (`make check`, a quick test) runs beside the holder's, and that is
+  what a pin costs the seated one.
+
+What ends it: `unpin` (the next seat move closes one idle, and seats one at
+work if the seat is free; reap applies as ever), `stop` and `dismiss`, which
+clear the pin first and say so in their answer (a stop that left it would be
+undone by the next move). Pinning one off starts them; pinning one dismissed
+undoes it. Number One is always on, and refused.
+
+The app's name is `session_name` (`remote_name` in `list` and `poll`), which
+a retitle moves; "" for a harness the app does not list: agy's own
+`--remote-control` takes no name and is Antigravity's, Hermes has none.
+
+The one left open, in TODO.md: a turn begun in the app has no `turn_set`, so
+its last message goes where the last order's did; after Number One's, that
+is typed to Number One.

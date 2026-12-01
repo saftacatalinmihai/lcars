@@ -44,6 +44,15 @@ How the seat moves:
   their undelivered messages cancelled, kept for `restore`, the undo).
   Checked against the line as the editor read it (`Changed`: a 409), and
   only the line: never the one seated, never a turn.
+- A pair hold (docs/design/code-pairing.md 2.5): the captain working with
+  an engineer in the Code view. Each Ask, Change, Suggest or Approve renews
+  it (`pair_renew`, 10 minutes on, an hour from the first at most), and while
+  it holds a turn's end, a yield's too, does not hand the seat on: the
+  conversation is not broken up by the line. Only an idle holder's seat is
+  held. A question left on screen, a stuck holder and the captain's own
+  seat-relieve all go as ever, and Queue can end it (`pair_end`). A hold
+  run out with others waiting cannot be renewed until the seat has passed,
+  so the line is served after an hour whatever is asked.
 - Beside the seat, the job line (docs/design/job-queue.md): a heavy job
   submitted by the one seated runs outside any session, one at a time; the
   submitter yields, and its result queues them at the head of the line.
@@ -88,6 +97,8 @@ import rooms as R  # noqa: E402 - the crew messages' header and rows (rooms.md)
 SEAT_KIND = "crew_seat"
 INBOX_KIND = "crew_inbox"
 SLICE = int(os.environ.get("LCARS_SEAT_SLICE_MIN") or 30) * 60
+PAIR_TURN = 10 * 60  # a pair hold: this long from each Ask or Change
+PAIR_CAP = 60 * 60  # and this long from the first, at most
 LOG_MAX = 20
 CREW_PREFIX = "crew:"
 # who queues the ship's notes (a deploy finished or failed, a rollback): the
@@ -114,7 +125,7 @@ REMOVED_MAX = 10
 
 def empty():
     return {"holder": None, "queue": [], "waiting": {}, "preempt": None, "note": "", "log": [], "removed": [],
-            "jobs": jobs_empty()}
+            "pair": None, "jobs": jobs_empty()}
 
 
 def is_crew(name):
@@ -261,6 +272,11 @@ def turn_ended(s, name, now):
     h["idle"] = int(now)
     job_release(s, name)
     turn = h.pop("turn", None)
+    if h.get("yielded") and pair_on(s, now):
+        # the hold keeps them: the yield is spent, or the next turn, a
+        # follow-up to the report, would end as done whatever it ended on
+        h.pop("yielded")
+        return
     if h.get("yielded"):
         return
     if turn == SHIP:
@@ -281,7 +297,49 @@ def yielded(s, name, to, now):
         want(s, to, "handover", now)
 
 
-def step(s, facts, now):
+def pair_on(s, now):
+    """The one seated is held: their turn's end does not hand the seat on."""
+    p, h = s.get("pair"), s.get("holder")
+    return bool(p and h and p.get("start") and p["name"] == h["name"] and now < p["until"])
+
+
+def pair_renew(s, name, now):
+    """The captain's Ask or Change to `name`. Seated: the hold starts, or runs
+    on to PAIR_TURN from now within PAIR_CAP of its start. Not seated: it is
+    marked, to start when the seat comes to them (no `start`, and `until`
+    only so a message taken out of the line leaves no mark for ever).
+    Refused, False: another engineer holds the seat by one, or the hold ran
+    out with others waiting, whose turn it is. True otherwise."""
+    p, h = s.get("pair"), s.get("holder")
+    # a hold's mark, live or run out, is the seated one's: another's Ask must
+    # not write over the mark that stops a second hour
+    if p and p["name"] != name and p.get("start"):
+        return False
+    if not (h and h["name"] == name):
+        s["pair"] = {"name": name, "until": int(now + PAIR_CAP)}
+        return True
+    if p and p["name"] == name and p.get("start"):
+        if now < p["until"]:
+            p["until"] = int(min(now + PAIR_TURN, p["start"] + PAIR_CAP))
+            return True
+        if s["queue"]:
+            return False
+    s["pair"] = {"name": name, "start": int(now), "until": int(now + PAIR_TURN)}
+    log(s, now, f"{name} held for pairing")
+    return True
+
+
+def pair_end(s, name, now):
+    """Queue's End hold: the seat is free to pass at the next move."""
+    p = s.get("pair")
+    if not p or p["name"] != name or (p.get("start") and not pair_on(s, now)):
+        return False  # a hold run out is over; its mark stays till the seat passes
+    s["pair"] = None
+    log(s, now, f"{name}'s pair hold ended by the captain")
+    return True
+
+
+def step(s, facts, now, pinned=()):
     """One move: (the new state, the actions to carry out). `facts` maps a
     name to "working", "blocked", "idle" or "off" for an engineer, "alive" or
     "off" for a scheduled role; a name it lacks is off. "stuck" is an
@@ -290,14 +348,30 @@ def step(s, facts, now):
     ("stop", name) - their turn is over, close them; ("relieve", name, why) -
     interrupt a turn, then close them; ("start", name) - start an engineer
     and hand them their inbox; ("grant", name) - a waiting scheduled role
-    may run. Pure: the caller does the doing."""
+    may run. `pinned`: the engineers the captain keeps running (engineer.py's
+    pin), who work outside the seat: never in the line, never seated, never
+    stopped. Pure: the caller does the doing."""
     s = copy.deepcopy(s)
     acts = []
+    # a waiting mark is the seated one's only (turn_ended sets it for the
+    # holder): one naming anyone else is stale - left by a holder who went
+    # off or was stood down before the paths below dropped it - and would
+    # show the Queue view a stuck engineer who is not. It decides nothing.
+    h = s.get("holder")
+    for k in [k for k in s["waiting"] if not (h and h["name"] == k)]:
+        s["waiting"].pop(k)
     # scheduled roles that stopped waiting (killed, timed out) leave the queue
     for e in list(s["queue"]):
         if is_crew(e["name"]) and facts.get(e["name"], "off") == "off":
             drop(s, e["name"], now, "gave up waiting")
+        elif e["name"] in pinned:
+            drop(s, e["name"], now, "left the line: pinned, outside the seat")
     h = s.get("holder")
+    if h and h["name"] in pinned:
+        # at work or not: they carry on outside it, and nobody waits on them
+        log(s, now, f"{h['name']} left the seat: pinned, outside it")
+        s["waiting"].pop(h["name"], None)
+        s["holder"] = h = None
     if h and facts.get(h["name"]) in ("working", "stuck"):
         # at it again (a message, the captain in the Claude app): not idle,
         # not waiting on anyone
@@ -311,17 +385,28 @@ def step(s, facts, now):
         h.pop("blocked", None)
     if h and facts.get(h["name"], "off") == "off":
         log(s, now, f"{h['name']} left the seat")
+        s["waiting"].pop(h["name"], None)
         s["holder"] = h = None
-    if h and h.get("yielded") and not is_crew(h["name"]) and facts.get(h["name"]) == "idle":
+    if h and h.get("yielded") and not is_crew(h["name"]) and facts.get(h["name"]) == "idle" and not pair_on(s, now):
         acts.append(("stop", h["name"]))
         log(s, now, f"{h['name']} stood down, done")
+        s["waiting"].pop(h["name"], None)
         s["holder"] = h = None
+    # a hold is the seated one's: gone with them. One run out stays while
+    # they sit with others waiting, the mark that it cannot be renewed
+    p = s.get("pair")
+    if p and p.get("start") and not (h and h["name"] == p["name"]):
+        s["pair"] = None
+    elif p and now >= p["until"] and not (p.get("start") and s["queue"]):
+        s["pair"] = None
     if not s["queue"]:
         return s, acts
     if h:
         f = facts.get(h["name"])
         if is_crew(h["name"]):
             return s, acts  # a scheduled run is never cut; its timeout bounds it
+        if f == "idle" and pair_on(s, now) and not s.get("preempt"):
+            return s, acts  # pairing: the line waits, as the captain chose
         if f == "idle":
             acts.append(("stop", h["name"]))
             log(s, now, f"{h['name']} stood down for {s['queue'][0]['name']}")
@@ -341,6 +426,13 @@ def step(s, facts, now):
     if s.get("preempt") == nxt["name"]:
         s["preempt"] = None
     s["waiting"].pop(nxt["name"], None)
+    # a mark waiting for them starts now; a hold of the one who left ends
+    p = s.get("pair")
+    if p and p["name"] == nxt["name"]:
+        s["pair"] = {"name": nxt["name"], "start": int(now), "until": int(now + PAIR_TURN)}
+        log(s, now, f"{nxt['name']} held for pairing")
+    elif p and p.get("start"):
+        s["pair"] = None
     s["holder"] = {"name": nxt["name"], "since": int(now), "by": nxt.get("by", ""), "turn": nxt.get("by", "")}
     if nxt.get("pid"):
         s["holder"]["pid"] = nxt["pid"]
@@ -432,14 +524,16 @@ def job_find(s, name):
     return None, None
 
 
-def job_submit(s, job, now):
+def job_submit(s, job, now, seatless=False):
     """The seated engineer's job: run inline ("inline") when nobody wants the
     seat and no job runs or waits - yielding would hand the seat to nobody -
     else queued ("queued"), held until their turn ends (nothing edits under
-    a job), and the holder yielded as `yield` does, so the seat passes."""
+    a job), and the holder yielded as `yield` does, so the seat passes.
+    `seatless`: a pinned engineer's, who has no seat to hand on, so who wants
+    it does not matter: only the job line decides."""
     j = s["jobs"]
     job = dict(job, t=int(now))
-    if not s["queue"] and not job_busy(s):
+    if (seatless or not s["queue"]) and not job_busy(s):
         j["running"].append(dict(job, inline=True, started=int(now)))
         log(s, now, f"{job['name']} runs {job['label']} inline")
         return "inline"
@@ -685,6 +779,11 @@ def normal(s):
     out["removed"] = [r for r in (s.get("removed") or []) if isinstance(r, dict) and isinstance(r.get("name"), str)
                       and isinstance(r.get("entry"), dict) and isinstance(r.get("at"), int)
                       and isinstance(r.get("orders"), list)][-REMOVED_MAX:]
+    p = s.get("pair")
+    if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"] and isinstance(p.get("until"), (int, float)):
+        out["pair"] = {"name": p["name"], "until": int(p["until"])}
+        if isinstance(p.get("start"), (int, float)):
+            out["pair"]["start"] = int(p["start"])
     out["jobs"] = jobs_normal(s.get("jobs"))
     return out
 
@@ -720,6 +819,9 @@ def render(s, now, host=""):
     if q:
         lines.append("- **Queue:** " + " · ".join(f"{i + 1}. {e['name']} ({e.get('by', '')}, {when(e['t'])})"
                                                    for i, e in enumerate(q)))
+    if pair_on(s, now):
+        lines.append(f"- **Held for pairing:** {s['pair']['name']}, until {when(s['pair']['until'])}, "
+                     f"{when(s['pair']['start'] + PAIR_CAP)} at the latest")
     if s.get("waiting"):
         lines.append("- **Waiting on an answer:** " + ", ".join(f"{k} (since {when(v)})"
                                                                for k, v in sorted(s["waiting"].items())))

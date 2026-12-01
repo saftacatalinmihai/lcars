@@ -9,6 +9,15 @@ A tap on a row opens the entry to read; **Edit**{ui} at the top turns it into th
 - The reader draws the text: lists, links, quotes, code, and task marks such as **TODO** and **DONE**.
 - A tap on a `[[link]]` searches the journal for that page.
 - **Possibly related**{ui}, under the entry, lists entries that share its links or its rarer words.
+
+### A page's mentions
+
+Under a page (an entry of kind page, person or project, or one with an `aliases::` line) are two lists:
+
+- **Linked mentions**{ui}: the entries that link to it.
+- **Unlinked mentions**{ui}: the entries that name it, its title or an alias, without a link, each with the line it is on. **Link**{ui} makes that one mention a link to the page; it is refused if the entry changed since it was read. **Dismiss**{ui} takes the row off the list for good (Undo in the toast puts it back).
+
+A name shorter than three letters or digits is not looked for, nor are names inside a link, code or a web address. Say "computer, show unlinked mentions" to bring the open page's list into view, or "computer, link every mention of Alex" to link them all: a sheet shows the count first, and nothing is written until you tap **Link**{ui} on it.
 - **‹ List**{ui} (on a phone) or Esc goes back.
 - **j** and **k** open the next and the previous entry.
 

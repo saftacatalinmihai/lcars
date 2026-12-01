@@ -52,7 +52,7 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
   `test/deckboot.js` (node: the deck's script against stand-ins for three.js
   and the DOM — catches wiring errors, not rendering), `test/keyboard.py`
   (`KB=0` skips it), the screens stage (`test/targets.py` and
-  `test/axe.py` on every view, the two at once; `SCREENS=0` skips it) and `test/perf.py`, the frame budget: every interaction
+  `test/axe.py` on every view and `test/duo.py --gate`, at once; `SCREENS=0` skips it) and `test/perf.py`, the frame budget: every interaction
   must hold 60 fps at p99 (≤16.7ms of main-thread time per frame) against a
   4000-row synthetic journal in headless Chromium, and its cold load
   through `/dump` with 111 reports within 1.3x of none (`PERF=0` skips it while
@@ -91,8 +91,8 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
   the cores take one heavy run at a time. Heavy: `run.sh` (full or
   `PERF=0`; `--changed` too when it picks the behaviour, keyboard, screens or perf
   stages), `perf.py`, `buttons.py`, `qa_chat.py`, `keyboard.py`,
-  `dates.sh`, `architect.py`, `deckvoice.py`, `editor.py`, `classified.py`,
-  `deckshots.py`, `deckmem.py`, `shots.py`, `site/manual/pictures.sh`,
+  `dates.sh`, `architect.py`, `deckvoice.py`, `deckchart.py`, `editor.py`, `classified.py`,
+  `deckshots.py`, `deckmem.py`, `deckduo.py`, `duo.py`, `shots.py`, `site/manual/pictures.sh`,
   `scripts/deck-models/build.sh`, and `make
   lcars-release|lcars-one|lcars-embed|lcars-static`. Light, run bare: `make
   check`, `make lcars`, `make lcars-cli`, a `--changed` run of no slow
@@ -103,6 +103,19 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
   and a result you did not see is typed to you); "queued" means end the turn at once and edit nothing,
   and the result comes back as a `[job]` message at the head of the seat's
   line. `engineer.py jobs` shows the line, `job-cancel <name>` takes it back.
+- **The suite on the captain's data**: `scripts/engineer.py live-suite
+  <name> [--changed]` is a job that runs `run.sh` (PERF=0) in your worktree
+  on a snapshot of the live journal, deleted when it ends
+  (docs/design/live-copy-suite.md); the deploy's suite reads one too, never
+  the live file. Run it once before asking for a deploy of a page change
+  that reads entries.
+- **One heavy run at a time, and never copies of one in parallel**: no
+  `xargs -P`, no `&` fan-out, no copy of the tree per case. The VPS has 4
+  cores, 8 GB and 1 GB of swap; on 2026-10-30 four `dates.sh` suites at
+  once took it down (a kernel NULL-pointer panic 7 minutes in, 91 minutes
+  off until the captain restarted it) - it crashed, it did not just slow.
+  A run too slow for the job's limit gets a longer one (`job --timeout MIN`),
+  fewer cases, or is left to the nightly QA run.
 - Functional tests outside `run.sh`, each against a scratch server built
   from the `lcars-release` compile line to a temp path (never `./lcars`), an
   empty database and temp directories. Run the one matching what you touched:
@@ -140,6 +153,9 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
   - `test/update.py` (~40s): the app's own update - `sw.js`'s
     "refresh", the check (one ranged GET of index.html, 206) and Update:
     the new shell in the worker's cache, one reload, nothing offline.
+  - `test/deckopen.py` (~1 min): `sw.js`'s navigations - one click on the
+    Deck pill under a fresh worker, and after its refresh, is deck.html
+    (never the console at its url); a deep route offline still the console.
   - `test/back.py` (~40s): the chats, the page routing or `writeState` —
     Back from a chat thread is the list, from the list out of the chats,
     at a phone's size, a cold deep link included.
@@ -150,6 +166,17 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     against the deck's state (the room and deck, the hand, the pins, the
     sheets, the settings, a refusal's hint). `deckboot.js` (in run.sh)
     checks every deck key and touch pill has an order.
+  - `test/deckchart.py` (~7 min, no server; a heavy job): stepping into
+    the star chart from the deck (star-chart-3d.md, slice 5) - deck.html?demo
+    in headless Chromium at a desk and a phone (touch, Engage): the demo
+    charted by stars3.js in stellar cartography, the platform's hint and
+    Step in pill, in by Enter, the pill and the voice, the chart alone in a
+    handful of draw calls on the deck's renderer, a star picked by a click
+    or a tap (title and kind, eight lines), Fly, the stick and a drag, the
+    same star again opening its entry, out by a click on nothing, the
+    Platform pill, the voice and leaving the room, every geometry given
+    back. `--shots DIR` keeps the pictures. After touching the chart's
+    room code or `starView3`.
   - `test/architect.py` (~10 min; `--no-server` ~5, `--round-trip` ~5):
     the architect (docs/design/architect.md) - deck.html?demo in headless
     Chromium, a patch handed to `lcarsDeckPatch` lifting a Ten Forward
@@ -169,6 +196,15 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     as it leaves, a failed save on its row, the save chip; Details, the
     kind chip and the title's face; a new entry focused, never empty,
     autosaved; a tap on the reader's text; Escape letting go first.
+  - `test/datechip.py` (~30s, no server): the date chip
+    (docs/design/date-grammar.md) in headless Chromium at 390 (touch) and
+    1280 against perf.py's fake API with `/caldav` kept - the underline
+    measured on the words the field draws (the heading, scrolled, the
+    capture line), a tap leaving the focus in the field, real Backspace and
+    Escape after the phrase, a save and a Capture through to DUE, and the
+    44px hit area; `--shots DIR` keeps the pictures. `dateGrammar`'s table
+    is `test/dategrammar.js`, run in the behaviour suite. After touching the
+    grammar, the chip or the heading's and capture box's fields.
   - `test/chat_media.py` (~40s): a chat's files - `POST /chat/media`
     (the store, the answer, the cap, the 403s, an unmounted root),
     `attachments` on `/chat`, `/ask` and `/engineer/<name>/say` (the path
@@ -185,17 +221,68 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     to loop, or a lost context does not come back. After touching what
     builds or takes down a room or deck (`buildRoom`, `dropCell`,
     `unloadDeck`), or anything that keeps a record of a placement.
+  - `test/deckduo.py` (~6 min, no server; a heavy job): the deck on the
+    iPhone Duo (docs/design/iphone-duo.md 10) - deck.html?demo in headless
+    Chromium with a finger and the console in its frame on perf.py's fake
+    API, the safe areas by CDP (an iPhone's, assumed), resized live through
+    the five Duo sizes and the iPhone's two: on the start card, the HUD
+    (walking, holding a pad, the map, the night watch) and every sheet,
+    each control 44px each way, whole on the screen or scrolled to, clear
+    of the safe areas, its words 11px and 4.5:1 or more; the HUD's pieces
+    apart and the crosshair clear; a sheet inside the safe area, its body
+    120px or scrolling, its header one row at 420 tall or less. `--turn`: 669 <-> 951 and 382 -> 669 with the PADD,
+    the talk sheet and the map up, the canvas, its buffer, the camera and
+    the console's frame following. `--mouse --shots DIR` the desk's
+    pictures (the 3D view hidden) for a pixel compare. After touching the
+    deck's HUD, its sheets or a touch rule.
   - `test/turn.py` (~20s, no server): the course map's turning
     (`crsTurnable`) in headless Chromium against perf.py's fake API - a
     faked compass turns it, every marker upright on its spot, the needle,
     a fit on a turned map, a drag, a pinch that does not turn, a two-finger
     turn about the fingers' middle, a long press's stop, shift and the
     wheel, an upright popup, a stop dragged. After touching "plot a course".
+  - `test/planner.py` (~30s, no server): the planner's writes
+    (docs/design/planner.md 5) in headless Chromium at 390 (touch) and
+    1280 against perf.py's fake API kept as written - the sheet (a
+    bottom sheet, a desk's panel), End, a Length chip and Start written
+    GET first with Undo, a refused write red-edged with Retry, a tap on
+    empty time named in place, + Plan, Delete and Undo, Escape; `--shots
+    DIR` keeps the pictures, `--page FILE` another index.html (main's,
+    for the before). After touching "the planner".
+  - `test/tplsheet.py` (~20s, no server): a template's inputs
+    (variables.md 7) at 390 (touch) and 1280 against perf.py's fake API -
+    the picker's row opening the sheet, one 16px field per input in order,
+    the number's decimal keyboard, a wrong input red-edged with Fill held,
+    Escape making nothing, Fill's draft unsaved; `--shots DIR` keeps the
+    pictures. After touching the templates block.
+  - `test/review_ui.py` (~20s, no server): the weekly review in the
+    reader at a phone and a desk against perf.py's fake API - the voice
+    opening the newest, Previous and Next, a failed run passed over, the
+    ends, another kind; `--shots DIR` keeps the pictures. After touching
+    "the weekly review".
+  - `test/instr_ui.py` (~50s, no server): a crew member's standing
+    instructions (docs/design/crew-instructions.md) at a phone and a desk
+    against perf.py's fake API with its writes kept - "tell the counselor
+    to ...", new and appended, said twice, a 412, a refused write and
+    Retry, typed to the computer, the card, Edit on an entry and on none,
+    "show the counselor's instructions"; `--shots DIR` keeps the pictures.
+    After touching "standing instructions".
   - `test/helpopen.py` (~20s, no server): the keyboard help (?) opened
     as a person opens it - a phone upright and on its side, a desk: the
     `? shortcuts` button, the ? key, the palette's row - in headless
     Chromium against perf.py's fake API; the box empty, the rows drawn
     under their headings, the route. After touching `openHelp` or a door to it.
+  - `test/duo.py` (~75s, no server; run it as a job): the console at the
+    iPhone Duo's sizes (docs/design/iphone-duo.md, perf.py's `DUO_*`) with a
+    finger - targets.py's probe, every control reachable, sheets inside the
+    screen or scrolling, the editor's field with a keyboard up, axe; `--turn`
+    the open phone turned 669 -> 951 -> 669 with the editor, the drawer, the
+    ⋯ sheet and the switch up; `--shots DIR`. `--gate` (~85s) is
+    ui-rules.md's "Fits 368" at 594x368, 382x580 and 385x571 (four list
+    rows at 368 too), in run.sh's screens stage since slice B; 951x585 and
+    `--turn` join it with slice C. `shots.py --duo` frames the
+    main views at the five sizes. After touching the phone's frame, a
+    sheet's height or a width query.
   - `test/targets.py` (~35s, no server; in run.sh since
     slice G, its screens stage, beside axe.py): the phone's tap targets
     (docs/design/ui-rules.md, "Targets") in headless Chromium at an
@@ -215,6 +302,13 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     (ui-rules.md, "axe finds nothing"): every violation fails but
     `AXE_LEFT`'s, each with why, and one of those no longer seen. After
     touching the markup, a label, a role or an ARIA attribute.
+  - `test/imgcsp.py` (~20s, no server): the page's `img-src` (the csp
+    block's `CSP_IMG`) in headless Chromium against perf.py's fake API,
+    every outside host stood in for by a picture: the course map's bases,
+    its trails, cycling and radar overlays, the server's media, data: and
+    blob:, drawn with no violation; a picture an entry links from another
+    host refused and shown as its link. After touching the csp block or a
+    new source of pictures (`test/check.py` holds the list to the page).
   - `test/acplace.py` (~20s, no server): where the editor's autocomplete
     popup lands (`wikiPlace`, `wikiFit`, `wikiCaretXY`) in headless
     Chromium against perf.py's fake API, measured against the browser's
@@ -223,6 +317,20 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     the field and the editor scrolled; then WebKit at a phone's size
     (`LCARS_WEBKIT=<launcher>` where Playwright's build lacks libraries;
     one that cannot start is skipped). After touching the popup.
+  - `test/mcp.py` (~40s with the build; light): the MCP sidecar
+    (`scripts/mcp/`, docs/design/mcp-server.md) on loopback in front of a
+    scratch server with the `mcp` login, a stand-in CIMD host - the
+    strict port (`LCARS_STRICT_PORT`: 401 there for `/media`, `/ui/`,
+    `/metrics`, the main port's loopback rule unchanged, a bad value), the
+    metadata and the 401, `/authorize`'s refusals (no S256, a wrong
+    resource or redirect, a host off the allowlist), DCR's allowlist and
+    cap, PKCE, a code reused and a refresh token replayed killing their
+    family, `/revoke`, the lockout and `admin.py`, the five read tools and
+    their caps, a Secret row in none of them, an `mcp_client` marked done
+    cutting its app off, the `mcp_log` lines, the sidecar's memory. It
+    needs the SDK: `$LCARS_MCP_PYTHON`, `/opt/lcars-mcp/venv`, or a scratch
+    venv at `~/.cache/lcars-scratch/mcp/venv` from
+    `scripts/mcp/requirements.lock` (`--require-hashes`); with none, SKIP.
   - `test/quick.py` (~30s): `POST /quick` (`HandleQuick` in
     `lcars_chat.h`, voice-quick-answer.md 4), claude stood in for - the
     argv (haiku, `--tools ""`, `--system-prompt`, no `--resume`), stdin's
@@ -231,6 +339,12 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     the child killed), a closed connection killing it, a failed run's
     502, the limited logins' 403, and a log line with no word of the
     question.
+  - `test/titler.py` (~1 min): the yeoman's title on write
+    (`lcars_titler.h`, docs/design/titler.md), claude stood in for - a
+    proposal within seconds of an untitled entry's 25th word, its line, the
+    argv, one run per entry, a reply cleaned, `POST /titler/<id>` and its
+    refusals, the suggestion taken away when its entry is raised to Secret,
+    no word of an entry in the log.
   - `test/publish.py` (~20s): `lcars_publish.h`, `POST /publish/<id>`
     and `POST /publish/card` with publish.py stood in for
     (`LCARS_PUBLISH_SCRIPT`) - the owner from the pages only (the
@@ -249,6 +363,13 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     whole by id. And
     `InitDB` (`lcars_db.h`) planting no seed: a new journal, or one
     emptied by hand, stays empty.
+  - `test/tags.py` (~40s): tags on entries (`lcars_tags.h`,
+    docs/design/tags.md) - the column added to an older journal, the kind
+    field rule (`kind, tag, tag`) and `tags` on POST and PATCH (the
+    normalising, the caps' 400s, the replace), `?tag=` (repeated, with
+    `kind=`, `_` and `%` literal), `GET /tags`, the login gates reading
+    the kind as the handlers do (a comma carries no kind past them), and
+    `lcars-cli` (`-k 'k, a, b'`, `--tags`, `list --tag`, `tags`).
   - `test/config.py` (~30s): `lcars_config.h` - the version (`lcars
     version`, the start log), `lcars.env` found by `--data`,
     `$LCARS_DATA_DIR` or the working directory, its format, the real
@@ -265,7 +386,8 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     entries (docs/design/confidential-entries.md, `lcars_vault.h`, the
     page's "classified" block) - `lcars_sha256.h` against the NIST
     vectors; `GET/PUT /vault` and its token guard; a Secret row's
-    envelope-only writes, the limited logins' placeholders, append, title
+    envelope-only writes, the limited logins' placeholders (and the owner's
+    login with `X-LCARS-Via: front-door`, as the MCP login), append, title
     and uploads refused; a raise (the plaintext in no byte of lcars.db or
     its WAL, the vector and the CalDAV row gone) and a lowering; the
     embedder with a stand-in service. Then the page in Chromium
@@ -276,6 +398,12 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     (hasPrf) the page's CSP, a passkey registered, unlocking, removed, one
     without PRF refused, the recovery code's round trip and a one-wrap
     vault. After touching any of those, or a reader of entries.
+  - `test/embed.py` (~15s): the embedder's too-large guard
+    (`EmbedOne` in `lcars_embed.h`) against a stand-in service that
+    refuses over 512 tokens in llama-server's words - a batch refused and
+    asked one at a time, a dense entry cut in the refusal's proportion, one
+    refused at any length cut twice then stored with no vector and logged
+    once, a batch of one never sent whole twice.
   - `test/dedupe.py` (~15s): the keyless twin guard on `POST /entries`
     (`HandlePostEntryDeduped` in `lcars_http.h`) - twins in 2s one row
     and `X-LCARS-Deduped: 1`, another body, after the window, a keyed
@@ -335,6 +463,18 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     writing the rows - the door, a send through to its row, To an
     engineer and waiting for the seat, a failure and Retry, a room made,
     closed and reopened, Back and Escape.
+  - `test/routines_ui.py` (~40s, no server): the routines' console
+    (docs/design/routines.md 7 and 9) at 390 (touch) and 1280 against
+    perf.py's fake API with its writes kept - the view by voice, a row's
+    when, next run and last result, Pause and Run now in the frame, a
+    refused write red with Retry, the history and Undo on a run's
+    reminder; an append to his entry read back by number and title (F);
+    New routine's fields and read-back ("no model", the next
+    runs), a script's host refused before the save, Approve and save
+    writing the hash routines.py checks; a ```routine draft card, Review
+    writing nothing, a "needs a script" draft; the judge's read-back with
+    the day's spend, and Chats' Routines row with no routine yet (its tap
+    New routine). `--shots DIR` keeps the pictures. After touching "routines".
   - `test/questions_ui.py` (~40s): Open questions (`openQuestions`) at a
     phone's size against a scratch server - a task_no1 written by Number
     One's login and a task_crew, the Chats button's count and row, the
@@ -342,14 +482,37 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     PATCH with `if_modified`: the answer at the top, done 1) and Undo.
   - `test/metrics.py` (~40s): `lcars_metrics.h`, `GET /metrics` - the
     readings by the UI's rule, the text format, who may read it; the
-    crew's file appended (missing, stale, over its cap, off).
-    `python3 scripts/test_metrics_eng.py` (~1s) is the file's writer,
+    crew's file appended (missing, stale, over its cap, off); the
+    server's request metrics (docs/ops/http-metrics.md: a request counted,
+    its bucket, `other`, the 401s, a refusal, the cardinality) and the
+    dashboard's queries. `python3 scripts/test_metrics_eng.py` (~1s) is the file's writer,
     `scripts/eng_metrics.py`: counters and buckets through the seat's,
     jobs' and deploys' events (docs/ops/seat-metrics.md).
+  - `test/code.py` (~40s): the Code view's routes (`EngineerCode` in
+    `lcars_engineer.h`, docs/design/code-pairing.md 3) - their fixed argv
+    with engineer.py stood in for, every C-side refusal with the script
+    never started, the exit statuses, the gate and the limited logins;
+    `POST /engineer/number-one/answer` (the body on stdin, one byte over
+    the cap a 413 with the script never started, exit 3 a 409); then
+    the real engineer.py on a scratch worktree through the server.
+    `python3 scripts/test_code.py` (~2s) is the verbs themselves: every
+    refusal of the design's 3.2 and 3.3, the masks, the caps on the encoded
+    answer, no read taking index.lock.
+  - `test/code_ui.py` (~1 min): the Code view in Chromium at 393, 320 and
+    1280 against a scratch server, the real code-* verbs on a scratch
+    worktree and a stand-in for the rest: a diff and Back, a line, − +, Ask
+    and Change to the say's text, a failed say's Retry, the seat's wait, a
+    file in windows, a cold link, markup drawn inert, refusals, the
+    connection cut, nothing kept in any store, the desk's three columns,
+    keys and Escape. `--shots DIR` keeps the pictures. After touching "the
+    code view". `test/code_fake.py` stands in for the routes in `targets.py`,
+    `axe.py` and `keyboard.py`.
   - `test/conncap.py` (~40s): the connection cap in `lcars_http.h`
     (`HTTPSlotAcquire`) - every slot an idle keep-alive and a new
     connection answered, the longest-idle one closed; every slot
-    mid-request a 503 and one rate-limited log line.
+    mid-request a 503 and one rate-limited log line; the listen backlog
+    (128, read by `ss`) and a 64-connection burst made while the server
+    is stopped, answered in full within a second.
   - `test/framing.py` (~40s): Content-Length and the header lookup in
     `lcars_http.h` — what a malformed, huge, chunked or short body is
     answered, and pipelined requests on one connection.
@@ -369,7 +532,34 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     steward's create, append and title rule, `POST /entries/<id>/append`
     and `POST /entries/<id>/title`; the patch kinds (`deck_patch`,
     `ui_patch`) written only with `X-LCARS-Client`, a scratch lcars-cli's
-    writes of one refused.
+    writes of one refused; `X-LCARS-Via: front-door` on the owner's
+    login held to the MCP rule (reads an allowlist, guarded writes of his
+    kinds, no upload, of the engineer routes only reads and Number One's
+    say); the routines' login (`LCARS_ROUTINE_USER/_PASS`, routines.md
+    4.1): the MCP door's reads with no Secret row, a new entry of his, an
+    append, a guarded PATCH of title, dates, done, value and tags only -
+    never content, a kind, a delete, `/title`, `/end` or PUT.
+  - `test/frontdoor.py` (~30s): the front door's server side
+    (`lcars_frontdoor.h`, docs/design/front-door.md) against a stand-in
+    ElevenLabs (`LCARS_ELEVENLABS_URL`) - `GET /front-door/token` (no
+    key, no entry, not JSON, no or a malformed `agent_id`: 503; the
+    lowest entry's agent, exactly `{token, agent_id}`, no-store, the key
+    in no answer or log; a refusal or junk a 502; 405, 401, the crew's
+    403); and `scripts/frontdoor.py` (show, push's dry run writing
+    nothing, `--apply` making the eleven client tools and the agent, then
+    in line, a changed `llm` PATCHing the agent alone, no key in any
+    output); `GET /front-door/call/<id>` (exactly its fields, the
+    distinct models, no word of the transcript in the answer or the log,
+    400, 405, the crew's 403, a tool's request with the header 403). The
+    header's gate is logins.py's and classified.py's.
+  - `test/frontdoor_ui.py` (~40s, no server): the front door's bar in
+    headless Chromium at 393 (touch) and 1280 against perf.py's fake API -
+    the vendored SDK loaded under the CSP, nothing from a CDN; a stand-in
+    SDK through connecting, listening, a tool's line (its request with
+    `X-LCARS-Via`), speaking, End call, the cost after it, a failure's
+    Retry; the bar in the screen, 44px on the phone, the toast and a tape
+    deck clear of it. `--shots DIR` keeps the pictures. After touching
+    "the front door".
   - `test/db_swap.py` (~20s): `scripts/db-swap.sh`, `db-filter.sh`,
     `db-slots.sh`, with every path overridden (`LCARS_SWAP_*`): two
     scratch journals, a stand-in systemctl driving a scratch server, a
@@ -430,7 +620,37 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     checkouts) offered as candidates and none deleted, a tree holding a
     database, a symlink, a directory a process holds; the dry run; reap's
     scratch (an idle engineer's session split, its notes moved to research), the logs, Playwright's builds, npx, crash dumps by age; the
-    thresholds and the note to Number One (crew.py's finish).
+    thresholds and the note to Number One (crew.py's finish); short of
+    room, the early reap before the measure (`relieve`: what it takes,
+    what it keeps, the alarm only if still over).
+  - `python3 scripts/test_routines.py` (~5s): `scripts/routines.py`, the
+    routines' runner (docs/design/routines.md, slices B, C, E and F) on recordings
+    (`scripts/testdata/routines/`) and a stand-in journal - the approval
+    hash and the schedule against `lcars-ui/test/routines.json` (DST both
+    ways), due, catch-up, missed, one-off, Run now, the baseline, seen over
+    90 days, the sensors, the free keyword filter, the caps, three failures
+    and a resume, the fetch guard (private addresses, redirects), a Secret
+    row in nothing posted, an item's words defused, the writes to his
+    entries (F: append, make, change, `his:` lists, with the routines'
+    login alone, their Undo records, a 412, the caps, no login set up)
+    and their grammar against `lcars-ui/test/routinewrites.json` in
+    Python and, through the page's `rtWriteOf`, in node, and no run starting a
+    model but the judge's and the pausing failure's diagnosis; the judge
+    (`about "..."`) and the diagnosis on recordings of claude's answers
+    (the argv, `--tools ""`, the data blocks, a malformed answer as no, the
+    $0.50 and 48-call daily caps holding items, the cost line, the
+    diagnosis once a pause, a Secret row in no model's input; the real
+    claude never started); and the reviewed scripts (`scripts/routines_script.py`,
+    `scripts/routines/`) in a scratch git repo of toy scripts - every
+    refusal (a dash, an undeclared or missing argument, a type, a non-slug,
+    a file uncommitted or edited, a symlink, `heavy`, an `LCARS_` env
+    name), argv never a shell, the environment bare, the timeout, the
+    memory and output caps in a real `systemd-run --user` scope (skipped
+    with no user manager), a script's words defused as a sensor and as a
+    report, three failures pausing; `price-watch.py` on a recording; the
+    page's copy of the grammar (index.html's "routines, the grammar") in
+    node on the same table, and `lcars-ui/routine-scripts.json` equal to
+    the runnable scripts (`routines.py scripts --write` remakes it).
   - `python3 scripts/test_seat.py` (~7s): `scripts/seat.py` and the seat's
     use in `engineer.py`/`crew.py` - the crew's one Claude Code at a time.
   - `python3 scripts/test_jobs.py` (~60s): the job queue
@@ -455,7 +675,8 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     which deletes ended Claude sessions' scratch, never a running one's, a
     /cleared one's once known cleared (an engineer's `past`, no one's
     `session`, no job naming it, old, unheld), an idle engineer's current
-    one after a day (its `scratchpad/` kept with a note), each split: the
+    one after a day, or two hours when 200MB or more (its `scratchpad/`
+    kept with a note), each split: the
     regenerable deleted, the rest moved to `research/<engineer>/scratch-<date>/`
     (`salvage`), Number One's never; and Claude Code's
     `bash-edit-diff/` after a day;
@@ -499,6 +720,13 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     skips the build, `SKIP_ROUTE=1` the server): the model per engineer -
     `engineer.py model`/`model-apply` and `POST /engineer/<name>/model`;
     and the poll's earlier conversations (`?past=<session>`).
+  - `python3 scripts/test_engineer_main.py` (~15s; `LCARS_TEST_BIN`
+    skips the build, `SKIP_ROUTE=1` the server): `scripts/engineer_main.py`,
+    the server's way into engineer.py (imported, its bytecode cached under
+    `~/.cache/lcars-eng/pycache`, never a `__pycache__` in the checkout) -
+    the same answers as the script, the cache read on a second run, the
+    route running it by default, and the log's `idle` (a kept-alive
+    connection's wait for its next request) apart from `rcv` and `proc`.
   - `python3 scripts/test_queue.py` (~1s): `engineer.py queue`, the Queue
     view's route - the seat with each one's order, the deploy history with
     versions, headlines and outcomes, seeded once from the logs' failures;
@@ -543,12 +771,59 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     `APP_VERSION` bump is not a page change), and the log says why; and
     `classified_touches`, the deploy's "CLASSIFIED:" flag (the classified
     block, the CSP block, `sw.js`).
+  - `python3 scripts/test_deploy_mcp.py` (~1s): the deploy's restart of
+    the MCP sidecar (`mcp_changed`, `restart_mcp` in `land_commits`) - a
+    change to `scripts/mcp/` restarts `lcars-mcp.service` with `sudo -n`,
+    one elsewhere does not, a missing unit, a refused or absent sudo a
+    warning in the outcome and never a failed deploy.
+  - `python3 scripts/test_preflight.py` (~3s): `scripts/mcp/preflight.sh`,
+    the MCP door's pre-flight (docs/design/mcp-server.md 7, "Opening the
+    door", "The door's own node"), with tailscale (both nodes: debian bare,
+    the door's lcars-mcp through its socket), systemctl, nft, ps,
+    journalctl and admin.py stood in for and a stand-in sidecar: a ready
+    box (the Funnel command for the door's node printed, only status asked
+    of either tailscaled), each failure stopping with its fix (the issuer
+    on the console's node, the door's node down, unfenced, not logged in
+    or misnamed, no funnel attribute on it, 443 not allowed, debian's :443
+    public, the door's :443 taken, the sidecar down, its Host refused, no
+    egress line or a failed one, no passphrase), `after`, `close` (debian's
+    old :8443, only once the new door is on) and `off`.
   - `python3 scripts/test_vps_rebuild.py` (~1s): `scripts/vps-rebuild.sh`
     in a scratch checkout with make, systemctl and curl stood in for - the
     one binary (`make lcars-one`) built and swapped in, one without the CLI
     or a failed build refused with `./lcars` untouched, another journal's
     count rolled back, and the `bin/lcars-cli` link dropped when the binary
     put back has no CLI in it.
+  - `python3 scripts/test_harness_hermes.py` (~1s): Number One in
+    Hermes (`scripts/harness_hermes.py`, docs/design/hermes-harness.md,
+    slice 2) on a scratch state.db - the start's argv and the named session
+    followed, the seed's turn hooks, a session mirrored as Claude Code's
+    transcript (the poll's offsets, the last words, the model), the hook
+    verb (a turn's start and end, another session's and the shadow day's
+    left alone, a compaction's new id), a clear into a new named session,
+    the input box, a bare relaunch seen, Number One's alone; the open
+    question as data (`ask_of` on the recorded `session.resume` replies,
+    the poll's `ask` and its 15 s keep, the gateway down or junk: no `ask`)
+    and the answer (`answer`'s refusals before any connection, "always"
+    among them, exactly one `clarify.lock` or `approval.respond` after one
+    resume, a stale one said; `engineer.py answer`'s exit codes).
+  - `python3 scripts/test_harness_agy.py` (~1s): a crew member in the
+    Antigravity CLI (`--harness agy`, `scripts/harness_agy.py`,
+    docs/design/crew-harnesses.md) - the argv and the `--settings` deny
+    rules a start builds, the worktree's hooks file, the tool gate (the
+    secrets, the danger scripts, a heavy command), agy's transcript read
+    as the poll, the last words and the context gauge, the hook verb's
+    turn plumbing, the harness recorded and switched, a clear, and
+    `no1.py crew start --harness`. Nothing launched.
+  - `python3 scripts/test_no1_hermes.py` (~5s): Number One's Hermes
+    profile (docs/design/hermes-harness.md) - `scripts/no1_hermes_guard.py`,
+    the pre_tool_call hook, as Hermes runs it, on engineer.py's
+    `no1_denies()` and the shadow rule (the danger scripts, the secrets,
+    the checkouts, git's writes and no1.py's refused; the reads passing);
+    `scripts/no1_hermes_seed.py` on a scratch profile home with a stand-in
+    no1.py: SOUL, USER, MEMORY within their limits, the skills, the guard's
+    rules, a re-seed keeping Number One's own memory entry, `--live`. No
+    hermes config touched.
   - `python3 scripts/test_brief.py` (~1s): `engineer.py brief`, a role's
     `crew/<role>.md` for the console's chat - a slug, never a path.
   - `python3 scripts/test_events.py` (~1s): `engineer.py`'s `events_of`,
@@ -573,6 +848,19 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     public CHANGELOG and TODO, an audit hit by file:line and rule, a rule
     narrowed by glob, the dirty tree and a bad DEST refused,
     `--audit-only`'s groups.
+  - `python3 scripts/test_growth.py` (~3s): the growth gate
+    (docs/design/sdlc-agents.md) - `scripts/growth.py` on a fixture repo
+    (a code line in C, Python and a page, the pathspecs, function lengths,
+    duplication runs, the merge-base and a kept baseline, warn-only until
+    enforce and five features, the ratchet, record and the trend, the
+    deploy's `line`, the history of stamped minors) and the page's script
+    counted as code_rules.py counts it; the repo's hooks
+    (`.claude/hooks/protect-gates.py` on every gate file and nothing else,
+    failing open; `stop-gate.py` in a build only, three blocks, standing
+    down under `LCARS_ENG_NAME`; settings.json's two hooks, no permissions,
+    a checkout without them passing); and engineer.py's part (the env and
+    the Stop timeout in `crew_settings`, a blocked turn keeping the seat
+    and its end passing it, `stop_gate` failing open, `growth_line`).
   - `python3 scripts/test_no1.py` (~4s): `no1.py journal` - which
     lcars-cli it runs, with Number One's login, and that lcars-cli has no
     `--db` at all; the refresh, `engineer.py refresh <name>`
@@ -640,6 +928,32 @@ production is, its danger zones): read it before any work.** @CLAUDE.local.md
   `no1.py report`), which puts them in the media store and prints the
   link to give the captain. Never commit one, or leave it elsewhere on the box.
 
+## Prime directive: small codebase
+
+Every feature should make the next one cheaper: code is the cost,
+behaviour the asset. docs/design/sdlc-agents.md has the why and the gate
+(`scripts/growth.py`, `.sdlc/budgets.json`, warn-only), and `/sdlc` runs
+a feature through it.
+
+1. **Search before write.** Before a new function, view, route or file,
+   read `docs/architecture/libraries.md` and search with fff for the name
+   and the behaviour. Reuse or extend what is there first.
+2. **Deep headers.** A shared piece has a small interface hiding a lot:
+   one function in an existing `lcars_*.h` (or beside its family in the
+   page) over three narrow ones. A new header needs an ADR (`docs/adr/`).
+3. **The rule of three.** Copy once if unsure; on the third copy,
+   extract. The architect may design a shared piece up front when two
+   callers are named.
+4. **No speculative options.** No flag, setting or parameter without a
+   caller today.
+5. **Delete over add.** Dead code and obsolete paths go in every pass; a
+   census that falls has its pin lowered in the same commit.
+6. **A feature's data is entries**, never a schema change (below).
+7. **Never game the count**: no compressed lines, no test or gate
+   loosened to pass. The gate's files are the captain's
+   (`.claude/settings.json`'s protect-gates hook refuses the edit tools
+   on them).
+
 ## Architecture in one paragraph
 
 Unity build: `lcars.c` is the server's only translation unit; `lcars_cli.c`
@@ -695,6 +1009,10 @@ is the JSON scanner both programs share.
   `lcars-ui/manual/` at `/ui/manual/`, both committed with the change); `site/manual/test/manual.py`,
   in run.sh, fails until it does (docs/design/manual.md). A new feature a
   newcomer would look for gets its lines there too.
+- **Examples are generic.** An example in the manual, the docs, a comment
+  or a test (a name, a value, a phrase) is made up: a price, a client, a
+  deadline - never the captain's names, family, health, places or data.
+  The repo is public.
 - **Data fixes to the captain's journal** (a title trimmed, a field set,
   a text replaced) only on the captain's word, given through Number One,
   and only through `scripts/steward.py` in the live checkout (Number One:

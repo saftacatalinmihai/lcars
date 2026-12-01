@@ -461,8 +461,16 @@ autosaveMs = 0;
   eq(st.kinds.join(","), pk, "chip sets the filter");
   ok(st.view.every(function (e) { return e.kind === pk; }), "view is only that kind");
   ok(pl.classList.contains("on"), "chip shows as active");
+  eq(pl.getAttribute("aria-pressed"), "true", "and says it is pressed");
+  ok(!$("#bKindAll").hasAttribute("aria-pressed"), "the All kinds button is no toggle");
+  ok(!(($("#kindchips").querySelector(".kcmore") || { hasAttribute: function () { return false; } })
+       .hasAttribute("aria-pressed")), "nor the more chip");
+  [].forEach.call($("#series").querySelectorAll(".srow"), function (r) {
+    eq(r.getAttribute("aria-pressed"), r.dataset.k === pk ? "true" : "false", "a readings row says it too: " + r.dataset.k);
+  });
   click(pl);
   eq(st.kinds.length, 0, "a second click clears it");
+  eq(pl.getAttribute("aria-pressed"), "false", "and the chip says it is not pressed");
 
   /* ---------- 3.2b several kinds at once ---------- */
   console.log("-- multi-kind filter --");
@@ -515,6 +523,84 @@ autosaveMs = 0;
   eq(st.kinds.length, all.length, "and the url puts them back");
 
   clearFilters();
+
+  /* ---------- 3.2c tags ----------
+     A Tags group under Kind: chips with counts, a tap toggles, several on
+     show any of them, ctrl/⌘ keeps one; the url, a saved view, the palette,
+     the day bars and the count follow (docs/design/tags.md 5). */
+  console.log("-- tags filter --");
+  var tgLive = st.all.filter(function (e) { return !e.deleted; });
+  var tgWas = st.all.map(function (e) { return e.tags; });
+  st.all.forEach(function (e) { e.tags = []; });
+  fillKinds(); refresh();
+  ok($("#taggrp").hidden, "a journal with no tags shows no Tags group");
+  tgLive[0].tags = ["zz_alpha", "zz_beta"]; tgLive[1].tags = ["zz_alpha"]; tgLive[2].tags = ["zz_gamma"];
+  fillKinds(); refresh();
+  ok(!$("#taggrp").hidden, "tags on: the group is shown");
+  var tchips = $("#tagchips").querySelectorAll(".kc[data-t]");
+  eq(tchips[0].dataset.t, "zz_alpha", "the most used tag first");
+  eq(tchips[0].querySelector(".kcn").textContent, "2", "with its count");
+  click(tchips[0]);
+  eq(st.tags.join(","), "zz_alpha", "a tap sets the filter");
+  eq(st.view.length, 2, "the list is the entries carrying it");
+  ok(tchips[0].classList.contains("on"), "the chip lit");
+  has($("#list").innerHTML, "zz_alpha", "a row shows its tags after its kind");
+  ok($("#list").querySelector(".rtags"), "in their own small span");
+  var tgamma = [].find.call(tchips, function (c) { return c.dataset.t === "zz_gamma"; });
+  click(tgamma);
+  eq(st.tags.join(","), "zz_alpha,zz_gamma", "a second tap adds a second tag");
+  eq(st.view.length, 3, "any of them: the list is either's entries");
+  ok(activeFilters() >= 1 && calFilterCount() >= 1, "the tags count as a filter");
+  var tqs = stateQS(false);
+  eq((tqs.match(/(^|&)tag=/g) || []).length, 2, "the url carries each tag");
+  click(tgamma, { ctrlKey: true });
+  eq(st.tags.join(","), "zz_gamma", "ctrl-click keeps only that one");
+  clearFilters();
+  eq(st.tags.length, 0, "Clear filters takes them off");
+  applyQS(tqs); refresh();
+  eq(st.tags.join(","), "zz_alpha,zz_gamma", "and the url puts them back");
+  eq(st.view.length, 3, "with the list they made");
+  var tview = { name: "zz tagged", qs: tqs };
+  clearFilters();
+  applyView(tview);
+  eq(st.tags.join(","), "zz_alpha,zz_gamma", "a saved view holds its tags");
+  // the day bars count what the tags let through
+  var theat = 0;
+  [].forEach.call($("#heat").children, function (c) { if (c.dataset.n && c.dataset.n !== "0") theat++; });
+  ok(theat <= 3, "the day bars follow the tags (" + theat + " days lit)");
+  clearTags();
+  eq(st.tags.length, 0, "All tags clears the tag filter");
+  has($("#toast").innerHTML, "Undo", "and offers it back");
+  click($("#toast").querySelector(".tact"));
+  eq(st.tags.join(","), "zz_alpha,zz_gamma", "Undo puts the tags back");
+  clearTags(); hideToast();
+  // the palette: a row per tag and the two actions
+  var tpal = paletteRows();
+  var tpRow = tpal.find(function (r) { return r.label === "tag · zz_beta"; });
+  ok(tpRow, "the palette lists each tag");
+  ok(tpal.some(function (r) { return r.label === "tag · pick from a list" && r.note === "Y"; }), "and the tag picker, with its key");
+  tpRow.run();
+  eq(st.tags.join(","), "zz_beta", "a tag's row is the filter");
+  ok(paletteRows().some(function (r) { return r.label === "tag · back to all tags"; }), "with a way back while one is on");
+  // spoken
+  eq(vMatch(vWords("filter by tag zz gamma"), 0).cmd.say, "filter by tag {*}", "\u201cfilter by tag\u201d is its order");
+  voiceHeard("computer filter by tag zz gamma");
+  eq(st.tags.join(","), "zz_gamma", "and narrows to the tag heard");
+  voiceHeard("computer filter by tag no such thing");
+  eq(st.tags.join(","), "zz_gamma", "a tag nobody has is refused, the filter left");
+  voiceHeard("computer all tags");
+  eq(st.tags.length, 0, "\u201call tags\u201d takes it off");
+  hideToast();
+  // the picker (Y)
+  openTagPicker();
+  eq($("#dlgh").textContent, "Filter by tag", "Y's picker opens");
+  input($("#pkq"), "gam");
+  dispatch($("#pkq"), "keydown", { key: "Enter" });
+  eq(st.tags.join(","), "zz_gamma", "and toggles the row taken");
+  closeOv();
+  clearFilters();
+  st.all.forEach(function (e, i) { e.tags = tgWas[i]; });
+  fillKinds(); refresh();
 
   // hand the whole fixture back: the heatmap and everything downstream count it
   st.all = allRows;
@@ -627,6 +713,54 @@ autosaveMs = 0;
   has(mdRender("[x](https://a.test/p)"), 'href="https://a.test/p"', "https does become a link");
   has(mdRender("[x](https://a.test/p)"), 'rel="noopener noreferrer"', "and is opened safely");
   has(mdRender('[[a"b]]'), "&quot;", "a quote cannot break out of an attribute");
+  // a bare URL still ends at a quote, now that esc() has made it an entity
+  has(mdRender('see https://a.test/p" and'), 'href="https://a.test/p"', "a bare URL ends at a double quote");
+  has(mdRender("see https://a.test/p's page"), 'href="https://a.test/p"', "and at an apostrophe");
+
+  /* esc() takes both quotes, so a title put into an attribute with esc()
+     alone (title="${esc(...)}" on the calendar's chips and blocks, the tag
+     chips, the stats' bars) survives whole: before, its " ended the
+     attribute and the rest landed as attributes of their own. */
+  console.log("-- quotes in attributes --");
+  var qt = 'Ana "Popescu" o\'Neil';
+  eq(esc(qt), "Ana &quot;Popescu&quot; o&#39;Neil", "esc() takes both quotes");
+  eq(attr(qt), esc(qt), "attr(), the classified block's name for it, is esc()");
+  ok(typeof qq === "undefined", "qq() is gone: esc() is the one escaper");
+  // the sites qq() and attr() left (2026-11): a title with " < & ' in it is
+  // whole in a row's, a chip's and a sheet's attribute, never escaped twice
+  var qt3 = 'Tom "T" <b> & o\'Neil &amp; co';
+  var qe3 = { id: 990003, kind: "personal_log", title: qt3, content: "",
+              created_at_utc: fmtUtc(new Date()), start_date: fmtUtc(new Date()) };
+  var qAt = function (html, sel, at, want, label) {
+    var d = document.createElement("div");
+    d.innerHTML = html;
+    var el = d.querySelector(sel);
+    ok(!!el, label + ": rendered");
+    if (el) eq(el.getAttribute(at), want, label + ": its " + at + " whole");
+  };
+  qAt(tplRowHead({ e: qe3, k: 0, type: "change" }), ".tplopen", "aria-label", "open " + shownTitleText(qe3), "a template sheet's row, Open");
+  qAt(tplRowHTML({ e: qe3, k: 0, type: "change", tick: true, cols: {} }), "input[data-tick]", "aria-label", "change " + shownTitleText(qe3), "the row's tick");
+  qAt(calChip(qe3), ".mce", "title", (localOf(qe3.created_at_utc).slice(11) || "--:--") + " · " + kindLabel(qe3.kind) + " · #990003 · " + calName(qe3) +
+      " — drag to move it, click to open it", "the calendar's chip");
+  qAt(tplFieldHTML({ label: "who", type: "choice", opts: [qt3, "b"] }, 0), "button[data-v]", "data-v", qt3, "a template sheet's option");
+  qAt(tplFieldHTML({ label: "who", type: "text", def: qt3 }, 1), "#tplIn1", "value", tplDefault({ label: "who", type: "text", def: qt3 }), "a sheet's field value");
+  qAt(queueJobCtl({ id: "j1", title: qt3 }), "[data-qjc]", "aria-label", "Cancel " + qt3 + "'s job", "the queue's Cancel, a name esc()'d once");
+  qAt(listRibbon(document.createElement("div"), "back", 2, qt3), "button.blhead", "data-label", qt3, "a list's ribbon label");
+  var qe = { id: 990001, kind: "personal_log", title: qt, content: "",
+             created_at_utc: fmtUtc(new Date()), start_date: fmtUtc(new Date()) };
+  var qWhole = function (html, sel, label) {
+    var d = document.createElement("div");
+    d.innerHTML = html;
+    var el = d.querySelector(sel);
+    ok(!!el, label + ": rendered");
+    if (!el) return;
+    has(el.getAttribute("title") || "", qt, label + ": the title attribute holds the title whole");
+    ok(!/title="[^"]*Ana "/.test(html) && html.indexOf("o'Neil") < 0, label + ": no bare quote in the markup");
+    eq(el.getAttribute("popescu\""), null, label + ": nothing after the quote became an attribute");
+  };
+  qWhole(calChip(qe), ".mce", "the calendar's chip");
+  qWhole(calBlockHtml({ e: qe, from: 600, to: 660, col: 0, cols: 1 }), ".calblk", "the calendar's block");
+  qWhole(`<a class="wiki" title="${esc(qt)}">x</a>`, ".wiki", "a bare title=\"${esc()}\"");
   has(mdRender("![pic](../assets/x.jpg)"), "mdimg", "local images become chips, not requests");
   ok(mdRender("![pic](../assets/x.jpg)").indexOf("<img") < 0, "and never fetch anything");
 
@@ -714,6 +848,9 @@ autosaveMs = 0;
   has(mdRender("- DONE buy milk"), 'class="task done"', "DONE too");
   has(mdRender("date:: 2024-07-27"), "mdprop", "property lines are recognised");
   has(mdRender("```\nx < y\n```"), "<pre class=\"mdcode\">x &lt; y", "fences are opaque and escaped");
+  h = mdRender("Blue:\n```css ui-patch\n/* new: x */\nheader{--a:var(--b)}\n```\nDone.");
+  ok(h.indexOf("<pre class=\"mdcode\">/* new: x */\nheader{--a:var(--b)}</pre>") >= 0 && h.indexOf("ui-patch") < 0 && /Done\./.test(h.split("</pre>")[1] || ""),
+     "a fence's info string of two words (the architect's ```css ui-patch) opens it, and its close ends it");
   has(mdRender("> quoted"), "<blockquote>quoted</blockquote>", "blockquote");
   has(mdRender("---"), "<hr>", "rule");
   has(mdRender("a **b** c"), "<b>b</b>", "bold");
@@ -1096,28 +1233,28 @@ autosaveMs = 0;
     var ovOn = function () { return $("#ov").classList.contains("on"); };
     var at = history._i;
     eq(location.pathname, "/", "the list is the app's own directory");
-    openTasks();
+    openReports();
     runTimers();
-    eq(location.pathname, "/tasks", "the task board is ./tasks");
+    eq(location.pathname, "/reports", "the Reports page is ./reports");
     eq(history._i, at + 1, "opening it is one step");
     openStats();
     runTimers();
     eq(location.pathname, "/stats", "another view is a page of its own");
-    eq(history._i, at + 2, "pushed on top of the board");
+    eq(history._i, at + 2, "pushed on top of the reports");
     history.back();
-    ok(ovOn() && st.route && st.route.v === "tasks", "Back reopens the task board");
-    eq(location.pathname, "/tasks", "at its url");
+    ok(ovOn() && st.route && st.route.v === "reports", "Back reopens the Reports page");
+    eq(location.pathname, "/reports", "at its url");
     history.back();
     ok(!ovOn() && !st.route, "the next Back closes it, back on the list");
     history.forward();
-    ok(ovOn() && st.route && st.route.v === "tasks", "Forward opens it again");
+    ok(ovOn() && st.route && st.route.v === "reports", "Forward opens it again");
     // closing a view by hand is the Back it would have been, not a new step
     var len = history._st.length;
     closeOv();
     runTimers();
     eq(location.pathname, "/", "closing the view returns to the list's url");
     eq(history._i, at, "by stepping back onto it");
-    eq(history._st.length, len, "and the board stays there for Forward");
+    eq(history._st.length, len, "and the page stays there for Forward");
 
     // a month to the next replaces; the calendar is one step however far it walks
     openMonth("2026-03");
@@ -1133,13 +1270,13 @@ autosaveMs = 0;
 
     // an entry opened from a view: Back returns to the view
     var row = st.view[0];
-    openTasks();
+    openReports();
     runTimers();
     closeOv(); select(row.id);
     runTimers();
     eq(location.pathname, "/entry/" + row.id, "an entry is ./entry/<id>");
     history.back();
-    eq(st.route && st.route.v, "tasks", "Back from it is the board it was opened from");
+    eq(st.route && st.route.v, "reports", "Back from it is the page it was opened from");
     closeOv();
     runTimers();
 
@@ -1346,8 +1483,8 @@ autosaveMs = 0;
     closeOv(); runTimers();
     dayMode = "md";
 
-    // the task board
-    openTasks();
+    // the task board, a layout of the pane: it stands under the entry
+    showAs("tasks");
     runTimers();
     var tkr = $("#tkrows").querySelector(".tkrow");
     if (tkr) {
@@ -1355,13 +1492,14 @@ autosaveMs = 0;
       click(tkr);
       runTimers();
       eq($("#bBack").textContent, "‹ Tasks", "an entry from the board: ‹ Tasks");
+      eq(history._i, at + 1, "a step over the board");
       back();
-      ok(ovOn() && st.route && st.route.v === "tasks" && !st.sel, "‹ Tasks is the board again, in the tap");
+      ok(!ovOn() && st.lay === "tasks" && !st.route && !st.sel, "‹ Tasks is the board again, in the tap");
       runTimers();
       eq(history._i, at, "by the Back step");
       eq(location.pathname, "/tasks", "at the board's url");
-      closeOv(); runTimers();
     } else ok(true, "(no task in this journal to open)");
+    showAs("list"); runTimers();
 
     // a search, and the list below: they open a row of the suite's own, the
     // newest and the only one with its word - what the journal's own newest
@@ -1549,6 +1687,251 @@ autosaveMs = 0;
   await refetchInto(target);
   delete CDAV[target.id];
   unplant(target);
+
+  /* the date chip (docs/design/date-grammar.md): nothing is written for it but by a save */
+  var dgTask = await plant({ kind: "task", title: "Ring Bob", content: "x" });
+  var dgDue = function (e) { return (CDAV[e.id] || { extra: "" }).extra; };
+  var dgKey = function (el, key) { dispatch(el, "keydown", { key: key }); };
+  select(dgTask.id);
+  await settle(4);
+  setRead(false);
+  await settle(2);
+  var head = $("#e_head"), chip = $("#e_date");
+  ok(chip.hidden, "a task's chip is hidden until words read as a date");
+  input(head, "Ring Bob Friday at 5 pm");
+  var dgG = dateGrammar("Ring Bob Friday at 5 pm");
+  ok(!chip.hidden, "typed, the date chip shows");
+  eq(chip.textContent, dtgShow(dgG), "the chip says the date");
+  has(chip.textContent, ", 17:00", "with its time");
+  ok(!$("#e_headu").hidden, "the words are underlined");
+  eq($("#e_headu").querySelector("u").textContent, "Friday at 5 pm", "those words");
+  await runSave(true);
+  await settle(4);
+  eq(dgDue(dgTask), "", "an autosave is no tap: no due is set");
+  ok(!chip.hidden, "and the chip stands");
+  eq(dgTask.title, "Ring Bob Friday at 5 pm", "the title was saved");
+  setForm(dgTask);                     // what deltaSync does when the write comes back
+  ok(!chip.hidden, "the write coming back through the form leaves the chip");
+  eq(chip.textContent, dtgShow(dgG), "with its date");
+  click(chip);
+  eq(chip.textContent, "take " + dtgShow(dgG), "a tap refuses it, and offers the date back");
+  ok($("#e_headu").hidden, "the underline goes");
+  click(chip);
+  eq(chip.textContent, dtgShow(dgG), "a second tap takes it back");
+  click(chip);
+  await save();
+  await settle(6);
+  eq(dgDue(dgTask), "", "refused, a save sets no due");
+  eq(dgTask.title, "Ring Bob Friday at 5 pm", "and the words stay");
+  input(head, "Ring Bob Friday at 5 pm ok");
+  ok(chip.hidden, "the same words are not read again");
+  input(head, "Ring Bob Friday at 5 pm, then Monday");
+  eq(chip.textContent, dtgShow(dateGrammar("Monday")), "other words are");
+  // Backspace and Escape straight after the phrase refuse it; later they do not
+  input(head, "Ring Bob Monday");
+  head.setSelectionRange(15, 15);
+  dgKey(head, "Backspace");
+  eq(head.value, "Ring Bob Monday", "Backspace after the phrase takes no letter");
+  has(chip.textContent, "take ", "and refuses it");
+  input(head, "Ring Bob next Tuesday");
+  head.setSelectionRange(21, 21);
+  dgKey(head, "Escape");
+  has(chip.textContent, "take ", "Escape after the phrase refuses it");
+  input(head, "Ring Bob Wednesday and then some");
+  head.setSelectionRange(32, 32);
+  dgKey(head, "Backspace");
+  ok(!/^take /.test(chip.textContent), "further on, a Backspace is a Backspace");
+  // accepted: the save sets DUE and DTSTART, the words stay in the title
+  input(head, "Ring Bob tomorrow at 18:00");
+  var dgTom = dateGrammar("tomorrow at 18:00");
+  await save();
+  await settle(8);
+  has(dgDue(dgTask), "DUE:" + cdavDateVal(dgTom.due, false).value, "a save sets DUE");
+  has(dgDue(dgTask), "DTSTART:" + cdavDateVal(dgTom.due, false).value, "and DTSTART, the task having none");
+  eq(dgTask.title, "Ring Bob tomorrow at 18:00", "the words stay in the title");
+  ok(chip.hidden, "the chip goes");
+  has($("#toast").textContent, "due " + dtgShow(dgTom), "the toast says the due");
+  input(head, "Ring Bob tomorrow at 18:00 sharp");
+  ok(chip.hidden, "a date already taken is not offered over itself");
+  // a door is a save
+  input(head, "Ring Bob 12 Nov");
+  ok(!chip.hidden, "a new phrase in the same entry");
+  var dgDoorG = dateGrammar("12 Nov");
+  leaveEntry();
+  await saveChain;
+  await settle(8);
+  has(dgDue(dgTask), "DUE;VALUE=DATE:" + isoDay(dgDoorG.due).replace(/-/g, ""), "leaving takes the date, all day");
+  // an old title's words are not offered on opening or after an edit
+  select(dgTask.id);
+  await settle(4);
+  setRead(false);
+  await settle(2);
+  ok(chip.hidden, "reopened: no chip");
+  input(head, head.value + " please");
+  ok(chip.hidden, "edited: the words it came with stay words");
+  setClean();
+  // the kind decides
+  var dgNote = await plant({ kind: "personal_log", title: "A log", content: "x" });
+  select(dgNote.id);
+  await settle(4);
+  setRead(false);
+  await settle(2);
+  input(head, "A log tomorrow");
+  ok(chip.hidden, "not a task: no chip");
+  input($("#e_kind"), "task");
+  ok(!chip.hidden, "made a task, it reads the heading");
+  setForm(dgNote);
+  setClean();
+  // a new draft: the create lands first, then the due
+  newEntry();
+  await settle(2);
+  input($("#e_kind"), "task");
+  input(head, "Pay rent end of month");
+  await save();
+  await settle(10);
+  var dgNew = st.sel;
+  has(dgDue(dgNew), "DUE;VALUE=DATE:", "a new task's first save sets the due");
+  eq(dgNew.title, "Pay rent end of month", "with the words in its title");
+  closeOv();
+  // the setting: an entry, written only when it is changed
+  ok(dtgOn(), "parse dates as I type is on with no entry");
+  ok(!dtgStore(), "and no entry is written for that");
+  await dtgSet(false);
+  await settle(4);
+  has(dtgStore().content, "parse_as_typed:: off", "off is a line in a settings entry");
+  ok(!dtgOn(), "and read back");
+  select(dgTask.id);
+  await settle(4);
+  setRead(false);
+  await settle(2);
+  input(head, "Ring Bob Saturday week tomorrow");
+  ok(chip.hidden, "off, nothing is read");
+  setForm(dgTask);
+  setClean();
+  await dtgSet(true);
+  await settle(4);
+  has(dtgStore().content, "parse_as_typed:: on", "on again, the same entry");
+  ok(dtgOn(), "and on");
+  var dgSet = dtgStore();
+  // the capture box
+  var dgCaps = DB.length;
+  openCapture({ kind: "task" });
+  await settle(2);
+  var qc = $("#qc_text");
+  input(qc, "Ring Ana on 12 Nov at 9");
+  eq($("#qc_date").textContent, dtgShow(dateGrammar("12 Nov at 9")), "the capture line has the chip");
+  eq($("#qc_textu").querySelector("u").textContent, "on 12 Nov at 9", "and the underline");
+  eq(DB.length, dgCaps, "and writes nothing");
+  click($("#qc_ok"));
+  await settle(10);
+  var dgCap = st.all.find(function (r) { return r.content === "Ring Ana on 12 Nov at 9"; });
+  ok(!!dgCap, "captured, the words kept");
+  has(dgDue(dgCap), "DUE:", "with the due");
+  has($("#toast").textContent, "captured #" + dgCap.id, "the toast says both");
+  has($("#toast").textContent, "due ", "the toast says both: the due");
+  openCapture({ kind: "task" });
+  await settle(2);
+  input($("#qc_text"), "Ring Ana tomorrow");
+  $("#qc_text").setSelectionRange(17, 17);
+  dgKey($("#qc_text"), "Escape");
+  ok($("#ov").classList.contains("on"), "Escape after the phrase refuses it and leaves the box up");
+  has($("#qc_date").textContent, "take ", "the chip offers it back");
+  click($("#qc_ok"));
+  await settle(10);
+  var dgCap2 = st.all.find(function (r) { return r.content === "Ring Ana tomorrow"; });
+  ok(!!dgCap2 && !dgDue(dgCap2), "captured refused: the words, no due");
+  openCapture({ kind: "personal_log" });
+  await settle(2);
+  input($("#qc_text"), "Ring Ana tomorrow");
+  ok($("#qc_date").hidden, "a log's capture reads nothing");
+  input($("#qc_kind"), "task");
+  ok(!$("#qc_date").hidden, "a task's does, the kind changed");
+  voiceHeard("computer not a date");
+  has($("#qc_date").textContent, "take ", "'not a date' refuses the capture's chip");
+  voiceHeard("computer it is a date");
+  ok(!/^take /.test($("#qc_date").textContent), "'it is a date' takes it back");
+  closeOv();
+  // spoken: the date said first, and a moment to refuse it
+  select(dgNote.id);
+  await settle(4);
+  var dgVoice = await plant({ kind: "task", title: "Spoken", content: "x" });
+  select(dgVoice.id);
+  await settle(4);
+  setClean(); hideToast();
+  voiceHeard("computer due thursday at 18:00");
+  has($("#toast").textContent, "due Thursday", "the toast says the date in full");
+  has($("#toast").textContent, ", 18:00", "and the time");
+  eq(dgDue(dgVoice), "", "before it is saved");
+  voiceHeard("computer not a date");
+  await settle(10);
+  eq(dgDue(dgVoice), "", "'not a date' takes it back");
+  has($("#toast").textContent, "no due set", "and says so");
+  voiceHeard("computer due friday");
+  await settle(10);
+  has(dgDue(dgVoice), "DUE;VALUE=DATE:", "a day alone is an all-day due, written after its moment");
+  has(dgDue(dgVoice), "DTSTART;VALUE=DATE:", "with its start");
+  voiceHeard("computer no due");
+  await settle(10);
+  ok(!/DUE/.test(dgDue(dgVoice)) && !/DTSTART/.test(dgDue(dgVoice)), "'no due' with nothing standing clears it, and the start it brought");
+  voiceHeard("computer not a date");
+  has($("#toast").textContent, "no date to refuse", "'not a date' with none says so");
+  voiceHeard("computer due whenever you like");
+  has($("#toast").textContent, "no date in", "words that are no date are refused");
+  // said on one entry, written on it, whatever is open when the moment is up
+  var dgOther = await plant({ kind: "task", title: "Another", content: "x" });
+  voiceHeard("computer due friday");
+  select(dgOther.id);
+  await settle(10);
+  has(dgDue(dgVoice), "DUE;VALUE=DATE:", "the due lands on the entry it was said on");
+  eq(dgDue(dgOther), "", "not on the one opened since");
+  voiceHeard("computer no due");
+  await settle(4);
+  select(dgVoice.id);
+  await settle(4);
+  voiceHeard("computer no due");
+  await settle(10);
+  // a copy's title is nobody's typing: no chip, no due from it
+  var dgRent = await plant({ kind: "task", title: "Rent Friday", content: "x" });
+  select(dgRent.id);
+  await settle(4);
+  ok($("#e_date").hidden, "an opened title is not offered");
+  startNew(Object.assign({}, dgRent, { id: undefined }), "COPY", true);
+  ok($("#e_date").hidden, "nor a copy's");
+  input($("#e_head"), "Rent Friday, ring Monday");
+  has($("#e_date").textContent, dtgShow(dateGrammar("Monday")), "only what is typed on it");
+  setClean();
+  closeEditor();
+  await settle(4);
+  // no link: the due waits on this device and lands with the link back
+  var dgGone = await plant({ kind: "task", title: "Offline", content: "x" });
+  var dgApi = api, dgG2 = dateGrammar("tomorrow");
+  api = function (path, o) { return /caldav$/.test(path) ? Promise.reject(new Error("no link")) : dgApi(path, o); };
+  ok(await dtgDueOn(dgGone, dgG2), "a due with no link is kept");
+  api = dgApi;
+  has($("#toast").textContent, "when back online", "and says when it will land");
+  eq(dgDue(dgGone), "", "nothing written yet");
+  eq(lsGet(DTG_PEND, []).length, 1, "it waits on this device");
+  ok(!/Offline/.test(lsGetStr(DTG_PEND)), "with no word of the entry");
+  await dtgPendFlush();
+  await settle(4);
+  has(dgDue(dgGone), "DUE;VALUE=DATE:", "the link back writes it");
+  eq(lsGet(DTG_PEND, []).length, 0, "and it is gone");
+  // the setting toggled twice before the first answer: one entry, the last word
+  var dgSets = st.all.filter(function (r) { return r.kind === "settings" && r.title === "dates"; }).length;
+  dtgSet(!dtgOn()); await dtgSet(!dtgOn());
+  await settle(4);
+  ok(st.all.filter(function (r) { return r.kind === "settings" && r.title === "dates"; }).length <= Math.max(1, dgSets), "two toggles, one entry");
+  ok(dtgOn(), "the second word stands");
+  // a dictated capture: the words at once, the date after its moment
+  lsSetStr(QC_KIND, "task");
+  voiceCapture("ring the bank tomorrow at 9");
+  await settle(3);
+  var dgSaid = st.all.find(function (r) { return r.content === "Ring the bank tomorrow at 9"; });
+  ok(!!dgSaid, "a dictated capture is written");
+  await settle(10);
+  has(dgDue(dgSaid), "DUE:", "and its date after the moment");
+  lsSetStr(QC_KIND, "");
+  [dgTask, dgNote, dgNew, dgSet, dgCap, dgCap2, dgVoice, dgSaid].forEach(function (e) { if (e) { delete CDAV[e.id]; unplant(e); } });
 
   console.log("\nsection B: " + TEST.asserts + " assertions, " + TEST.fails.length + " failures");
   globalThis.__phaseB = true;
@@ -1839,6 +2222,20 @@ autosaveMs = 0;
   eq(thrIds(), tA.id + "," + tB.id, "the reader shows the thread, from its start");
   ok($("#rd_thread").querySelector(".blrow.here[data-id=\"" + tB.id + "\"]"), "with this entry marked");
   has(flagSpans(tB), "#" + tA.id, "a continuation's row is flagged with what it continues");
+  // A whole number in both value columns (Number, a template's value:: line)
+  // is one reading: one badge, titled value; one column, or two that differ, as before.
+  (function () {
+    var badges = function (e) { return (numSpans(e).match(/class="num"/g) || []).length; };
+    var same = numSpans({ value_int: 24, value_float: 24 });
+    eq(badges({ value_int: 24, value_float: 24 }), 1, "equal value columns draw one badge");
+    has(same, 'title="value">24<', "titled value, the number once");
+    eq(badges({ value_int: 7, value_float: 0 }), 1, "value_int alone, one badge");
+    has(numSpans({ value_int: 7, value_float: 0 }), 'title="value_int"', "titled value_int");
+    eq(badges({ value_int: 0, value_float: 2.5 }), 1, "value_float alone, one badge");
+    has(numSpans({ value_int: 0, value_float: 2.5 }), 'title="value_float"', "titled value_float");
+    eq(badges({ value_int: 24, value_float: 24.5 }), 2, "different values, both badges");
+    eq(badges({ value_int: 0, value_float: 0 }), 0, "zero in both, no badge");
+  })();
   // the third, by key
   key("w");
   ok(st.isNew && $("#content").value.indexOf("(((" + tB.id + ")))") >= 0, "w continues the open entry");
@@ -2053,6 +2450,72 @@ autosaveMs = 0;
   click(kUndo);
   await settle(6);
   ok(bpool.every(function (e, i) { return dbFind(e.id).kind === bKinds[i]; }), "which gives each row its own kind back");
+  // tags (docs/design/tags.md 6): Tags (and Add, Remove by voice), each row PATCHed with its own list plus or minus one
+  console.log("-- bulk tags --");
+  hideToast();
+  var bTagsWas = bpool.map(function (e) { return (dbFind(e.id).tags || []).slice(); });
+  dbFind(bpool[0].id).tags = ["bt_keep"]; st.byId.get(bpool[0].id).tags = ["bt_keep"];
+  dbFind(bpool[1].id).tags = ["bt_new"]; st.byId.get(bpool[1].id).tags = ["bt_new"];
+  dbFind(bpool[2].id).tags = []; st.byId.get(bpool[2].id).tags = [];
+  ok(!$("#pktag").disabled, "three picked: Tags is offered");
+  click($("#pktag"));
+  has($("#dlgh").textContent, "Tags for 3 entries", "Tags asks which tag");
+  has($("#pkrows").querySelector(".pkr").textContent, "1 of 3", "the picks' own tags first, with how many carry each");
+  input($("#pkq"), "bt new");
+  var btRows = $("#pkrows").querySelectorAll(".pkr");
+  ok([].some.call(btRows, function (r) { return /bt_new/.test(r.textContent) && /1 of 3/.test(r.textContent); }),
+     "an existing tag, with how many of the picks carry it");
+  input($("#pkq"), "bt fresh");
+  btRows = $("#pkrows").querySelectorAll(".pkr");
+  has(btRows[btRows.length - 1].textContent, "new tag", "a name nobody has used is the last row, new tag");
+  before = DBLOG.length;
+  click(btRows[btRows.length - 1]);
+  await settle(6);
+  var bPatch = DBLOG.slice(before).filter(function (l) { return l.indexOf("PATCH") === 0; });
+  eq(bPatch.length, 3, "one PATCH a row");
+  var bP0 = bPatch.find(function (l) { return l.indexOf("/entries/" + bpool[0].id + " ") >= 0; }) || "";
+  ok(/\{"tags":\["bt_keep","bt_fresh"\]\}$/.test(bP0), "each its own list plus the tag (" + bP0 + ")");
+  ok(bpool.every(function (e) { return st.byId.get(e.id).tags.indexOf("bt_fresh") >= 0; }), "every pick carries it, here");
+  eq(st.byId.get(bpool[0].id).tags.join(","), "bt_keep,bt_fresh", "and its other tags stay");
+  has($("#toast").textContent, "3 entries tagged bt_fresh", "the toast says it");
+  click($("#toast").querySelector("button"));
+  await settle(6);
+  eq(dbFind(bpool[0].id).tags.join(","), "bt_keep", "Undo gives each row its own list back");
+  eq(dbFind(bpool[2].id).tags.join(","), "", "an untagged one untagged again");
+  hideToast();
+  // a tag every pick has: the same button takes it off them all
+  click($("#pktag"));
+  click([].find.call($("#pkrows").querySelectorAll(".pkr"), function (r) { return /^bt_keep/.test(r.querySelector(".pkl").textContent); }));
+  await settle(6);
+  ok(bpool.every(function (e) { return dbFind(e.id).tags.indexOf("bt_keep") >= 0; }), "a tag on some picks: Tags adds it to every one");
+  hideToast();
+  click($("#pktag"));
+  var btAll = [].find.call($("#pkrows").querySelectorAll(".pkr"), function (r) { return /^bt_keep/.test(r.querySelector(".pkl").textContent); });
+  ok(btAll.classList.contains("on"), "on every pick: its row is ticked");
+  click(btAll);
+  await settle(6);
+  ok(bpool.every(function (e) { return dbFind(e.id).tags.indexOf("bt_keep") < 0; }), "and a tap takes it off them all");
+  click($("#toast").querySelector("button"));
+  await settle(6);
+  eq(dbFind(bpool[0].id).tags.join(","), "bt_keep", "Undo puts each list back");
+  hideToast();
+  bulkTag(false);
+  has($("#dlgh").textContent, "Remove a tag from 3", "Remove (spoken: untag them) asks which");
+  btRows = [].slice.call($("#pkrows").querySelectorAll(".pkr"));
+  eq(btRows.length, 2, "offering only the tags the picks carry");
+  ok(!btRows.some(function (r) { return /new tag/.test(r.textContent); }), "and no new one");
+  before = DBLOG.length;
+  click(btRows.find(function (r) { return /bt_keep/.test(r.textContent); }));
+  await settle(6);
+  bPatch = DBLOG.slice(before).filter(function (l) { return l.indexOf("PATCH") === 0; });
+  eq(bPatch.length, 3, "each row that has it is written");
+  ok(bpool.every(function (e) { return dbFind(e.id).tags.indexOf("bt_keep") < 0; }), "and it is gone from them");
+  eq(dbFind(bpool[1].id).tags.join(","), "bt_new", "their other tags kept");
+  ok(vMatch(vWords("tag them"), 0).cmd.say === "tag them" && vMatch(vWords("untag them"), 0).cmd.say === "untag them",
+     "spoken: tag them, untag them");
+  ok(paletteRows().some(function (r) { return r.label === "picked · add a tag to the 3"; }), "and a palette row");
+  hideToast();
+  bpool.forEach(function (e, i) { dbFind(e.id).tags = bTagsWas[i]; st.byId.get(e.id).tags = bTagsWas[i].slice(); });
   // the schedule
   var bSched = bpool.map(function (e) { var r = dbFind(e.id); return (r.start_date || "") + "|" + (r.end_date || ""); });
   click($("#pksched"));
@@ -2130,15 +2593,17 @@ autosaveMs = 0;
   ok(pkKids.indexOf("pkcount") < pkKids.indexOf("pkall") && pkKids.indexOf("pkall") < pkKids.indexOf("pkacts") &&
      pkKids.indexOf("pkacts") < pkKids.indexOf("pkdone"), "in one row: the count, All, the actions, Done last");
   var acts = [].slice.call($("#pkacts").children).map(function (c) { return c.id; });
-  eq(acts.join(","), "pkkind,pksched,pkjoin,pkdel", "Kind, Schedule, Join, then Delete");
+  eq(acts.join(","), "pkkind,pktag,pksched,pkjoin,pkrcp,pkdel", "Kind, Tags, Schedule, Join, Recipe, then Delete");
   TEST.mobile = true;
   pickMode(true);
   ok($("#pkacts").parentNode === $("#lfoot"), "on a phone they move into the list's foot");
   ok($("#lfoot").contains($("#pkdel")) && !$("#pickbar").contains($("#pkkind")), "the same buttons, moved, not copied");
+  ok($("#pkrcp").parentNode === $("#pickbar") && !$("#pkacts").contains($("#pkrcp")), "all but Recipe, up in the bar: six in the foot would be under 44px");
   pickMode(false);
   TEST.mobile = false;
   pickMode(true);
   ok($("#pkacts").parentNode === pkBar, "and back into the bar on the desk");
+  eq($("#pkrcp").parentNode === $("#pkacts") && $("#pkrcp").nextElementSibling, $("#pkdel"), "Recipe back in its row, before Delete");
   eq($("#pkcount").textContent, "nothing picked", "nothing picked: said");
   ok($("#pkkind").disabled && $("#pkdel").disabled && $("#pkjoin").disabled, "and nothing to press but All and Done");
   var spool = st.all.filter(function (e) { return !e.deleted; }).slice(50, 53);
@@ -2203,6 +2668,12 @@ autosaveMs = 0;
   console.log("-- select mode's writes (slice 5 review) --");
   var wpool = st.view.filter(function (e) { return !e.deleted && e.content && !needsBody(e); }).slice(60, 63);
   eq(wpool.length, 3, "three entries for the writes");
+  // no id in a toast's own words, the titles taken out: the live journal's
+  // titles hold a "#" and digits of their own (the join's check, above)
+  var wNoId = function (t) {
+    t = wpool.reduce(function (s, e) { return s.split(shownTitleText(e)).join(""); }, t);
+    return wpool.every(function (e) { return t.indexOf("#" + e.id) < 0; });
+  };
   var wKinds = wpool.map(function (e) { return e.kind; });
   pickMode(true);
   wpool.forEach(function (e) { pickToggle(e.id); });
@@ -2265,7 +2736,7 @@ autosaveMs = 0;
   // (3) its toast counts, no ids
   has($("#toast").textContent, "undo left 1 as it was", "the toast counts what it could not put back");
   // the ids themselves, not any '#': a title may hold one (a heading, a tag)
-  ok(wpool.every(function (e) { return $("#toast").textContent.indexOf("#" + e.id) < 0; }), "with no id");
+  ok(wNoId($("#toast").textContent), "with no id");
   wpool.forEach(function (e, i) { dbFind(e.id).kind = wKinds[i]; st.byId.get(e.id).kind = wKinds[i]; });
   // (5) nothing changed: said so, not "0 entries are …"
   pickClear();
@@ -2288,6 +2759,10 @@ autosaveMs = 0;
   wpool.forEach(function (e) { pickToggle(e.id); });
   var wsorted = pickedRows(), wTarget = wsorted[0], wStuck = wsorted[2], wGone = wsorted[1];
   var wBefore = dbFind(wTarget.id).content;
+  // a title with a middle dot of its own (a live one: "2 points · Hacker
+  // News"), planted so every journal has one: the toast keeps it as written
+  var wTitle = dbFind(wTarget.id).title, wDot = "Two points · Example board";
+  dbFind(wTarget.id).title = wDot; st.byId.get(wTarget.id).title = wDot;
   api = function (path, o) {
     if (o && o.method === "DELETE" && +path.split("/").pop() === wStuck.id) return Promise.reject(new Error("no answer"));
     return apiW(path, o);
@@ -2308,7 +2783,12 @@ autosaveMs = 0;
   ok(!$("#pkdel").disabled, "and Delete is offered, the Retry");
   var wT = $("#toast").textContent;
   has(wT, shownTitleText(st.byId.get(wTarget.id)), "the toast names the entry by its title");
-  ok(wsorted.every(function (e) { return wT.indexOf("#" + e.id) < 0; }), "never by its id");
+  has(wT, "“" + wDot + "”", "its own middle dot drawn as written, not split as a fact");
+  eq(JSON.stringify(factsSplit("a · “b · c” · d")), JSON.stringify(["a", "“b · c”", "d"]), "factsSplit: a quoted dot kept, the rest split");
+  eq(JSON.stringify(factsSplit("a · b")), JSON.stringify(["a", "b"]), "and plain facts as before");
+  var wFacts = $("#toast .tmsg").children;
+  ok(wFacts.length === 2 && wFacts[0].textContent === "joined into “" + wDot + "”", "the title one fact, the count the other");
+  ok(wNoId(wT), "never by its id");
   var wUndo = $("#toast").querySelector("button");
   ok(wUndo && wUndo.textContent === "Undo", "and keeps an Undo for what landed");
   click(wUndo);
@@ -2317,7 +2797,7 @@ autosaveMs = 0;
   eq(dbFind(wGone.id).deleted, 0, "and the deleted entry");
   ok(st.pick.has(wStuck.id) && st.pick.size === 1, "the picks untouched");
   ok($("#pknote").textContent.indexOf("to finish") < 0, "and \"delete it to finish\" gone, now wrong");
-  ok(wsorted.every(function (e) { return $("#toast").textContent.indexOf("#" + e.id) < 0; }), "the undo's toast with no id either");
+  ok(wNoId($("#toast").textContent), "the undo's toast with no id either");
   hideToast();
   pickMode(false);
   // (3) the join's plain toast and the loading one
@@ -2329,8 +2809,9 @@ autosaveMs = 0;
   await mergePicked();
   ensureBodies = ensW; wsorted[1].content = cW;
   has($("#toast").textContent, "still loading the text of", "a body not loaded yet is said");
-  ok(wsorted.every(function (e) { return $("#toast").textContent.indexOf("#" + e.id) < 0; }), "naming the entry, not its id");
+  ok(wNoId($("#toast").textContent), "naming the entry, not its id");
   pickMode(false);
+  dbFind(wTarget.id).title = wTitle; if (st.byId.get(wTarget.id)) st.byId.get(wTarget.id).title = wTitle;
 
   /* round three: an Undo pressed mid-write waits and runs, never lost; the
      join's Undo restores the rows before the text; a refused Kind keeps its
@@ -2586,6 +3067,26 @@ autosaveMs = 0;
   eq(st.kinds.join(","), kbar.dataset.k, "clicking one filters to that kind");
   ok(!$("#ov").classList.contains("on"), "and closes the dialog");
   clearFilters();
+  // By tag (docs/design/tags.md 6): a second grouping, absent with no tags
+  var sTagRows = st.all.filter(function (e) { return !e.deleted; }).slice(0, 5);
+  var sTagWas = sTagRows.map(function (e) { return e.tags; });
+  st.all.forEach(function (e) { if (sTagRows.indexOf(e) < 0 && e.tags && e.tags.length) e.tagsHeld = e.tags, e.tags = []; });
+  openStats();
+  ok(!/By tag/.test($("#dlg").textContent), "no tags in scope: no By tag section");
+  closeOv();
+  sTagRows.forEach(function (e, i) { e.tags = i < 3 ? ["st_rain"] : ["st_rain", "st_sun"]; });
+  openStats();
+  has($("#dlg").textContent, "By tag", "tags in scope: a By tag section");
+  var tbars = $("#dlg").querySelectorAll(".sbar[data-t]");
+  eq(tbars.length, 2, "a bar a tag");
+  eq(tbars[0].dataset.t + " " + tbars[0].querySelector(".sbn").textContent, "st_rain 5", "the most used first, with its count");
+  ok(tbars[0].querySelector(".sbl[data-quote]"), "the tag is quoted journal text (rule:words)");
+  click(tbars[1]);
+  eq(st.tags.join(","), "st_sun", "a tag's bar is the tag filter");
+  ok(!$("#ov").classList.contains("on"), "and closes the dialog");
+  clearFilters();
+  sTagRows.forEach(function (e, i) { e.tags = sTagWas[i]; });
+  st.all.forEach(function (e) { if (e.tagsHeld) { e.tags = e.tagsHeld; delete e.tagsHeld; } });
 
   console.log("-- 4.3 the statistics read the journal as data --");
   // The chart over time needs two months, and the newest 400 real rows can
@@ -3008,8 +3509,12 @@ autosaveMs = 0;
   eq(pickMatch("", "anything").hit.length, 0, "an empty query matches all, marking nothing");
   eq(pickLabel("a<b", [0, 2]), "<mark>a</mark>&lt;<mark>b</mark>", "marks are drawn around the letters, escaped");
 
-  var realViews = views;
+  // the two views against each other, with none of the journal's own kinds:
+  // a kind of the captain's whose initials are tb (task_birthdays, 5 Nov)
+  // ranks with them, and this check is about views, not about his data
+  var realViews = views, realKindRows = kindRows;
   views = [{ name: "task board", qs: "zz=1" }, { name: "the rabbit hole", qs: "zz=2" }];
+  kindRows = function () { return { kinds: [], counts: new Map() }; };
   key("p");
   input($("#pkq"), "tb");
   eq(pk.rows[0].label, "view · task board", "tb puts the task board view first in the palette");
@@ -3018,6 +3523,7 @@ autosaveMs = 0;
   ok(pk.rows.some(function (r) { return r.label === "view · the rabbit hole"; }),
      "the scattered match is still offered, lower down");
   views = realViews;
+  kindRows = realKindRows;
   closeOv();
 
   // the kind picker: every kind is fuzzy-reachable by its initials, and a
@@ -3570,13 +4076,13 @@ autosaveMs = 0;
   eq(names("where")[0], "location", "and so does /where");
   ok(cmdRank("loc", TITLE_CMDS).every(function (c) { return c.name !== "location"; }), "the title is not offered it");
   var realFetch = fetch, realGeo = navigator.geolocation, realPerm = navigator.permissions;
-  var geoCalls = 0, geoAnswer = null, rev = { name: "Cismigiu" };
+  var geoCalls = 0, geoAnswer = null, rev = { name: "Riverside" };
   navigator.geolocation = { getCurrentPosition: function (ok_, bad) {
     geoCalls++;
     if (geoAnswer === "hang") return;
     setTimeout(function () {
       if (geoAnswer) bad({ code: geoAnswer });
-      else ok_({ timestamp: Date.now(), coords: { latitude: 44.4375, longitude: 26.091666, accuracy: 12.4 } });
+      else ok_({ timestamp: Date.now(), coords: { latitude: 44.4375, longitude: 6.091666, accuracy: 12.4 } });
     }, 0);
   } };
   fetch = function (url, init) {
@@ -3590,13 +4096,13 @@ autosaveMs = 0;
   dispatch(ta, "keydown", { key: "Enter" });
   eq(ta.value, "walked to ", "the command goes at once");
   await settle(3);
-  eq(ta.value, "walked to Cismigiu (44.43750, 26.09167 ±12 m)", "and the place lands where it stood");
-  has($("#toast").textContent, "Cismigiu", "the toast says where");
+  eq(ta.value, "walked to Riverside (44.43750, 6.09167 ±12 m)", "and the place lands where it stood");
+  has($("#toast").textContent, "Riverside", "the toast says where");
   rev = null;
   open("/location");
   dispatch(ta, "keydown", { key: "Enter" });
   await settle(3);
-  eq(ta.value, "44.43750, 26.09167 ±12 m", "a failed place lookup still types the coordinates");
+  eq(ta.value, "44.43750, 6.09167 ±12 m", "a failed place lookup still types the coordinates");
   geoAnswer = 1;
   open("x /location");
   dispatch(ta, "keydown", { key: "Enter" });
@@ -3618,13 +4124,13 @@ autosaveMs = 0;
   eq(ta.value, "z ", "a page already refused types nothing");
   eq(geoCalls, 0, "and does not ask again");
   navigator.permissions = realPerm;
-  rev = { name: "Cismigiu" };
+  rev = { name: "Riverside" };
   open("noted ");
   var vloc = vMatch(vWords("insert my location"), 0);
   eq(vloc && vloc.cmd.say, "insert my location", "the voice order is its own, not show my location");
   vloc.cmd.fn();
   await settle(3);
-  eq(ta.value, "noted Cismigiu (44.43750, 26.09167 ±12 m)", "and types the same at the caret");
+  eq(ta.value, "noted Riverside (44.43750, 6.09167 ±12 m)", "and types the same at the caret");
   fetch = realFetch;
   navigator.geolocation = realGeo;
 
@@ -4118,7 +4624,11 @@ autosaveMs = 0;
   eq(dvEnts.length, dayEntries(busiest).length, "the Day view draws every entry of the day");
   var dvTimes = dvEnts.map(function (d) { return d.querySelector(".dtime").textContent; });
   ok(dvTimes.every(function (t) { return /^\d\d:\d\d$/.test(t); }), "each under its time");
-  eq(dvTimes.join("|"), dvTimes.slice().sort().join("|"), "in clock order");
+  // in time order, read off the stamps: the wall clock's text runs back an
+  // hour on the day the clocks go back (01:43 EDT, then 01:02 EST), so the
+  // drawn times sorted as text fail on such a day with the page right
+  eq(dvEnts.map(function (d) { return d.dataset.id; }).join("|"),
+     dayEntries(busiest).map(function (e) { return String(e.id); }).join("|"), "in clock order");
   var dv0 = st.byId.get(Number(dvEnts[0].dataset.id));
   eq(dvEnts[0].querySelector(".dkind").textContent, kindName(dv0.kind), "the kind by its name, not its slug");
   has(dvEnts[0].getAttribute("style"), kindColor(dv0.kind), "its edge in the kind's colour");
@@ -4435,6 +4945,13 @@ async function answerPrompt(text) {
   var wasAt = mover.created_at_utc;
   var wasHm = localOf(wasAt).slice(11);
   var target = calShiftDays(busiest, -3);
+  // never a day the clocks change on: QuickJS's setHours there is an hour
+  // out (1 Nov 2026 in New York: setHours(5) gives 04, where Chromium and
+  // node give 05), which failed "an hour drop" on the days the synthetic
+  // journal's busiest day fell three after one
+  var clockDay = function (k) { var p = k.split("-").map(Number);
+    return new Date(p[0], p[1] - 1, p[2], 0).getTimezoneOffset() !== new Date(p[0], p[1] - 1, p[2], 23).getTimezoneOffset(); };
+  while (clockDay(target)) target = calShiftDays(target, -1);
   // the restamp on its own first: this is the part with the calendar arithmetic
   eq(dayKey(calRestamp(mover, target)), target, "a move lands on the day it was dropped on");
   eq(localOf(calRestamp(mover, target)).slice(11), wasHm, "keeping the time of day it was written at");
@@ -4475,6 +4992,14 @@ async function answerPrompt(text) {
      was written. The day view is the one place both are on screen at once, so
      it is the one place the difference has to be visible. */
   console.log("-- the calendar: scheduled blocks in the day view --");
+  /* The journal's own scheduled entries are each one more block on the grid
+     of the day they cross: set aside until the day view's checks are done.
+     Every one, not only the planner's day-long plans (a course, a trip,
+     covering today+5 the day the planner went live): on 11-03 the deploy's
+     suite, on the live journal, found a short block on today+5 as well. */
+  var schedAside = st.all.filter(function (e) {
+    return e !== st.all[3] && e.start_date;
+  }).map(function (e) { var w = [e, e.start_date, e.end_date]; e.start_date = ""; e.end_date = ""; return w; });
   var schedDay = calShiftDays(calToday(), 5);   // a future day, so nothing was written in it
   // a local 14:00–15:30 on that day, expressed the way the column stores it
   var blkStart = fmtUtc(new Date(calDate(schedDay).getFullYear(), calDate(schedDay).getMonth(),
@@ -5049,6 +5574,7 @@ async function answerPrompt(text) {
   eq(calTotal(), allN, "and clearing the filters puts everything back");
 
   blk.start_date = ""; blk.end_date = "";
+  schedAside.forEach(function (w) { w[0].start_date = w[1]; w[0].end_date = w[2]; });
   closeOv();
   hideToast();
 
@@ -5314,6 +5840,24 @@ async function answerPrompt(text) {
     dispatch(grip, "pointerup", { pointerId: 1, clientX: x });
   }
   $("#side")._rect = { left: 0 };
+  // under a finger the grip is a button too (C3, gripStep): a tap steps the
+  // width once the double tap's window has passed, a double tap resets it
+  TEST.coarse = true;
+  function tapGrip(grip) {
+    dispatch(grip, "pointerdown", { button: 0, pointerId: 1, clientX: 50 });
+    dispatch(grip, "pointerup", { pointerId: 1, clientX: 50 });
+  }
+  tapGrip($("#sidegrip"));
+  ok($("#sidegrip").classList.contains("pend") && rootStyle.getPropertyValue("--sidew") === "",
+     "a finger's tap on a grip lights it at once, the width held for a second tap");
+  runTimers();
+  var stepped = rootStyle.getPropertyValue("--sidew");
+  ok(/^\d+px$/.test(stepped) && !$("#sidegrip").classList.contains("pend") && lsGetStr("lcars.sidew") === parseInt(stepped, 10) + "",
+     "then it steps the column's width, and remembers it (" + stepped + ")");
+  tapGrip($("#sidegrip")); tapGrip($("#sidegrip")); runTimers();
+  ok(rootStyle.getPropertyValue("--sidew") === "" && lsGetStr("lcars.sidew") == null,
+     "a double tap gives the column its default back");
+  delete TEST.coarse;
   drag($("#sidegrip"), 300);
   eq(rootStyle.getPropertyValue("--sidew"), "300px", "the filters column follows the pointer");
   eq(lsGetStr("lcars.sidew"), "300", "and the width is remembered");
@@ -5481,6 +6025,44 @@ async function answerPrompt(text) {
   ok(document.body.classList.contains("dirty"), "and unsaved");
   setClean();
   closeEditor();
+
+  console.log("-- capture: the tags row (tags.md 7) --");
+  var qtLive = st.all.filter(function (e) { return !e.deleted; }).slice(0, 2);
+  var qtSaved = qtLive.map(function (e) { return [e, e.tags]; });
+  qtLive[0].tags = ["qc_often", "qc_less"]; qtLive[1].tags = ["qc_often"];
+  openCapture();
+  var qtChips = function (sel) {
+    return [].map.call($("#qc_tags").querySelectorAll(".kc" + (sel || "") + ":not(.kcmore)"), function (b) { return b.dataset.t; });
+  };
+  eq(qtChips().slice(0, 2).join(","), "qc_often,qc_less", "the most used tags are chips under the kinds");
+  eq(qtChips(".on").length, 0, "none on at first");
+  click($("#qc_tags").querySelector('[data-t="qc_often"]'));
+  eq(qtChips(".on").join(","), "qc_often", "a tap lights one");
+  eq($("#qc_tags").querySelector('[data-t="qc_often"]').getAttribute("aria-pressed"), "true", "and says it is pressed");
+  ok($("#qc_tagq").hidden, "the tag field is folded away");
+  click($("#qc_tags").querySelector(".kcmore"));
+  ok(!$("#qc_tagq").hidden, "+ tag opens it");
+  eq(document.activeElement, $("#qc_tagq"), "with the caret in it");
+  ok([].some.call($("#qctaglist").children, function (o) { return o.value === "qc_less"; }),
+     "its suggestions are the tags not on yet");
+  $("#qc_tagq").value = "harness new";
+  dispatch($("#qc_tagq"), "keydown", { key: "Enter", ctrlKey: false, metaKey: false });
+  eq(qtChips(".on").join(","), "qc_often,harness_new", "Enter takes a new tag as a lit chip");
+  eq($("#qc_tagq").value, "", "and the field is ready for the next");
+  input($("#qc_tagq"), "qc_less");
+  eq(qtChips(".on").sort().join(","), "harness_new,qc_less,qc_often", "a suggestion picked is a chip at once");
+  $("#qc_text").value = "a tagged capture";
+  $("#qc_kind").value = "work_log";
+  click($("#qc_ok"));
+  await settle(6);
+  // found by its text: the editor handed a draft above may land in the same wait
+  var qtRow = st.all.find(function (e) { return e.content === "a tagged capture"; });
+  ok(!!qtRow, "captured");
+  eq(qtRow && qtRow.kind, "work_log", "under the kind alone");
+  eq(((qtRow && qtRow.tags) || []).slice().sort().join(","), "harness_new,qc_less,qc_often", "with the tags sent as their own field");
+  eq(localStorage.getItem("lcars.qckind"), "work_log", "the kind remembered, never its tags");
+  hideToast();
+  qtSaved.forEach(function (x) { x[0].tags = x[1]; });
 
   console.log("-- capture: the share sheet lands in it --");
   var realSearch = location.search;
@@ -5763,6 +6345,8 @@ async function answerPrompt(text) {
   closeOv();
   $("#fInv").checked = false;
   $("#q").value = "";
+  // the phone's sheet and header (a desk's header holds DESK_HEAD, deskLay)
+  var moreMob = TEST.mobile; TEST.mobile = true;
   openMore();
   var rtile = $("#dlg").querySelectorAll(".shtile").filter(function (b) { return b.textContent.indexOf("Readings") >= 0; })[0];
   ok(rtile, "the phone's ⋯ sheet has a Readings tile");
@@ -5788,6 +6372,7 @@ async function answerPrompt(text) {
   click($("#quickDef"));
   closeOv();
   ok(qx.classList.contains("qoff") && !$("#bChat").classList.contains("qoff"), "Defaults puts it back");
+  TEST.mobile = moreMob;
   click($("#bExplore"));
   ok($("#xpanels"), "which opens the explorer");
   closeOv();
@@ -6193,7 +6778,7 @@ async function answerPrompt(text) {
   eq($("#q").value, "arena", "clicking it brings the search back");
   eq($("#fDone").value, "0", "and the filters with it");
   ok($("#views").querySelector(".vc.on"), "and the chip is lit again");
-  has($("#toast").textContent, "view · open arena", "the toast names it");
+  has($("#toast").textContent, "view open arena", "the toast names it");
   hideToast();
 
   console.log("-- views: forgetting one --");
@@ -6258,7 +6843,7 @@ async function answerPrompt(text) {
   eq(chipNames(), vnames(), "the chips follow in the same frame");
   eq($("#varows").querySelectorAll(".varow")[1].querySelector(".van").textContent, "charlie", "and the sheet's rows");
   ok($("#varows").querySelectorAll(".varow")[1].classList.contains("moved"), "the moved row lit");
-  has($("#toast").textContent, "moved “charlie” up · 2 of 4", "the toast says where it went");
+  has($("#toast").textContent, "moved “charlie” up 2 of 4", "the toast says where it went");
   eq(JSON.parse(localStorage.getItem("lcars.views"))[1].name, "charlie", "kept through saveViews");
   click($("#varows").querySelectorAll(".varow")[0].querySelector('[data-mv="1"]'));
   eq(vnames(), "charlie,alpha,bravo,delta", "down: alpha a place down");
@@ -6273,7 +6858,7 @@ async function answerPrompt(text) {
 
   voiceHeard("computer move the view delta first");
   eq(vnames(), "delta,alpha,charlie,bravo", "\"move the view delta first\"");
-  has($("#toast").textContent, "moved “delta” first · 1 of 4", "with its toast");
+  has($("#toast").textContent, "moved “delta” first 1 of 4", "with its toast");
   voiceHeard("computer move the view delta to the bottom");
   eq(vnames(), "alpha,charlie,bravo,delta", "\"... to the bottom\": last");
   voiceHeard("computer move view alpha down");
@@ -6314,6 +6899,11 @@ async function answerPrompt(text) {
 
   console.log("-- views: kept in the journal, for every device --");
   ok(views$.ready, "a whole load has settled, so the entry may be written");
+  // the views alone: a journal's own pins (the live copy's views entry has
+  // some) are put aside, whenever the boot's read of them landed, and given
+  // back at the end; the pins have their section below
+  var pinsLive = pins;
+  pins = [];
   var vrow = viewsFind();
   if (vrow) { vrow.deleted = 1; dbFind(vrow.id).deleted = 1; }
   views$.row = null;
@@ -6410,6 +7000,8 @@ async function answerPrompt(text) {
   fillKinds();
   paintViews(true);
   refresh();
+
+  pins = pinsLive;
 
   /* ---------- a child's naps, from a sentence ---------- */
   console.log("\n-- naps: a sentence about the child's nap offers a row of the child_sleep role's kind --");
@@ -6582,10 +7174,10 @@ async function answerPrompt(text) {
   /* ---------- the map of a day ---------- */
   console.log("\n-- the map of a day: a pin per place written, opened by a tap --");
   (function () {
-    var p1 = dmPlaces("lunch at\nCafe Central (45.12345, 24.54321 ±12 m)\nthen home");
-    eq(p1.length === 1 && [p1[0].name, p1[0].lat, p1[0].lon].join("|"), "Cafe Central|45.12345|24.54321",
+    var p1 = dmPlaces("lunch at\nCafe Central (45.12345, 4.54321 ±12 m)\nthen home");
+    eq(p1.length === 1 && [p1[0].name, p1[0].lat, p1[0].lon].join("|"), "Cafe Central|45.12345|4.54321",
        "a place as /location types it: name, latitude, longitude");
-    var p2 = dmPlaces("here: 44.43210, 26.10987 ±8 m and back at - Home (44.4, 26.1)");
+    var p2 = dmPlaces("here: 44.43210, 6.10987 ±8 m and back at - Home (44.4, 6.1)");
     eq(p2.length === 1 && p2[0].name + "|" + p2[0].lat, "|44.4321", "bare coordinates, with no name; too few decimals is no place");
     eq(dmPlaces("3.5, 4.25 and 12.50, 7.75").length, 0, "nor are numbers in a sentence");
     eq(dmPlaces("(95.12345, 24.54321)").length, 0, "nor a latitude past the pole");
@@ -6611,9 +7203,9 @@ async function answerPrompt(text) {
   has($("#dmsay").textContent, "no places written this day", "no coordinates that day: one line says so");
   ok($("#dmbtn").hidden && $("#dmbox").hidden, "and there is no map to open");
   closeOv();
-  var dmB = await plant({ title: "dm cafe", content: "coffee\nCafe Central (45.12345, 24.54321 ±12 m)",
+  var dmB = await plant({ title: "dm cafe", content: "coffee\nCafe Central (45.12345, 4.54321 ±12 m)",
                           created_at_utc: fmtUtc(new Date(2001, 0, 2, 13, 0, 0)) });
-  var dmC = await plant({ title: "dm park", content: "44.43210, 26.10987 ±8 m",
+  var dmC = await plant({ title: "dm park", content: "44.43210, 6.10987 ±8 m",
                           created_at_utc: fmtUtc(new Date(2001, 0, 2, 15, 0, 0)) });
   refresh();
   openDay(dmKey);
@@ -6647,7 +7239,13 @@ async function answerPrompt(text) {
   await settle(6);
   eq(dayOpen, dmKey, "“show the map of the day” opens the open entry's day");
   eq(fakeMap.markers.length, 2, "with its map drawn");
+  eq(dmStartOn(dmKey), dmC.id, "and starts the page on the open entry when it names a place");
   closeOv();
+  closeEditor(); setClean();
+  select(dmA.id);
+  eq(dmStartOn(dmKey), dmB.id, "on the day's first entry with a place when the open one has none (short 27)");
+  closeEditor(); setClean();
+  eq(dmStartOn(dmKey), dmB.id, "and with nothing open");
   voiceHeard("computer map of today");
   await settle(4);
   eq(dayOpen, isoDay(new Date()), "“map of today” opens today");
@@ -6763,9 +7361,12 @@ async function answerPrompt(text) {
   /* ---------- alert conditions ---------- */
   console.log("\n-- alert: the palette follows the ship's condition, after a hold --");
   var alT = Date.now();
-  // the fixture's own overdue tasks set aside, so each condition is tried alone
+  // the fixture's own overdue tasks set aside, so each condition is tried
+  // alone - and those falling due within the day too: the checks below tick
+  // the clock up to ~90s past alT, and on the live journal's copy a task due
+  // in that minute became overdue mid-run (the deploy of 2026-11-12, 10:58)
   var alOd = st.all.filter(function (e) {
-    return e.start_date && !e.deleted && !Number(e.done_bool) && taskKind(e.kind) && !crewWritten(e.kind) && utcMs(e.start_date) < alT;
+    return e.start_date && !e.deleted && !Number(e.done_bool) && taskKind(e.kind) && !crewWritten(e.kind) && utcMs(e.start_date) < alT + 86400e3;
   });
   alOd.forEach(function (e) { e.done_bool = 1; });
   st.bodyGen++;
@@ -6819,11 +7420,25 @@ async function answerPrompt(text) {
   var alTask = await plant({ kind: "task", title: "zebra alert task", start_date: fmtUtc(new Date(alT - 3600e3)), done_bool: 0 });
   var alCrew = await plant({ kind: "task_no1", title: "zebra alert crew task", start_date: fmtUtc(new Date(alT - 3600e3)), done_bool: 0 });
   alSettle(alT + 70000);
-  eq(document.body.dataset.alert, "red", "a task past due: red alert");
+  eq(document.body.dataset.alert, "blue", "a task past due, and nothing else: blue alert, the lesser one");
+  eq($("#halert").dataset.level, "blue", "the header's line in blue");
   eq($("#halert").textContent, "1 overdue", "one overdue: the crew's own tasks are not counted");
+  eq($("#halert").getAttribute("aria-label"), "blue alert: 1 overdue", "named by its level");
+  ob.offline = true;
+  alertTick(alT + 72500);
+  eq(document.body.dataset.alert, "blue", "the link lost as well: blue holds until the hold");
+  alertTick(alT + 74500);
+  eq(document.body.dataset.alert, "red", "then red wins over the overdue");
+  eq($("#halert").textContent, "offline, 1 overdue", "the line naming both");
+  ob.offline = false;
+  alSettle(alT + 75000);
+  eq(document.body.dataset.alert, "blue", "back online: blue again");
   hideToast();
   voiceHeard("computer why the alert");
-  has($("#toast").textContent, "red alert · 1 overdue", "“why the alert” says it in a toast");
+  has($("#toast").textContent, "blue alert: 1 overdue", "“why the alert” says it in a toast");
+  hideToast();
+  voiceHeard("computer why blue alert");
+  has($("#toast").textContent, "blue alert: 1 overdue", "and so does “why blue alert”");
   hideToast();
   click($("#halert"));
   has($("#toast").textContent, "1 overdue", "and so does a tap on the line");
@@ -6834,12 +7449,13 @@ async function answerPrompt(text) {
   var alTask2 = await plant({ kind: "task", title: "zebra alert older task", start_date: fmtUtc(new Date(alT - 3 * 86400e3)), done_bool: 0 });
   var alOp2 = { id: 1999999998, stuck: true, held: false };
   ob.ops.set(alOp2.id, alOp2);
-  alSettle(alT + 75000);
-  eq($("#halert").textContent, "1 not sent · 2 overdue", "the line names both reasons");
+  alSettle(alT + 78000);
+  eq(document.body.dataset.alert, "red", "a write not sent with them: red");
+  eq($("#halert").textContent, "1 not sent, 2 overdue", "the line names both reasons");
   hideToast();
   click($("#halert"));
   ok($("#ov").classList.contains("on"), "a tap opens the alert's sheet");
-  has($("#dlgh").textContent, "red alert · 1 not sent · 2 overdue", "headed by the toast's line");
+  has($("#dlgh").textContent, "red alert: 1 not sent, 2 overdue", "headed by the toast's line");
   var alR = $("#alrows").querySelectorAll(".alrow");
   eq(alR.length, 3, "a row per overdue task, and one for the other reason");
   has(alR[0].textContent, "zebra alert older task", "the most overdue first");
@@ -6860,7 +7476,7 @@ async function answerPrompt(text) {
   ob.ops.delete(alOp2.id);
   alTask2.done_bool = 1;
   alTask.done_bool = 1; st.bodyGen++;
-  alSettle(alT + 80000);
+  alSettle(alT + 85000);
   ok(!document.body.dataset.alert, "done: green");
   hideToast();
   voiceHeard("computer why the alert");
@@ -6928,6 +7544,52 @@ async function answerPrompt(text) {
   console.log("\nsection F: " + TEST.asserts + " assertions, " + TEST.fails.length + " failures");
   globalThis.__phaseF = true;
 })().catch(function (e) { console.log("SUITE F THREW: " + e + "\n" + (e && e.stack)); });
+
+/* The canvas's gestures pinned: the link graph's and the flat star chart's
+   pan, pinch, wheel and zoom as they are, each camera after a scripted
+   sequence held to 1e-9 (got is a flat list of numbers). The redesign's
+   family 8 measured them and they stay two copies (canvas-baseline.md in
+   the research notes); a change to either view's gestures moves these. */
+// recorded on main f37c9a8f (0.423.14): [scale, tx, ty] after each step (the graph's drag: x, y, pin)
+var GRAPH_PIN = [
+  0.417635105705636, 132.9459577177456, 74.7094682883092,
+  0.626452658558454, 10199.418936576614, 10112.064202432466,
+  0.6695200067963896, 12255.255471881868, 12192.20747256151,
+  0.6695200067963896, 12255.255471881868, 12192.20747256151,
+  0.7102866979538011, 14220.73505124227, 14156.763721037656,
+  0.7102866979538011, 14220.73505124227, 14156.763721037656,
+  300, 420, 1,
+  0.5, 100, 50,
+  0.5, 102, 51,
+  0.5, 137, 29,
+  0.675, -5, -37.5,
+  0.37037037037037035, 177.7777777777778, 114.81481481481484
+];
+var STAR_PIN = [
+  3.4336103530539437, 93.98337881676338, 62.65558587784224,
+  5.150415529580916, 10140.975068225147, 10093.98337881676,
+  5.504496139108467, 12192.793706253913, 12172.883629036081,
+  5.504496139108467, 12192.793706253913, 12172.883629036081,
+  5.839661767920576, 14154.470024348564, 14136.263259706968,
+  5.839661767920576, 14154.470024348564, 14136.263259706968,
+  3, 120, 80,
+  3, 157, 59,
+  4.5, -20, -30,
+  2, 213.33333333333334, 153.33333333333334
+];
+function pinNear(got, want, what) {
+  var bad = got.length !== want.length || got.some(function (g, k) { return !(Math.abs(g - want[k]) < 1e-9); });
+  ok(!bad, what + (bad ? " (got " + JSON.stringify(got) + ")" : ""));
+}
+// a 2D context that takes every call and answers measureText
+function noCtx() {
+  return new Proxy({}, { get: function (o, k) {
+    if (k in o) return o[k];
+    if (k === "measureText") return function (t) { return { width: String(t).length * 7 }; };
+    if (k === "createImageData") return function (w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; };
+    return function () {};
+  } });
+}
 
 /* ===================== suite E: failure modes ===================== */
 // the page's speech queue state, taken here: suite E has a `say` of its own
@@ -7133,11 +7795,28 @@ var sayQ = say;
 
   console.log("-- a day view fills its own holes --");
   st.read = true;
-  var dayBar = $("#list").querySelector(".day");
-  openDay(dayBar.dataset.day);
-  await settle(10);
-  ok(dayEntries(dayBar.dataset.day).every(function (e) { return !needsBody(e); }),
-     "opening a day fetched the bodies it needed");
+  // a day of a size a person writes (the live journal's today can be hundreds
+  // of the crew's rows, whose fetch outlasts any fixed wait: the deploy of 31
+  // Oct 2026), and the wait until its fetches have drained, bounded
+  // of 31 Oct 2026). The day is read off the rows, not the bars on screen:
+  // on the live journal every bar drawn can be a crew day of hundreds (the
+  // deploy of 1 Nov 2026), so the newest day of 3 to 40 entries, opened
+  // whether its bar is drawn or not; else the smallest day there is.
+  var dayN = {};
+  st.view.forEach(function (e) { var k = (st.dayOf || function (x) { return dayKey(x.created_at_utc); })(e); if (k) dayN[k] = (dayN[k] || 0) + 1; });
+  var dayKeys = Object.keys(dayN).sort().reverse();
+  var dayPick = dayKeys.filter(function (k) { return dayN[k] >= 3 && dayN[k] <= 40; })[0] ||
+    dayKeys.slice().sort(function (x, y) { return dayN[x] - dayN[y]; })[0];
+  openDay(dayPick);
+  var dayHoles = function () { return dayEntries(dayPick).filter(needsBody).length; };
+  // waited on until the holes stop falling (10 rounds with no progress), not a fixed count
+  for (var dw = 0, dStill = 0, dLast = dayHoles(); dw < 300 && dLast && dStill < 10; dw++) {
+    await settle(10);
+    var dNow = dayHoles();
+    dStill = dNow < dLast ? 0 : dStill + 1;
+    dLast = dNow;
+  }
+  ok(!dayHoles(), "opening a day fetched the bodies it needed (" + dayHoles() + " of " + dayEntries(dayPick).length + " still without one)");
   ok($("#dayout").textContent.length > 0, "and the day has text in it");
   click($("#dayclose"));
 
@@ -7641,6 +8320,84 @@ var sayQ = say;
   has($("#gnote").textContent, "depth 1", "and how far out it reached");
   ok(graphHit(-9999, -9999) === null, "nothing is hit outside the picture");
 
+  console.log("-- the graph's gestures, pinned: wheel, pinch, a third finger, drag, pan, tap, dblclick, Fit, + and - --");
+  (function () {
+    var cv = $("#gcanvas"), was = { w: gv.w, h: gv.h, ctx: gv.ctx, s: gv.scale, x: gv.tx, y: gv.ty, r: cv._rect };
+    var P = function (t, id, x, y, more) { return dispatch(cv, t, Object.assign({ pointerId: id, clientX: x, clientY: y }, more || {})); };
+    var cam = function () { return [gv.scale, gv.tx, gv.ty]; };
+    var far = -20000;           // a point on no page: the hub's neighbourhood is drawn nowhere near it
+    cv._rect = { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 };
+    gv.w = 800; gv.h = 600; gv.ctx = noCtx();
+    gv.scale = 0.5; gv.tx = 100; gv.ty = 50; gv.fitting = false;
+    ok(graphHit(far, far) === null && graphHit(far + 400, far) === null, "the far points are on no page");
+    var got = [];
+    var wh = dispatch(cv, "wheel", { deltaY: 120, clientX: 300, clientY: 200 });
+    ok(wh.defaultPrevented, "the wheel is the graph's, not the page's");
+    got = got.concat(cam());
+    // two fingers from 200 apart to about 340, the middle moving; then a third
+    // finger, which is kept and does nothing
+    var selPinch = gv.sel;
+    P("pointerdown", 11, far, far); P("pointerdown", 12, far + 200, far);
+    P("pointermove", 12, far + 300, far); got = got.concat(cam());
+    P("pointermove", 11, far - 20, far + 20); got = got.concat(cam());
+    P("pointerdown", 13, far + 400, far + 50);
+    P("pointermove", 13, far + 430, far + 60); got = got.concat(cam());
+    P("pointermove", 12, far + 320, far + 10); got = got.concat(cam());
+    P("pointerup", 13, far + 430, far + 60); P("pointerup", 12, far + 320, far + 10); P("pointerup", 11, far - 20, far + 20);
+    got = got.concat(cam());
+    eq(gv.sel, selPinch, "a third finger's lift is no tap: the selection is untouched");
+    // a node dragged: it follows the pointer and is pinned while held
+    gv.scale = 0.5; gv.tx = 100; gv.ty = 50;
+    var n = graphHit(graphSX(hub), graphSY(hub));
+    ok(!!n, "a page is under the hub's own point");
+    P("pointerdown", 21, graphSX(hub), graphSY(hub));
+    eq(gv.drag, n, "a press on a page drags it");
+    P("pointermove", 21, 250, 260);
+    got = got.concat([n.x, n.y, n.pin ? 1 : 0]).concat(cam());
+    P("pointerup", 21, 250, 260);
+    ok(!n.pin && !gv.drag, "and lets it go on the pointer's up");
+    // a pinch begun on a page: the drag ends and the page is let go
+    P("pointerdown", 22, graphSX(n), graphSY(n)); P("pointerdown", 23, far, far);
+    ok(!gv.drag && !n.pin, "a second finger ends the drag, and lets the page go");
+    P("pointerup", 23, far, far); P("pointerup", 22, graphSX(n), graphSY(n));
+    // a pan: from the first pixel, under the slop too
+    P("pointerdown", 31, far, far); P("pointermove", 31, far + 2, far + 1); got = got.concat(cam());
+    P("pointermove", 31, far + 37, far - 21); got = got.concat(cam());
+    var selWas = gv.sel;
+    P("pointerup", 31, far + 37, far - 21);
+    eq(gv.sel, selWas, "a pan selects nothing");
+    // a tap on a page selects it; a tap on nothing clears
+    // the hit is taken where the pointer comes up
+    var tx = graphSX(n), ty = graphSY(n), under = graphHit(tx + 2, ty - 3);
+    P("pointerdown", 41, tx, ty); P("pointerup", 41, tx + 2, ty - 3);
+    eq(gv.sel, under, "a press that moved under the slop is a tap on the page under it");
+    // hover and leave
+    var hx = graphSX(n), hy = graphSY(n), hv = graphHit(hx, hy);
+    P("pointermove", 42, hx, hy);
+    eq(gv.hover, hv, "a pointer over a page is its hover");
+    dispatch(cv, "pointerleave", {});
+    eq(gv.hover, null, "and leaving the canvas clears it");
+    // dblclick opens what is under it, else the selection
+    var realOpen = graphOpen, opened = [];
+    graphOpen = function (p) { opened.push(p); };
+    dispatch(cv, "dblclick", { clientX: hx, clientY: hy });
+    dispatch(cv, "dblclick", { clientX: far, clientY: far });
+    graphOpen = realOpen;
+    ok(opened[0] === graphHit(hx, hy) && opened[1] === gv.sel, "a double click opens the page under it, else the selected one");
+    // Fit is graphFit's own frame
+    var c0 = cam(); gv.around = null; graphFit(); var fitWant = cam();
+    gv.scale = c0[0]; gv.tx = c0[1]; gv.ty = c0[2];
+    click($("#gfit"));
+    pinNear(cam(), fitWant, "Fit frames what graphFit frames");
+    gv.scale = 0.5; gv.tx = 100; gv.ty = 50;
+    click($("#gzin")); got = got.concat(cam());
+    click($("#gzout")); click($("#gzout")); got = got.concat(cam());
+    pinNear(got, GRAPH_PIN, "the graph's camera after the sequence is as recorded");
+    gv.w = was.w; gv.h = was.h; gv.ctx = was.ctx; gv.scale = was.s; gv.tx = was.x; gv.ty = was.y; cv._rect = was.r;
+    gv.hover = null;
+    graphSelect(hub);
+  })();
+
   $("#gdepth").value = "2";
   change($("#gdepth"));
   eq(gv.depth, 2, "the depth picker reaches further");
@@ -7679,6 +8436,21 @@ var sayQ = say;
   input($("#gq"), top.name);
   eq(gv.q, top.lc, "the find box takes a name");
   eq(graphFind(gv.q).lc, top.lc, "and Enter's target is that page");
+  // Enter frames it with its neighbours, every one on the canvas (short 26:
+  // centred at a fixed zoom, the eleven around "German course" were off it)
+  var gwWas = [gv.w, gv.h];
+  gv.w = 390; gv.h = 480;
+  dispatch($("#gq"), "keydown", { key: "Enter" });
+  eq(gv.around, gv.sel, "Enter picks the page and frames what is around it");
+  var gnb = [gv.sel].concat(gv.sel.adj.filter(function (n) { return gv.view.nodes.indexOf(n) >= 0; }));
+  ok(gnb.length > 1 && gnb.every(function (n) {
+    var x = graphSX(n), y = graphSY(n);
+    return x >= 0 && x <= gv.w && y >= 0 && y <= gv.h;
+  }), "the page and its " + (gnb.length - 1) + " neighbours all inside the canvas");
+  ok(gv.fitting, "kept framed while the layout settles");
+  click($("#gfit"));
+  ok(!gv.around, "Fit frames the whole view again");
+  gv.w = gwWas[0]; gv.h = gwWas[1];
   graphSelect(graphFind(gv.q));
   ok($("#gcard").classList.contains("on"), "picking a page opens its card");
   has($("#gcard").textContent, top.name, "with the name in full");
@@ -7705,6 +8477,33 @@ var sayQ = say;
   eq(plainPreview("- **Morning** review of the [[LCARS UI]] plan\ntype:: log\n## Next\n- [ ] water the `plants` [site](https://x.y)"),
      "Morning review of the LCARS UI plan Next water the plants site", "markup, properties and boxes stripped from the preview");
   eq(plainPreview("…ng [[LCARS"), "…ng LCARS", "half a link from a cut loses its brackets");
+  // a row of a structured kind (the shorts' review, 11-03: short 27's trip,
+  // short 8's theme setting) shows words, never its JSON, in the list and the
+  // reader; the editor keeps the source
+  var tripJson = JSON.stringify({ v: 1, depart: "2001-01-01T09:00", points: [
+    { name: "Naples", lat: 40.85, lon: 14.27 }, { name: "Positano", lat: 40.63, lon: 14.48, stay: 90 },
+    { name: "Amalfi", lat: 40.63, lon: 14.6 }], legs: [{ mode: "car_fast" }, { mode: "car_fast" }] });
+  var sTrip = await plant({ kind: kindOf("trip"), title: "Struct trip probe", content: tripJson });
+  var sFenced = await plant({ kind: kindOf("trip"), title: "Struct fenced probe",
+    content: "Total 60 km\n\n```json trip\n" + tripJson + "\n```\n" });
+  var sSet = await plant({ kind: "settings", title: "theme", content: '{"v":1,"name":"nord","fmt":"builtin","text":""}' });
+  var sProse = await plant({ title: "Struct prose probe", content: "{a brace in prose} and more" });
+  eq(snippet(sTrip), "Naples → Positano → Amalfi", "a bare trip's preview is its stops");
+  eq(snippet(sFenced), "Naples → Positano → Amalfi, Total 60 km", "a planner's trip, its stops and its summary");
+  eq(snippet(sSet), "name nord, fmt builtin", "a setting's preview is its fields, no v, no empty one");
+  has(snippet(sProse), "{a brace in prose}", "prose with braces is left as written");
+  [sTrip, sFenced, sSet].forEach(function (e) {
+    ok(snippet(e).indexOf("{") < 0 && snippet(e).indexOf('"v"') < 0, "no JSON in the preview of " + e.title);
+    select(e.id);
+    var rd = $("#rd_content").innerHTML;
+    ok(rd.indexOf("{") < 0 && rd.indexOf("&quot;v&quot;") < 0 && rd.indexOf('"v"') < 0, "no JSON in the reader of " + e.title);
+  });
+  select(sTrip.id);
+  has($("#rd_content").innerHTML, "Positano (1h 30m here)", "the reader lists a trip's stops with their stays");
+  has($("#rd_content").innerHTML, "Leaves", "and when it leaves");
+  select(sSet.id);
+  has($("#rd_content").innerHTML, "nord", "the reader shows a setting's value");
+  [sTrip, sFenced, sSet, sProse].forEach(unplant);
   eq(kindName("personal_log"), "Personal log", "a slug read as a name");
   eq(kindName("WAKE_LOG"), "Wake log", "shouted slugs too");
   eq(kindName(""), "(no kind)", "and no kind says so");
@@ -7740,6 +8539,9 @@ var sayQ = say;
     // the captain's words, which may well say "#7454"; the rule is the page's
     if (n.nodeType !== 1 || n.id === "eddet" || n.hidden || (n.style && n.style.display === "none") ||
         (n.classList && n.classList.contains("md")) ||
+        // a quote of the journal's own text Statistics marks (data-quote: a
+        // title, a body's opening), the captain's words; the rule is for the rest
+        (n.getAttribute && n.getAttribute("data-quote") != null) ||
         /^(CODE|PRE|INPUT|TEXTAREA|SELECT|OPTION|SCRIPT|STYLE|TITLE|title)$/.test(n.tagName)) return "";
     var t = n.childNodes.map(wText).join(" ");
     // a link to an entry (Statistics' topic samples and echoes) carries the
@@ -7756,8 +8558,11 @@ var sayQ = say;
   st.all.forEach(function (e) {
     (String(e.title || "").match(/#\d{2,}/g) || []).forEach(function (m) { wTitleNums[m] = 1; });
   });
-  function wFound(root) {
+  // own: a row's words the journal wrote (a template's title and headings),
+  // taken out first: the captain's may well say "personal_log"
+  function wFound(root, own) {
     var t = root ? wText(root) : "", out = [];
+    (own || []).forEach(function (w) { if (w) t = t.split(w).join(""); });
     var s = Object.keys(wSlugs).length && t.match(wSlugRe);
     if (s) out.push("slug " + s[2]);
     var i = (t.match(/#\d{2,}/g) || []).filter(function (m) { return !wTitleNums[m]; });
@@ -7768,6 +8573,32 @@ var sayQ = say;
     var iso = t.match(/\b\d{4}-\d\d-\d\d\b/);
     if (iso) out.push("ISO date " + iso[0]);
     return out.join(", ");
+  }
+  /* What a failure found, named where it is: the deepest element whose own
+     words hold it (a link to an entry is excused as a whole, so never gone
+     into), its path up to the dialog (tag#id.class, and the section's head
+     where there is one), and 80 characters of its text around the match.
+     The deploy's suite reads the live journal, which nobody can read from
+     its log otherwise (31 Oct 2026: "id #19427, ISO date 2026-10-31" twice,
+     its element unknown). */
+  function wWitness(root, found) {
+    var n = root;
+    for (;;) {
+      var next = (n.childNodes || []).filter(function (c) { return c.nodeType === 1 && wFound(c); })[0];
+      if (!next) break;
+      n = next;
+    }
+    var path = [], head = "";
+    for (var p = n; p && p !== root.parentNode; p = p.parentNode) {
+      path.unshift(String(p.tagName || "").toLowerCase() + (p.id ? "#" + p.id : "") +
+        (p.className && typeof p.className === "string" ? "." + p.className.trim().split(/\s+/).join(".") : "") +
+        (p.getAttribute && p.getAttribute("data-id") ? "[data-id=" + p.getAttribute("data-id") + "]" : ""));
+      if (!head && p.tagName === "SECTION") { var sh = p.querySelector(".shead"); head = sh ? sh.textContent : ""; }
+    }
+    var t = wText(n).replace(/\s+/g, " "), m = /(?:slug|id|bytes|ISO date) (\S+)/.exec(found);
+    var at = m ? t.indexOf(m[1]) : -1;
+    var near = at < 0 ? t.slice(0, 80) : t.slice(Math.max(0, at - 40), at + 40);
+    return "in " + path.join(" > ") + (head ? " (section " + head + ")" : "") + ": \u201c" + near + "\u201d";
   }
   var wRow = st.all.filter(function (e) { return e.kind && /_/.test(e.kind); })[0];
   ok(!!wRow, "a row whose kind is a slug with an underscore, to read");
@@ -7780,10 +8611,10 @@ var sayQ = say;
   var wEd = wFound($("#editpane"));
   ok(!wEd, "nor does the editor (" + wEd + ")");
   closeEditor();
-  openTasks();
-  var wTk = wFound($("#dlg"));
+  showAs("tasks");
+  var wTk = wFound($("#lay")) || wFound($("#layown"));
   ok(!wTk, "nor Tasks (" + wTk + ")");
-  closeOv();
+  showAs("list");
   openDrawer();
   var wSd = wFound($("#side"));
   ok(!wSd, "nor the filters drawer (" + wSd + ")");
@@ -7797,10 +8628,28 @@ var sayQ = say;
      pickers and the offline capsule are checked where those are). */
   console.log("-- Statistics, Share, Templates, What's new, the stack, ambient: the captain's words --");
   clearFilters();
+  // a crew note keeps the noted entry's id in value_int: never a reading, so
+  // never a Measurements series (the deploy's suite met the captain's notes of
+  // 31 Oct 2026, a crew_note series whose dots named "#19427" and "2026-10-31")
+  var wNotes = [await plant({ kind: "crew_note", title: "zstat crew note one", content: "x", value_int: 7001 }),
+                await plant({ kind: "crew_note", title: "zstat crew note two", content: "x", value_int: 7002 })];
+  // an entry the crew made opens with its mark, "> Yeoman created this, <stamp>
+  // (crew note #N, from #M)": the crew's, never what was said (the deploy's
+  // suite of 1 Nov 2026, a child_vocab entry's chip in Vocabulary)
+  var wVk = kindOf("child_vocab");
+  wNotes.push(await plant({ kind: wVk, title: "zapple", content: "zapple" }),
+              await plant({ kind: wVk, title: "zpear", content: "zpear" }),
+              await plant({ kind: wVk, title: "zbanana", content: "> Yeoman created this, 2026-10-31 17:38 (crew note #7003, from #7004)\n\nznana" }));
   openStats(true);
   for (var wsI = 0; wsI < 400 && $("#st_words"); wsI++) { await pump(2); runTimers(5); }
   var wSt = wFound($("#dlg"));
-  ok(!wSt, "Statistics names no slug, #id, byte count or ISO date (" + wSt + ")");
+  ok(!wSt, "Statistics names no slug, #id, byte count or ISO date (" + wSt + (wSt ? "; " + wWitness($("#dlg"), wSt) : "") + ")");
+  ok(!$("#dlg").querySelector('.mcard [data-xk="crew_note"]'), "and no crew note is a measurement");
+  var wQ = document.createElement("span");
+  wQ.innerHTML = '<b data-quote>quoted #99999 on 2026-01-01</b> <i>said #99998</i>';
+  eq(wFound(wQ), "id #99998", "a data-quote quote of the journal is skipped, the page's own words still read");
+  var wSaid = [].slice.call($("#dlg").querySelectorAll(".svc i")).map(function (n) { return n.textContent; });
+  ok(wSaid.indexOf("znana") >= 0, "a word the crew made says what was said, past the crew's mark (" + wSaid.slice(0, 4).join(" | ") + ")");
   ok(!/\d+k\s*content/i.test($("#dlg").textContent), "and has no byte readout");
   // the echoes need the star chart's vectors, which a test journal may lack:
   // drawn here from two of its rows, each side's day the row's own, in words
@@ -7810,13 +8659,15 @@ var sayQ = say;
   has(wEh, "<span>" + esc(dayLabelText(dayKey(wEr[1].created_at_utc))) + "</span>", "an echo's day in words");
   ok(wEh.indexOf("<span>" + dayKey(wEr[1].created_at_utc) + "</span>") < 0, "never its ISO date");
   closeOv();
+  wNotes.forEach(unplant);
   openShareSheet(wRow.id);
   eq($("#dlgh").textContent, "Share \u201c" + shownTitleText(wRow) + "\u201d", "Share is titled by the entry's name");
   closeOv();
   var wTpls = templateRowsByUse();
   if (wTpls.length) {
     openTemplates();
-    var wTp = wFound($("#pkrows"));
+    var wTp = wFound($("#pkrows"), wTpls.map(function (r) { return shownTitleText(r.t); })
+      .concat(wTpls.map(function (r) { return tplHeadings(r.t); })));
     ok(!wTp, "the templates' rows name no size or number (" + wTp + ")");
     closeOv();
   }
@@ -7847,13 +8698,33 @@ var sayQ = say;
   var wPk = $("#list").querySelector(".item .nid");
   ok(wPk && wPk.querySelector(".pkbox") && !/\d/.test(wPk.textContent), "select mode: the box in the id's place, no number");
   pickMode(false);
+  // the entry's own words taken out first, as wText does for a data-id link:
+  // a crew entry titled with its day ("Housekeeping: ... · 2026-10-29") holds
+  // an ISO date in its title (#rd_title) and statLabel - his, not the page's
+  // (the 8b deploy of 11-30 met one on the live copy)
+  var wOwn = function (e) { return [shownTitleText(e), statLabel(e)]; };
   var wOld = st.all.filter(function (e) { return !e.deleted && entryAge(e) > 30 && e.kind !== "report"; })[0];
   if (wOld) {
     select(wOld.id); setRead(true);
-    var wOh = wFound($("#readbody"));
+    var wOh = wFound($("#readbody"), wOwn(wOld));
     ok(!wOh, "an old entry's reader dates it in words (" + wOh + ")");
     closeEditor();
   }
+  // the rule still catches a date the page writes: a made-up entry with no
+  // date in its title, an ISO date put beside it as the page would
+  var wPl = await plant({ kind: "note", title: "A made-up note", content: "nothing dated here" });
+  select(wPl.id); setRead(true);
+  var wSp = document.createElement("span");
+  wSp.textContent = "2026-01-02";
+  $("#readbody").appendChild(wSp);
+  has(wFound($("#readbody"), wOwn(wPl)), "ISO date 2026-01-02", "a date the page writes is still found, the entry's own words taken out");
+  $("#readbody").removeChild(wSp);
+  var wPl2 = await plant({ kind: "note", title: "A made-up log · 2026-01-03", content: "nothing dated here" });
+  select(wPl2.id); setRead(true);
+  has(wFound($("#readbody")), "ISO date 2026-01-03", "an entry titled with its day: the bare rule sees its date");
+  eq(wFound($("#readbody"), wOwn(wPl2)), "", "and its own title's date is excused");
+  closeEditor();
+  unplant(wPl); unplant(wPl2);
 
   /* ---------- multi-word AND search ---------- */
   console.log("\n-- several words all have to match --");
@@ -7922,6 +8793,14 @@ var sayQ = say;
   var andT = andRow.title;
   andRow.title = "";
   eq(shownTitle(andRow).t, "I read the article on quokka today", "an untitled row's borrowed title drops the link's markup and the image");
+  // a [[link]] in a title is drawn as its words, the stored title untouched
+  // (the shorts' review, 11-03: "First week of the [[German course]]")
+  andRow.title = "First week of the [[German course]] with [notes]([[Notes page]])";
+  eq(shownTitle(andRow).t, "First week of the German course with notes", "a title's [[link]] and [alias]([[page]]) are shown as their words");
+  ok(!shownTitle(andRow).derived, "and it is still the entry's own title, not a borrowed one");
+  eq(starTitle(andRow), "First week of the German course with notes", "the star chart's labels and card show it the same");
+  eq(socFromEntry(andRow).n.mastodon.title.indexOf("[["), -1, "and the share sheet's texts carry no brackets");
+  has(andRow.title, "[[German course]]", "the stored title keeps its link");
   andRow.title = andT;
   andRow.content = "kind:: quokka\nthe body below";
   ok(snippet(andRow).indexOf("::") < 0, "a hit on a property line shows the row's plain text, not the line");
@@ -7931,6 +8810,14 @@ var sayQ = say;
   refresh();
   eq(st.matcher.res.length, 1, "a slash regex stays one pattern");
   ok(st.view.indexOf(andRow) >= 0, "and still finds the row");
+  // rule:segpressed: the lit segment is pressed in words, and it alone
+  for (var segV of ["regex", "meaning", "text"]) {
+    setSeg("#mode", segV);
+    var pressed = Array.from($("#mode").children).filter(function (b) { return b.getAttribute("aria-pressed") === "true"; });
+    ok(pressed.length === 1 && pressed[0].dataset.v === segV && pressed[0].classList.contains("on") &&
+       Array.from($("#mode").children).every(function (b) { return b.getAttribute("aria-pressed") === (b === pressed[0] ? "true" : "false"); }),
+       "the search mode's " + segV + " is lit and pressed, the others not (rule:segpressed)");
+  }
   setSeg("#mode", "regex");
   input($("#q"), "zebra (sleeps|runs)");
   refresh();
@@ -8057,6 +8944,8 @@ var sayQ = say;
   var blWas = [target.title, from1.content, from2.content, away.content,
                from1.deleted, from2.deleted, away.deleted];
   target.title = "Quokka Sanctuary";
+  var blKind = target.kind;
+  target.kind = kindOf("log");   // a page heads the list "Linked mentions" (below)
   from1.content = "went to the [[Quokka Sanctuary]] today";
   from2.content = "see [[quokka sanctuary]] — lower case, same page";
   away.content = "no links here at all";
@@ -8093,10 +8982,156 @@ var sayQ = say;
   await drainExtras();
   eq($("#rd_back").innerHTML, "", "an entry nothing links to shows no section");
 
+  target.kind = blKind;
   target.title = blWas[0]; from1.content = blWas[1]; from2.content = blWas[2];
   away.content = blWas[3];
   from1.deleted = blWas[4]; from2.deleted = blWas[5]; away.deleted = blWas[6];
   closeEditor();
+
+  /* ---------- aliases and unlinked mentions ---------- */
+  console.log("\n-- aliases: one page, several names --");
+  clearFilters();
+  closeEditor();
+  var pg = st.all[0], um1 = st.all[1], um2 = st.all[2], um3 = st.all[3], um4 = st.all[4];
+  var umRows = [pg, um1, um2, um3, um4];
+  var umWas = umRows.map(function (e) {
+    var d = dbFind(e.id);
+    return { t: e.title, k: e.kind, c: e.content, d: e.deleted, m: e.last_modified_at_utc,
+             dc: d && d.content, dt: d && d.title, dk: d && d.kind, dm: d && d.last_modified_at_utc, dd: d && d.deleted };
+  });
+  var umSet2 = function (e, f) {
+    var d = dbFind(e.id);
+    for (var k in f) { e[k] = f[k]; if (d) d[k] = f[k]; }
+    e.last_modified_at_utc = "2026-01-01 00:00:0" + e.id % 10;
+    if (d) d.last_modified_at_utc = e.last_modified_at_utc;
+  };
+  umSet2(pg, { title: "Quokka Sanctuary", kind: kindOf("page"), deleted: 0,
+               content: "aliases:: QS, [[the Sanctuary]], Quokkas\nA place on Rottnest." });
+  umSet2(um1, { title: "u1", kind: kindOf("log"), deleted: 0, content: "met them at [[the sanctuary]] again" });
+  umSet2(um2, { title: "u2", kind: kindOf("log"), deleted: 0, content: "- drove to quokka sanctuary on Sunday" });
+  umSet2(um3, { title: "u3", kind: kindOf("log"), deleted: 0,
+                content: "code `Quokka Sanctuary`, https://example.org/Quokkas/x, #Quokkas, QSX and quokkasanctuary\n```\nQuokkas\n```" });
+  umSet2(um4, { title: "u4", kind: kindOf("log"), deleted: 0, content: "the Quokkas, said the keeper" });
+  st.bodyGen++;
+
+  eq(aliasesOf(pg).join("|"), "QS|the Sanctuary|Quokkas", "an aliases:: line gives its names, a [[link]]'s brackets dropped");
+  eq(aliasesOf({ title: "x", content: "alias:: Y, y, x" }).join("|"), "Y", "Logseq's alias:: too, a repeat and the title left out");
+  ok(byTitle("quokkas") === pg, "[[Quokkas]] resolves to the page that says it");
+  ok(byTitle("THE SANCTUARY") === pg, "whatever the case");
+  umSet2(um4, { title: "Quokkas" });
+  st.bodyGen++;
+  ok(byTitle("quokkas") === um4, "a title another entry wears outranks an alias");
+  umSet2(um4, { title: "u4" });
+  st.bodyGen++;
+  ok(backlinks(pg).indexOf(um1) >= 0, "a [[link]] through an alias is a backlink of the page");
+
+  var wr = wikiRank("quokkas").filter(function (x) { return x.name === "Quokka Sanctuary"; });
+  eq(wr.length, 1, "the picker shows the page once, whichever of its names matched");
+  eq(wr[0] && wr[0].alias, "Quokkas", "with the alias that matched");
+  eq(wr[0] && linkMarkup(wr[0].name, wr[0].alias), "[Quokkas](((" + pg.id + ")))",
+     "and a completion writes the id link, the alias its words");
+  has(mdRender("we saw [Quokkas](((" + pg.id + ")))"), ">Quokkas</a>",
+      "which the render shows as written: it is one of the page's names");
+  has(mdRender("we saw [Old](((" + pg.id + ")))"), ">Quokka Sanctuary</a>",
+      "where any other label gives way to the title");
+
+  console.log("-- unlinked mentions --");
+  ok(mentionPage(pg), "a page-kind entry is a page");
+  ok(!mentionPage(um2), "a log is not");
+  eq(mentionNames(pg).join("|"), "Quokka Sanctuary|the Sanctuary|Quokkas", "its names, longest first, QS under the floor");
+  var unl = unlinkedOf(pg);
+  var unlIds = unl.map(function (h) { return h.r.id; });
+  ok(unlIds.indexOf(um2.id) >= 0, "an entry naming the page without a link is listed");
+  ok(unlIds.indexOf(um4.id) >= 0, "and one naming it by an alias");
+  ok(unlIds.indexOf(um1.id) < 0, "an entry that links it is not");
+  ok(unlIds.indexOf(um3.id) < 0, "nor one naming it only in code, a URL, a #tag or inside a word");
+  var h2 = unl.find(function (h) { return h.r.id === um2.id; });
+  eq(h2 && h2.text, "quokka sanctuary", "the occurrence as written");
+  has(h2 && h2.ctx, "<b>quokka sanctuary</b> on Sunday", "with its line of context, the name marked");
+  ok(h2 && h2.ctx.indexOf("- ") !== 0, "the bullet left off");
+  eq(mentionFind("x [[Quokka Sanctuary]] then Quokka Sanctuary", mentionRe(["Quokka Sanctuary"])).at, 28,
+     "never inside a link: the one after it");
+
+  select(pg.id);
+  await drainExtras();
+  has($("#rd_back").innerHTML, "<span>Linked mentions</span>", "a page heads its backlinks Linked mentions");
+  has($("#rd_unl").innerHTML, '<span>Unlinked mentions</span><span class="bln">' + unl.length + "</span>",
+      "and the unlinked ones under them, counted");
+  var urow = $("#rd_unl").querySelector('.umrow[data-id="' + um2.id + '"]');
+  ok(urow && urow.querySelector('[data-um="link"]') && urow.querySelector('[data-um="dismiss"]'),
+     "each row with Link and Dismiss");
+
+  // Link: refused when the entry moved since it was read
+  dbFind(um2.id).content = "- drove to quokka sanctuary on Sunday, edited elsewhere";
+  dbFind(um2.id).last_modified_at_utc = "2026-02-02 00:00:00";
+  click(urow.querySelector('[data-um="link"]'));
+  has($("#rd_unl").innerHTML, "linking…", "a tap on Link shows at once");
+  await settle(8);
+  await drainExtras();
+  eq(dbFind(um2.id).content, "- drove to quokka sanctuary on Sunday, edited elsewhere", "a moved entry is not written");
+  has($("#rd_unl").innerHTML, "changed since it was read", "and its row says why");
+  urow = $("#rd_unl").querySelector('.umrow[data-id="' + um2.id + '"]');
+  ok(urow, "listed again from the text as it is now");
+  DBLOG.length = 0;
+  if (urow) click(urow.querySelector('[data-um="link"]'));
+  await settle(8);
+  await drainExtras();
+  eq(dbFind(um2.id).content, "- drove to [quokka sanctuary](((" + pg.id + "))) on Sunday, edited elsewhere",
+     "Link rewrites that one occurrence into the id link");
+  ok(DBLOG.some(function (l) { return /^PATCH \/entries\/\d+ .*if_modified/.test(l); }), "through a guarded PATCH");
+  ok(!$("#rd_unl").querySelector('.umrow[data-id="' + um2.id + '"]'), "and the row leaves the unlinked list");
+  has($("#rd_back").innerHTML, "#" + um2.id, "for the linked one");
+
+  // Dismiss: the pair kept in a settings entry, the row gone for good
+  urow = $("#rd_unl").querySelector('.umrow[data-id="' + um4.id + '"]');
+  ok(urow, "the alias's mention is still listed");
+  if (urow) click(urow.querySelector('[data-um="dismiss"]'));
+  has($("#rd_unl").innerHTML, "dismissing…", "a tap on Dismiss shows at once");
+  await settle(8);
+  await drainExtras();
+  var store = DB.find(function (r) { return r.kind === "settings" && r.title === "mentions" && !r.deleted; });
+  ok(store, "Dismiss writes a settings entry titled mentions");
+  ok(store && JSON.parse(store.content).dismissed[pg.id].indexOf(um4.id) >= 0, "holding the (page, entry) pair");
+  ok(!$("#rd_unl").querySelector('.umrow[data-id="' + um4.id + '"]'), "and the row does not come back");
+  ok(unlinkedOf(pg).every(function (h) { return h.r.id !== um4.id; }), "on a read again either");
+
+  console.log("-- their orders --");
+  voiceHeard("computer quokka sanctuary is also called rottnest refuge");
+  await settle(8);
+  has(dbFind(pg.id).content, "aliases:: QS, [[the Sanctuary]], Quokkas, rottnest refuge", "an alias said is added to the line");
+  ok(byTitle("Rottnest Refuge") === pg, "and resolves");
+  umSet2(um3, { content: "a day at Rottnest Refuge" });
+  st.bodyGen++;
+  voiceHeard("computer link every mention of quokka sanctuary");
+  await settle(4);
+  ok($("#ov").classList.contains("on"), "link every asks first");
+  has($("#dlg").innerHTML, "Link 1 mention of Quokka Sanctuary?", "with the count");
+  var umBefore = dbFind(um3.id).content;
+  if ($("#lcNo")) click($("#lcNo"));
+  await settle(6);
+  eq(dbFind(um3.id).content, umBefore, "Leave them writes nothing");
+  voiceHeard("computer link every mention of quokka sanctuary");
+  await settle(4);
+  if ($("#lcOk")) click($("#lcOk"));
+  await settle(12);
+  eq(dbFind(um3.id).content, "a day at [Rottnest Refuge](((" + pg.id + ")))", "OK links each one, a save per entry");
+  select(pg.id);
+  voiceHeard("computer show unlinked mentions");
+  await settle(4);
+  has($("#toast").innerHTML, "Quokka Sanctuary", "show unlinked mentions says the open page's count");
+
+  var umStore = function (r) { return r.kind === "settings" && r.title === "mentions"; };
+  st.all.filter(umStore).forEach(function (r) { st.byId.delete(r.id); });
+  st.all = st.all.filter(function (r) { return !umStore(r); });
+  DB = DB.filter(function (r) { return !umStore(r); });
+  umRows.forEach(function (e, i) {
+    var w = umWas[i], d = dbFind(e.id);
+    e.title = w.t; e.kind = w.k; e.content = w.c; e.deleted = w.d; e.last_modified_at_utc = w.m;
+    if (d) { d.content = w.dc; d.title = w.dt; d.kind = w.dk; d.last_modified_at_utc = w.dm; d.deleted = w.dd; }
+  });
+  st.bodyGen++;
+  closeEditor();
+  hideToast();
 
   /* ---------- outline folding ---------- */
   console.log("\n-- folding an outline branch --");
@@ -8511,9 +9546,13 @@ var sayQ = say;
   ok(taskIndex() !== ti, "a body landing drops the cached index");
 
   console.log("-- tasks: the board --");
-  openTasks();
+  // a fresh board: the pane turned away and back, so it is drawn from what the journal now says
+  var tkFresh = function () { showAs("list", { quiet: true }); showAs("tasks", { quiet: true }); };
+  showAs("tasks");
   await settle(3);
-  ok($("#ov").classList.contains("on"), "the board opens");
+  ok(st.lay === "tasks" && !$("#ov").classList.contains("on") && !$("#lay").hidden && $("#lay").contains($("#tkrows")),
+     "the board is drawn in the pane, with no dialog");
+  eq(document.body.dataset.lay, "tasks", "and the page says which layout shows");
   var open0 = taskRows("open");
   ok(open0.every(function (t) { return TASK_OPEN.indexOf(t.word) >= 0; }),
      "the open scope holds no finished tasks");
@@ -8558,15 +9597,18 @@ var sayQ = say;
   var tkId = Number(tkr.dataset.id);
   click(tkr);
   await settle(3);
-  ok(!$("#ov").classList.contains("on"), "clicking a task closes the board");
-  eq(st.sel && st.sel.id, tkId, "and opens the entry the task lives in");
+  eq(st.sel && st.sel.id, tkId, "clicking a task opens the entry the task lives in");
+  ok(st.lay === "tasks" && $("#tkrows").querySelector(".tkrow"), "and the board stays where it was, beside it or under it");
+  eq($("#bBack").textContent, "‹ Tasks", "its ‹ says where it goes");
+  closeEditor();
+  await settle(2);
 
   /* the tick (the design pass's slice 2): a tap on the ring finishes the
      line in place by the reader's own write, the row says so in the same
      frame, Undo puts it back; a failed write rings the row again and says so
      there */
   console.log("-- tasks: the tick --");
-  openTasks();
+  tkFresh();
   await settle(3);
   var tick = $("#tkrows").querySelector(".tktick");
   ok(tick, "every row has a tick");
@@ -8579,7 +9621,7 @@ var sayQ = say;
   await ticking;
   await settle(4);
   eq(TASK_LINE.exec(tkLine())[1], "DONE", "the line is DONE in the entry");
-  ok($("#ov").classList.contains("on"), "and the board stays open");
+  ok(st.lay === "tasks" && tick.isConnected, "and the board stays, the row where it stands");
   has($("#toast").textContent, "Done: ", "the toast says what was done");
   ok($("#toast").textContent.indexOf("#" + tkEid) < 0, "without an id (rule:words)");
   click($("#toast").querySelector("button"));
@@ -8601,7 +9643,6 @@ var sayQ = say;
   click($("#toast").querySelector("button"));
   await settle(6);
   eq(TASK_LINE.exec(tkLine())[1], tkWas, "put back for the tests after");
-  closeOv();
   await settle(2);
 
   /* the write path (Zimmerman on slice 2): two ticks on one entry both land,
@@ -8621,7 +9662,7 @@ var sayQ = say;
   var twIdx = taskIndex().filter(function (t) { return t.e.id === tkEid; });
   eq(twIdx.map(function (t) { return t.text; }).join("|"), "alpha task|beta task",
      "a line inside a code fence is no task on the board, as the reader draws it");
-  openTasks();
+  tkFresh();
   await settle(3);
   eq(twTicks().length, 2, "the entry's two lines, a tick each");
   var tw1 = taskTick(twTicks()[0]), tw2 = taskTick(twTicks()[1]);
@@ -8631,7 +9672,7 @@ var sayQ = say;
   eq(twLn(4), "TODO in a fence", "and the fenced line left alone");
   // the server moves the lines (another writer): refused, the board drawn again
   twSet(twBody);
-  closeOv(); openTasks();
+  tkFresh();
   await settle(3);
   var twOld = twTicks()[1];
   eq(twOld.dataset.ln, "2", "the beta line at its place");
@@ -8650,7 +9691,7 @@ var sayQ = say;
   eq(twLn(5) + "|" + twLn(4), "DONE beta task|TODO alpha task", "the tick finds its line by its text");
   // an unsaved edit of the same entry: said on the row in the toast's words
   twSet(twBody);
-  closeOv(); openTasks();
+  tkFresh();
   await settle(3);
   var twSel = st.sel;
   st.sel = twSt; document.body.classList.add("dirty");
@@ -8676,7 +9717,7 @@ var sayQ = say;
      "and the board's row for it is open again");
   // twins: the row's marker first, so a DONE twin is not called done
   twSet("x\nDONE gamma\nTODO gamma");
-  closeOv(); openTasks();
+  tkFresh();
   await settle(3);
   var twG = Array.prototype.filter.call($("#tkrows").querySelectorAll(".tktick"), function (b) {
     return Number(b.dataset.eid) === tkEid && b.dataset.text === "gamma"; })[0];
@@ -8685,123 +9726,149 @@ var sayQ = say;
   await taskTick(twG);
   await settle(5);
   eq(twLn(1) + "|" + twLn(2), "DONE gamma|DONE gamma", "the moved TODO twin is the one written, not the DONE");
-  closeOv();
   twSet(twWas, twMod);
   await settle(2);
 
   console.log("-- tasks: the scope segment --");
-  openTasks();
+  tkFresh();
   await settle(3);
   click($("#tkscope").querySelector('[data-v="done"]'));
   await settle(2);
   eq(taskScope, "done", "the segment switches scope");
-  ok($("#tkscope").querySelector('[data-v="done"]').classList.contains("on"),
+  ok($("#tkscope").querySelector('[data-v="done"]').classList.contains("on") &&
+     $("#tkscope").querySelector('[data-v="done"]').getAttribute("aria-pressed") === "true",
      "and says which one it is on");
+  ok($("#layown").contains($("#tkscope")) && !$("#layown").hidden, "its own row is in the list's head");
   click($("#tkscope").querySelector('[data-v="open"]'));
   await settle(2);
-  closeOv();
-  await settle(2);
 
-  /* the phone folds the board's filters to one line (the review's finding 7):
-     the folding is the dialog's class, acted on by CSS under 820px; the line's
-     button opens and shuts them and names what is picked */
-  console.log("-- tasks: the folded filters --");
-  taskFiltersOpen = false;
-  openTasks();
-  await settle(3);
-  ok($("#dlg").classList.contains("tkfolded"), "the filters start folded");
-  eq($("#tkfold").getAttribute("aria-expanded"), "false", "and the line's button says so");
-  eq($("#tkpk").textContent, "Open", "naming the scope, and no filter picked");
-  ok($("#tkfold").parentNode === $("#tkscope").parentNode, "on the scope's own line");
-  click($("#tkfold"));
-  ok(!$("#dlg").classList.contains("tkfolded") && $("#tkfold").getAttribute("aria-expanded") === "true",
-     "a tap unfolds them");
-  input($("#tkq"), "boiler");
-  await settle(4);
-  has($("#tkpk").textContent, "“boiler”", "the search is named on the line");
-  input($("#tkq"), "");
-  await settle(4);
-  click($("#tkfold"));
-  ok($("#dlg").classList.contains("tkfolded"), "a second tap folds them");
-  closeOv();
-  taskFilters(true);
-  ok($("#tkfold") && !$("#dlg").classList.contains("tkfolded"), "the voice order opens the board unfolded");
-  closeOv();
-  taskFiltersOpen = false;
-  await settle(2);
+  /* What the sheet built for itself is the pane's now (views-as-layouts.md
+     4.4): no heading, no Close, no "In view / Whole journal", no search box,
+     kind chips or period row of its own, no fold. */
+  console.log("-- tasks: what its sheet built for itself is gone --");
+  ok(!["#tkfold", "#tkwhere", "#tkq", "#tkqerr", "#tkkinds", "#tkrange", "#tk_close", "#tkpk"].some(function (s) { return $(s); }),
+     "none of the sheet's own filters is on the page");
+  ok(typeof taskFilters === "undefined" && typeof openTasks === "undefined", "nor the functions that drew them");
+  ok(!VCMDS.some(function (c) { return c.say === "task filters"; }), "nor the order that unfolded them");
 
-  /* The board's own filter strip: a search read by the list's rules but asked
-     of the task line only, and kind and period rows that are the page's own
-     filters — so the board and the list behind it stay one question. */
-  console.log("-- tasks: searching the board --");
+  /* The one search box searches what the layout draws: the task line, never
+     the entry around it. The page's rows (st.view: the List he returns to,
+     the Day view, j and k) are narrowed by the same words, as entries. */
+  console.log("-- tasks: the one search box, asked of the lines --");
   var kinds0 = st.kinds.slice(), qs0 = stateQS(false);
-  openTasks();
-  await settle(3);
-  var all0 = taskRows("open");
+  eq($("#q").placeholder, "Search the tasks", "the box says what it searches");
+  var all0 = taskRows("open", taskNarrow(false), null);
   var probe = null;
   for (var tq = 0; tq < all0.length && !probe; tq++) {
     var wds = all0[tq].text.split(/\s+/).filter(function (w) { return /^[A-Za-z]{5,}$/.test(w); });
     if (wds.length) probe = wds[0];
   }
   ok(probe, "an open task carries a word to search for (" + probe + ")");
-  input($("#tkq"), probe);
-  await settle(4);
-  eq(taskQuery, probe, "the box is the board's query");
+  input($("#q"), probe);
+  await settle(6);
   var hitRows = $("#tkrows").querySelectorAll(".tkrow").length;
   var wantRows = all0.filter(function (t) { return t.raw.toLowerCase().indexOf(probe.toLowerCase()) >= 0; }).length;
   eq(hitRows, Math.min(wantRows, TASK_ROWS), "only the lines carrying the word are left");
   has($("#tkrows").innerHTML, "<mark>", "and the word is marked in them");
   has($("#tknote").textContent, "matching", "the note names the search");
-  eq($("#q").value, "", "the page's own search is left alone");
-  input($("#tkq"), "/[/");
+  ok(st.view.length < st.all.length && st.view.every(function (e) {
+    return hay(e, "all").toLowerCase().indexOf(probe.toLowerCase()) >= 0; }),
+     "the same words narrow the page's rows, as entries: the List he returns to");
+  // Match case, Whole words and Not matching act on the line
+  $("#fInv").checked = true; refresh();
   await settle(4);
-  ok($("#tkqerr").textContent.length > 0, "a regex that does not parse says so");
-  input($("#tkq"), "zzqqxxnothing");
+  eq($("#tkrows").querySelectorAll(".tkrow").length, Math.min(all0.length - wantRows, TASK_ROWS),
+     "Not matching: the lines that do not carry it");
+  has($("#tknote").textContent, "not matching", "said so");
+  $("#fInv").checked = false;
+  input($("#q"), "FURNACE");            // the suite's own line: "replace the furnace filter"
+  await settle(6);
+  ok($("#tkrows").querySelectorAll(".tkrow").length >= 1, "case is ignored, as the list ignores it");
+  $("#fCase").checked = true; refresh();
   await settle(4);
+  has($("#tkrows").textContent, "No open tasks", "Match case: another casing matches nothing");
+  $("#fCase").checked = false;
+  input($("#q"), "/[/");
+  await settle(6);
+  ok($("#qerr").textContent.length > 0, "a regex that does not parse says so, under the box");
+  input($("#q"), "zzqqxxnothing");
+  await settle(6);
   has($("#tkrows").textContent, "No open tasks", "a search nothing matches says so");
-  input($("#tkq"), "");
-  await settle(4);
+  // the pane's own empty state, as the List's: the words once, and the way out
+  ok($("#tkrows").querySelector(".empty .ebig") && !$("#tkrows").querySelector(".pkempty") && $("#tkclear"),
+     "in the pane's own empty state, with Clear filters");
+  ok($("#tkrows").textContent.indexOf("zzqqxxnothing") >= 0 && $("#tknote").textContent.indexOf("zzqqxxnothing") < 0,
+     "the search named once, in it, not again in the facts");
+  click($("#tkclear"));
+  await settle(6);
+  ok($("#q").value === "" && $("#tkrows").querySelector(".tkrow"), "Clear filters clears the search too: the board is back");
+  has($("#toast").textContent, "filters cleared", "with its Undo in the toast");
+  hideToast();
+  // By meaning and Search in are the entries': the words are read as text here
+  input($("#q"), "~ " + probe);
+  await settle(6);
+  eq($("#tkrows").querySelectorAll(".tkrow").length, Math.min(wantRows, TASK_ROWS), "a leading ~ is read as the words, as text");
+  has($("#tknote").textContent, "as text", "and the board says so");
+  input($("#q"), "");
+  await settle(6);
 
-  console.log("-- tasks: the kind row --");
-  var kc = $("#tkkinds").querySelector(".kc[data-k]");
-  ok(kc, "the kinds carrying tasks get chips");
-  has(kc.textContent, String(taskRows("open").filter(function (t) {
-    return kindVal(t.e.kind) === kc.dataset.k; }).length), "each counting its open tasks");
+  /* The crew's entries are left out of the board unless they are shown, as
+     the List leaves them out (the sheet, with nothing pinned, read the whole
+     journal). What that hides is said in the facts, never silently. */
+  console.log("-- tasks: the crew's lines are hidden as the List hides them, and said --");
+  var tkCrewWas = crewShown();
+  var tkCrew = await plant({ kind: "crew_ops", title: "Ops chores", content: "- TODO rotate the crew's logs" });
+  setCrew(false);
+  await settle(4);
+  ok(!taskRows("open", taskNarrow(false), null).some(function (t) { return t.e.id === tkCrew.id; }),
+     "a crew entry's task line is not on the board while the crew's entries are hidden");
+  ok(/\d+ more in the crew's entries, hidden/.test($("#tknote").textContent), "and the facts say how many lines that hides (" + $("#tknote").textContent + ")");
+  setCrew(true);
+  await settle(4);
+  ok(taskRows("open", taskNarrow(false), null).some(function (t) { return t.e.id === tkCrew.id; }) &&
+     $("#tknote").textContent.indexOf("hidden") < 0, "shown, its line is on the board and nothing is said hidden");
+  setCrew(tkCrewWas);
+  unplant(tkCrew);
+  hideToast();
+  await settle(2);
+
+  console.log("-- tasks: the column's Kind chips carry its counts --");
+  var kcs = Array.prototype.filter.call($("#kindchips").querySelectorAll(".kc[data-k]"), function (c) { return !c.dataset.more; });
+  ok(kcs.length && kcs.every(function (c) { return c.querySelector(".kcn"); }), "each chip has a count while Tasks shows");
+  var kcOf = function (c) { return taskRows("open", null, null).filter(function (t) { return kindVal(t.e.kind) === c.dataset.k && taskNarrow(true).test(t.e); }).length; };
+  ok(kcs.every(function (c) { return Number(c.querySelector(".kcn").textContent) === kcOf(c); }),
+     "counting its open lines in that kind");
+  ok(kcs.every(function (c) { return c.classList.contains("kcnone") === (kcOf(c) === 0); }), "a kind with none is dim");
+  var kc = kcs.filter(function (c) { return kcOf(c) > 0; })[0];
+  ok(kc, "a kind on the chips carries a task");
   var pickK = kc.dataset.k;
   click(kc);
   await settle(4);
-  eq(st.kinds.join(","), pickK, "a tap pins the kind on the page's own filter");
-  eq(taskWhere, "view", "and puts the board under it");
-  has($("#tkpk").textContent, kindName(rawKind(pickK)), "and the folded line names it");
-  ok($("#tkwhere").style.display !== "none", "the in-view switch is offered once something is pinned");
-  ok($("#tkkinds").querySelector('.kc[data-k="' + pickK + '"]').classList.contains("on"),
-     "the chip is lit");
+  eq(st.kinds.join(","), pickK, "a tap on a chip is the page's own kind filter");
   ok(Array.prototype.every.call($("#tkrows").querySelectorAll(".tkrow"), function (r) {
     return kindVal(dbFind(Number(r.dataset.id)).kind) === pickK; }),
      "every row left is from that kind");
-  ok(st.view.every(function (e) { return kindVal(e.kind) === pickK; }),
-     "and the list behind the board is narrowed with it");
-  click($("#tkkinds").querySelector('.kc[data-k="' + pickK + '"]'));
+  has($("#tknote").textContent, kindName(rawKind(pickK)), "and the board names the filter it is under");
+  eq(Number($("#kindchips").querySelector('.kc[data-k="' + pickK + '"] .kcn').textContent), kcOf(kc),
+     "a chip's count is what picking it shows, whatever is picked");
+  ok(st.view.every(function (e) { return kindVal(e.kind) === pickK; }), "the page's rows are narrowed with it");
+  eq($("#fcount").textContent, "1", "the Filters button counts it");
+  has($("#bFiltersDone").textContent, String(taskRows("open", taskNarrow(false), null).length), "and the drawer's button says how many lines it shows");
+  setKinds([]); refresh();
   await settle(4);
-  eq(st.kinds.length, 0, "a second tap takes it off again");
 
-  console.log("-- tasks: the period row --");
-  var r7 = $("#tkrange").querySelector('[data-r="30"]');
-  ok(r7, "the sidebar's period presets are on the board");
-  ok(!$("#tkrange").querySelector("#bOtd"), "copied without their ids");
-  click(r7);
+  console.log("-- tasks: the Written dates narrow it --");
+  click($("#fRange").querySelector('[data-r="30"]'));
   await settle(4);
   ok($("#fSince").value && $("#fUntil").value, "a preset sets the page's dates");
-  ok(r7.classList.contains("on"), "and lights on the board");
-  ok($("#fRange").querySelector('[data-r="30"]').classList.contains("on"), "and in the sidebar");
   var since30 = $("#fSince").value;
   ok(Array.prototype.every.call($("#tkrows").querySelectorAll(".tkrow"), function (r) {
-    return TASK_DATE_CTLS[0].pred(dbFind(Number(r.dataset.id)), since30); }),
+    return CONTROLS.filter(function (c) { return c.name === "since"; })[0].pred(dbFind(Number(r.dataset.id)), since30); }),
      "the rows are from inside it");
-  click($("#tkrange").querySelector('[data-r=""]'));
+  click($("#fRange").querySelector('[data-r=""]'));
   await settle(4);
   eq($("#fSince").value + $("#fUntil").value, "", "clear clears it");
-  closeOv();
+  showAs("list");
   await settle(2);
   applyQS(qs0); setKinds(kinds0); refresh();
   await settle(2);
@@ -8893,6 +9960,696 @@ var sayQ = say;
   applyQS(mvQs0); setKinds(mvKinds0); refresh();
   await settle(2);
 
+  /* ---------- one filter rule (docs/design/views-as-layouts.md 4.3, slice 1) ----------
+     The list, the calendar, the planner, the task board and the media view
+     read the page's filters through one row test (rowFilter), each leaving
+     out the few it cannot honour, by name (SKIPS). This pins the table as it
+     stands, every view by every filter, so the pane's layouts start from
+     what each view does today. The rows are the suite's own, one per thing
+     a filter can tell apart, and each is a task line, a block (a start and
+     an end three days apart) and a file's entry at once, so that all five
+     views could draw it and only a filter decides which do. Since slice 2
+     Tasks is a layout of the pane and reads the page's search, against its
+     lines; Media is still a sheet with a box of its own. */
+  console.log("\n-- one filter rule: each view by each filter --");
+  var frQs0 = stateQS(false), frKinds0 = st.kinds.slice(), frTags0 = st.tags.slice(), frSeen0 = seenId;
+  var frNow = new Date(), frToday = calToday();
+  // the same day of the year in the nearest earlier year that has one (29 Feb)
+  var frYear = null;
+  for (var frY = frNow.getFullYear() - 1; !frYear; frY--) {
+    var frD = new Date(frY, frNow.getMonth(), frNow.getDate(), 12, 0, 0);
+    if (isoDay(frD).slice(5) === frToday.slice(5)) frYear = frD;
+  }
+  var FR = {}, frOrder = ["base", "kindb", "tagged", "gone", "done", "old", "year", "wordy"];
+  var frPlant = async function (name, at, more) {
+    FR[name] = await plant(Object.assign({ kind: "frkind_a", title: "quillfern " + name,
+      content: "- TODO quillfern " + name + " errand", created_at_utc: fmtUtc(at),
+      start_date: fmtUtc(at), end_date: fmtUtc(new Date(at.getTime() + 3 * 864e5)) }, more || {}));
+  };
+  await frPlant("base", frNow);
+  await frPlant("kindb", frNow, { kind: "frkind_b" });
+  await frPlant("tagged", frNow, { tags: ["frtag"] });
+  await frPlant("gone", frNow, { deleted: 1 });
+  await frPlant("done", frNow, { done_bool: 1 });
+  await frPlant("old", new Date(frNow.getTime() - 40 * 864e5));
+  await frPlant("year", frYear);
+  // a word in the entry's text that is in neither its task line nor its file's name
+  await frPlant("wordy", frNow, { content: "- TODO quillfern wordy errand\nzyxquorn is said here, under the line" });
+  MEDIA = frOrder.map(function (n, i) {
+    return { id: 9000 + i, entry_id: FR[n].id, path: "media/2026/01/01/e" + FR[n].id + "-" + i + ".jpg",
+             mime: "image/jpeg", bytes: 1000, name: "frfile-" + n + ".jpg", created_at_utc: fmtUtc(frNow) };
+  });
+  var frNames = function (ids) {
+    var has = {};
+    ids.forEach(function (id) { has[id] = 1; });
+    return frOrder.filter(function (n) { return has[FR[n].id]; }).join(" ");
+  };
+  var frId = function (e) { return e.id; };
+  // what each view shows of them: the list's rows, the calendar's index, the
+  // planner's blocks, the board's rows as it asks for them (before its
+  // 250-row cap, which would cut a planted line on a journal with more), and
+  // the media view as drawn
+  var frRead = async function () {
+    refresh();
+    await settle(2);
+    var out = { list: frNames(st.view.map(frId)) };
+    var days = [];
+    calIndex().forEach(function (a) { days = days.concat(a); });
+    out.month = frNames(days.map(frId));
+    out.plan = frNames(planBlocks(false).map(function (b) { return b.e.id; }));
+    out.tasks = frNames(taskRows("all", taskNarrow(false), taskWords().m).map(function (t) { return t.e.id; }));
+    mvType = "all"; mvWhere = "view"; mvQuery = "";
+    openMediaView();
+    await settle(4);
+    out.media = frNames(Array.prototype.map.call($("#mvrows").querySelectorAll(".ment"),
+      function (b) { return Number(b.dataset.id); }));
+    closeOv();
+    await settle(2);
+    return out;
+  };
+  var frBut = function () {
+    var out = Array.prototype.slice.call(arguments);
+    return frOrder.filter(function (n) { return out.indexOf(n) < 0; }).join(" ");
+  };
+  var frLive = frBut("gone");
+  // the task board's and the media view's last: they differ in the search
+  var frCheck = async function (what, set, list, month, plan, tasks, media) {
+    if (media === undefined) media = tasks;
+    applyQS("");
+    set();
+    var got = await frRead();
+    eq(got.list, list, what + ": the list");
+    eq(got.month, month, what + ": the calendar");
+    eq(got.plan, plan, what + ": the planner");
+    eq(got.tasks, tasks, what + ": the task board");
+    eq(got.media, media, what + ": the media view");
+  };
+  await frCheck("no filter", function () {}, frLive, frLive, frLive, frLive);
+  await frCheck("a kind", function () { setKinds([kindVal("frkind_b")]); }, "kindb", "kindb", "kindb", "kindb");
+  await frCheck("a tag", function () { setTags(["frtag"]); }, "tagged", "tagged", "tagged", "tagged");
+  await frCheck("on this day", function () { st.otd = true; },
+    frBut("gone", "old"), frBut("gone", "old"), frBut("gone", "old"), frBut("gone", "old"));
+  // the Written dates: the calendar's and the planner's own axis is the date
+  await frCheck("since a week ago", function () { $("#fSince").value = calShiftDays(frToday, -7); },
+    frBut("gone", "old", "year"), frLive, frLive, frBut("gone", "old", "year"));
+  await frCheck("until twenty days ago", function () { $("#fUntil").value = calShiftDays(frToday, -20); },
+    "old year", frLive, frLive, "old year");
+  // the state: the boards draw no deleted entry and read neither control;
+  // the planner reads it and never draws a deleted one
+  await frCheck("deleted only", function () { $("#fDel").value = "del"; }, "gone", "gone", "", frLive);
+  await frCheck("live and deleted", function () { $("#fDel").value = "all"; },
+    frOrder.join(" "), frOrder.join(" "), frLive, frLive);
+  await frCheck("done only", function () { $("#fDone").value = "1"; }, "done", "done", "done", frLive);
+  // (a row this device wrote is never new to it: the mark is another device's)
+  ownIds.delete(FR.wordy.id);
+  await frCheck("new since the last visit", function () { seenId = FR.wordy.id - 1; $("#fFresh").value = "1"; },
+    "wordy", "wordy", "wordy", frLive);
+  seenId = frSeen0;
+  // the page's search: the entries' text for the three that draw entries;
+  // the task line for the board (a word in the entry and not in its line
+  // finds no line); the media view has a box of its own
+  await frCheck("the search, a word in the entry's text only", function () { $("#q").value = "zyxquorn"; },
+    "wordy", "wordy", "wordy", "", frLive);
+  await frCheck("the search, a word every line holds", function () { $("#q").value = "quillfern"; },
+    frLive, frLive, frLive, frLive, frLive);
+  await frCheck("the search, not matching", function () { $("#q").value = "zyxquorn"; $("#fInv").checked = true; },
+    frBut("gone", "wordy"), frBut("gone", "wordy"), frBut("gone", "wordy"), frLive, frLive);
+  await frCheck("the sort", function () { $("#fSort").value = "len:desc"; }, frLive, frLive, frLive, frLive);
+
+  console.log("-- one filter rule: the lists, and the count by the same skips --");
+  var frSorted = function (a) { return a.slice().sort().join(","); };
+  eq(frSorted(SKIPS.month), "since,sort,until", "the calendar leaves out the Written dates and the sort");
+  eq(frSorted(SKIPS.plan), "since,sort,until", "and so does the planner");
+  eq(frSorted(SKIPS.tasks), "done,fresh,meaning,scope,sort,state",
+     "the task board: the state, done, new, the sort, and of the search what is the entries' alone");
+  eq(frSorted(SKIPS.media), "case,done,fresh,inv,meaning,q,regex,scope,sort,state,word",
+     "the media view, still a sheet: the page's search whole as well");
+  ok(CONTROLS.every(function (c) { return c.name && FILTER_NAMES.has(c.name); }) &&
+     ["kinds", "tags", "otd", "regex", "meaning", "case", "word", "inv", "crew"].every(function (n) { return FILTER_NAMES.has(n); }) &&
+     FILTER_NAMES.size === CONTROLS.length + 9, "every filter has one name, and no two share one (the crew's switch too, counted by none)");
+  ok(Object.keys(SKIPS).every(function (v) { return SKIPS[v].every(function (n) { return FILTER_NAMES.has(n); }); }),
+     "every name a view leaves out is a filter's");
+  var frThrew = "";
+  try { rowFilter(["dates"]); } catch (e) { frThrew = String(e.message); }
+  has(frThrew, "dates", "a name no filter has is refused, never quietly ignored");
+  frThrew = "";
+  try { filterCount(["kind"]); } catch (e) { frThrew = String(e.message); }
+  has(frThrew, "kind", "by the count too");
+  applyQS("");
+  setKinds([kindVal("frkind_b")]);
+  $("#fSince").value = calShiftDays(frToday, -7);
+  $("#fDone").value = "1";
+  $("#q").value = "zyxquorn";
+  $("#fSort").value = "len:desc";
+  $("#fCase").checked = true;
+  refresh();
+  eq(filterCount(), 4, "four are narrowing: a kind, a date, done, the search; not the sort, not Match case");
+  eq(activeFilters(), 3, "the list's badge counts the search apart: the box shows it");
+  eq(calFilterCount(), 3, "the calendar's counts the search and not the date it does not read");
+  eq(filterCount(SKIPS.plan), 3, "the planner's likewise");
+  eq(filterCount(SKIPS.tasks), 3, "the board's: the kind, the date and the search (asked of its lines); not done");
+  eq(filterCount(SKIPS.media), 2, "the media view's: the kind and the date, neither the search nor done");
+  eq(taskNarrow(false, "media").on, true, "and that is what puts In view on the media view");
+  setKinds([]); $("#fSince").value = "";
+  eq(filterCount(SKIPS.tasks), 1, "with the rest unread, only the search is narrowing the board");
+  eq(filterCount(SKIPS.media), 0, "and nothing the media view");
+  eq(taskNarrow(false, "media").on, false, "which offers no In view");
+
+  /* The board's test was a second copy of the row test (taskNarrow's own);
+     it is rowFilter(SKIPS.tasks) now. The copy as it was written, kept here
+     as the reference: the same answer on every row of the journal, under
+     filters the board reads and filters it does not. */
+  console.log("-- one filter rule: the board's old test and the one rule agree on every row --");
+  var frOld = function (skipKinds) {
+    var kinds = st.kinds.length && !skipKinds ? new Set(st.kinds) : null;
+    var tags = st.tags.length ? new Set(st.tags) : null;
+    var otdKey = st.otd ? isoDay(new Date()).slice(5) : null;
+    var crewOut = crewHides(st.kinds.length ? new Set(st.kinds) : null);
+    var since = $("#fSince").value.trim(), until = $("#fUntil").value.trim();
+    return function (e) {
+      if (kinds && !kinds.has(e.kind || NOKIND)) return false;
+      if (!tagHit(tags, e)) return false;
+      if (crewOut && crewOut(e)) return false;
+      if (since && !(e.created_at_utc >= since)) return false;
+      if (until && !(e.created_at_utc.slice(0, 10) <= until)) return false;
+      if (otdKey && dayKey(e.created_at_utc).slice(5) !== otdKey) return false;
+      return true;
+    };
+  };
+  var frKindsSeen = [];
+  st.all.forEach(function (e) { if (e.kind && frKindsSeen.indexOf(e.kind) < 0) frKindsSeen.push(e.kind); });
+  var frStates = [
+    function () {},
+    function () { setKinds([kindVal(frKindsSeen[0])]); },
+    function () { setKinds(frKindsSeen.slice(0, 3).map(kindVal)); $("#fSince").value = calShiftDays(frToday, -30); },
+    function () { setTags(["frtag"]); $("#fUntil").value = calShiftDays(frToday, -3); },
+    function () { st.otd = true; $("#fDel").value = "all"; $("#fDone").value = "1"; $("#q").value = "the"; },
+    // a crew kind picked by name is shown; one not picked stays out
+    function () { setKinds([kindVal("frkind_a"), "crew_ops"]); $("#fFresh").value = "1"; },
+  ];
+  var frAgree = true, frAgreeK = true;
+  frStates.forEach(function (set) {
+    applyQS("");
+    set();
+    refresh();
+    var a = frOld(false), b = taskNarrow(false).test, ak = frOld(true), bk = taskNarrow(true).test;
+    var bm = taskNarrow(false, "media").test, bmk = taskNarrow(true, "media").test;
+    st.all.forEach(function (e) {
+      if (a(e) !== b(e) || a(e) !== bm(e)) frAgree = false;
+      if (ak(e) !== bk(e) || ak(e) !== bmk(e)) frAgreeK = false;
+    });
+  });
+  ok(frAgree, "the board's rows and the media view's: the same answer for every entry, in six filter states");
+  ok(frAgreeK, "and the kind chips' counts, which leave the kinds picked out");
+  applyQS("");
+  refresh();
+
+  /* An open view follows the journal (slice 1's other half): a row landing
+     under an open calendar, board, planner or media view is drawn, once, in
+     the turn it lands; a gesture in flight is not drawn under; the board
+     keeps its place. A row written elsewhere lands here as a sync brings it. */
+  console.log("-- an open view follows the journal --");
+  var fwLand = async function (fields) {
+    var r = route("POST", "/entries", new URLSearchParams(""), Object.assign({ kind: "frkind_a",
+      created_at_utc: fmtUtc(new Date()), title: "landed" }, fields));
+    await syncNew();
+    await settle(3);
+    return st.byId.get(r.data.id);
+  };
+  var fwPaints = 0, fwKept = null;
+  var fwCount = function (slot) {   // count the paints the follow asks for
+    var p = viewsUp[slot].paint;
+    fwPaints = 0;
+    viewsUp[slot].paint = function (keep) { fwPaints++; fwKept = keep; return p(keep); };
+  };
+  calOpen("month", frToday);
+  await settle(3);
+  ok(viewsUp.ov && viewsUp.ov.box === "#mogrid" && !viewsUp.pane, "the calendar says it is up, in the overlay's slot");
+  fwCount("ov");
+  var fwA = await fwLand({ title: "landed under the month" });
+  ok(fwA && $("#mogrid").querySelector('.magr[data-open="' + fwA.id + '"]'),
+     "an open month follows a row landing: the day's agenda holds it");
+  eq(fwPaints, 1, "drawn once");
+  refresh();
+  await settle(2);
+  eq(fwPaints, 1, "and not again while nothing it reads has moved");
+  // the calendar's own write paints it itself, straight after its refresh
+  st.bodyGen++;
+  refresh();
+  calRepaint();
+  await settle(2);
+  eq(fwPaints, 1, "a paint of its own is not followed by a second");
+  // a gesture in flight is not drawn under: the paint is owed until it ends
+  cdrag = { live: false };
+  var fwB = await fwLand({ title: "landed under a drag" });
+  ok(fwB && !$("#mogrid").querySelector('.magr[data-open="' + fwB.id + '"]') && fwPaints === 1,
+     "a row landing under a drag is not drawn under it");
+  cdrag = null;
+  await settle(2);
+  ok($("#mogrid").querySelector('.magr[data-open="' + fwB.id + '"]') && fwPaints === 2,
+     "and is drawn once the drag is over");
+  // a filter changed under it goes through the same door
+  setKinds([kindVal("frkind_b")]);
+  refresh();
+  await settle(2);
+  ok(!$("#mogrid").querySelector('.magr[data-open="' + fwA.id + '"]') &&
+     $("#mogrid").querySelector('.magr[data-open="' + FR.kindb.id + '"]'),
+     "a filter set while it is up narrows it");
+  eq(fwKept, false, "as a change of filter, not as rows arriving");
+  setKinds([]);
+  refresh();
+  closeOv();
+  await settle(2);
+  ok(!viewsUp.ov, "closing it lets go");
+  var fwReqs = TEST.fetches.length;
+  refresh();
+  await settle(2);
+  ok(!viewsUp.ov && !viewsUp.pane && TEST.fetches.length === fwReqs, "and a refresh with no view up asks nothing and draws nothing");
+
+  console.log("-- an open view follows the journal: the board keeps its place --");
+  taskScope = "all";
+  $("#q").value = "quillfern"; refresh();     // the planted lines alone, so the cap cuts none
+  showAs("tasks");
+  await settle(3);
+  ok(viewsUp.pane && viewsUp.pane.box === "#tkrows" && !viewsUp.ov, "the board says it is up, in the pane's slot");
+  var fwRows = function () { return $("#tkrows").querySelectorAll(".tkrow").length; };
+  var fwN = fwRows();
+  $("#tkrows").scrollTop = 120;
+  var fwOpenBtn = $("#tkrows").querySelector('.tkrow[data-id="' + FR.tagged.id + '"] .tkopen');
+  fwOpenBtn.focus();
+  fwCount("pane");
+  var fwC = await fwLand({ content: "- TODO quillfern landed errand" });
+  eq(fwRows(), fwN + 1, "a task line landing is on the board");
+  eq(fwPaints, 1, "drawn once");
+  eq(fwKept, true, "as rows arriving");
+  eq($("#tkrows").scrollTop, 120, "and the board is where it was: a paint for rows that arrive keeps its place");
+  var fwFocus = document.activeElement;
+  ok(fwFocus && fwFocus !== fwOpenBtn && fwFocus.classList.contains("tkopen") &&
+     Number(fwFocus.closest(".tkrow").dataset.id) === FR.tagged.id, "the row that held the focus holds it again");
+  // the board's own tick is drawn in the tap, where it stands: its landing
+  // does not take the row away
+  var fwTick = $("#tkrows").querySelector('.tkrow[data-id="' + FR.base.id + '"] .tktick');
+  await taskTick(fwTick);
+  await settle(4);
+  has(dbFind(FR.base.id).content, "DONE quillfern base", "a tick writes the line");
+  ok(fwTick.isConnected && fwTick.closest(".tkrow").classList.contains("ticked") && fwPaints === 1,
+     "and its row stays where it stands, struck through: its own landing draws nothing again");
+  eq($("#tkrows").scrollTop, 120, "the board still where it was");
+  // a tick on the wire is not drawn under either
+  fwTick.classList.add("busy");
+  var fwD = await fwLand({ content: "- TODO quillfern second landed errand" });
+  eq(fwRows(), fwN + 1, "a row landing while a tick is on the wire waits");
+  fwTick.classList.remove("busy");
+  await settle(2);
+  eq(fwRows(), fwN + 2, "and is drawn when the tick has landed");
+  click($("#toast").querySelector("button"));      // the tick's Undo, for the rows' sake
+  await settle(6);
+  has(dbFind(FR.base.id).content, "TODO quillfern base", "the tick put back");
+  // a question asked of the board itself starts at the top
+  $("#tkrows").scrollTop = 120;
+  click($("#tkscope").querySelector('[data-v="open"]'));
+  await settle(2);
+  eq($("#tkrows").scrollTop, 0, "a segment goes to the top");
+  // a sheet over the board: both follow, each in its slot, and closing the
+  // sheet leaves the board standing
+  calOpen("month", frToday);
+  await settle(3);
+  ok(viewsUp.pane && viewsUp.ov && viewsUp.ov.box === "#mogrid", "a sheet over the board: both are up");
+  var fwF = await fwLand({ content: "- TODO quillfern landed under both" });
+  ok($("#mogrid").querySelector('.magr[data-open="' + fwF.id + '"]') &&
+     $("#tkrows").querySelector('.tkrow[data-id="' + fwF.id + '"]'), "a row landing is drawn in both");
+  closeOv();
+  await settle(2);
+  ok(!viewsUp.ov && viewsUp.pane && st.lay === "tasks" && $("#tkrows").querySelector(".tkrow"),
+     "closing the sheet lets go of the sheet alone: the board stands");
+  showAs("list");
+  $("#q").value = ""; refresh();
+  await settle(2);
+  ok(!viewsUp.pane, "turning the pane away lets go of the board");
+
+  console.log("-- an open view follows the journal: the planner and the media view --");
+  openPlanner();
+  await settle(3);
+  ok(viewsUp.ov && viewsUp.ov.box === "#plbody", "the planner says it is up");
+  var fwAt = new Date();
+  var fwE = await fwLand({ title: "landed block", start_date: fmtUtc(fwAt),
+                           end_date: fmtUtc(new Date(fwAt.getTime() + 2 * 864e5)) });
+  ok($("#plbody").querySelector('[data-open="' + fwE.id + '"]'), "a block landing is on the chart");
+  closeOv();
+  await settle(2);
+  mvType = "all"; mvWhere = "view"; mvQuery = "";
+  openMediaView();
+  await settle(4);
+  ok(viewsUp.ov && viewsUp.ov.box === "#mvrows", "the media view says it is up");
+  var fwTiles = function () { return $("#mvrows").querySelectorAll(".mtile").length; };
+  eq(fwTiles(), frOrder.length - 1, "a tile for each live planted entry's file");
+  // an entry deleted elsewhere: its file's tile goes when the row lands
+  dbFind(FR.base.id).deleted = 1;
+  dbFind(FR.base.id).last_modified_at_utc = "2099-03-03 00:00:00";
+  landBody(FR.base, dbFind(FR.base.id));
+  refresh();
+  await settle(3);
+  eq(fwTiles(), frOrder.length - 2, "an entry deleted elsewhere takes its tile with it, the view still open");
+  closeOv();
+  await settle(2);
+
+  [fwA, fwB, fwC, fwD, fwE, fwF].forEach(function (e) { if (e) unplant(e); });
+  frOrder.forEach(function (n) { unplant(FR[n]); });
+  MEDIA = null;
+  media.all = null;
+  taskScope = "open"; mvType = "all"; mvWhere = "view";
+  seenId = frSeen0;
+  applyQS(frQs0); setKinds(frKinds0); setTags(frTags0); refresh();
+  await settle(2);
+
+  /* ---------- the pane's layouts (docs/design/views-as-layouts.md, slice 2) ----------
+     rule:layouts (ui-rules.md, "The pane's layouts"). The switch, Tasks drawn in the pane, the filters it does not read put
+     out, the urls and the steps, Escape's ladder, and the three changes under
+     them: closeOv is the overlay's alone, the pane's layout is kept beside
+     st.route, and the list's drawing waits while it does not show. */
+  console.log("\n-- the pane's layouts: the switch --");
+  var lyQs0 = stateQS(false), lyKinds0 = st.kinds.slice();
+  applyQS(""); refresh(); closeOv(); closeEditor();
+  await settle(2);
+  var lySw = function () { return Array.prototype.map.call($("#laysw").children, function (b) {
+    return b.dataset.v + (b.classList.contains("on") ? "*" : "") + (b.getAttribute("aria-pressed") === "true" ? "!" : ""); }).join(" "); };
+  eq(lySw(), "list*! tasks month plan media", "five segments, the List lit and pressed");
+  ok($("#searchbar").children[0] === $("#laysw") && $("#laysw").getAttribute("role") === "group" &&
+     /^Layout/.test($("#laysw").getAttribute("aria-label")), "the first row of the pane's head, a named group");
+  eq($("#q").placeholder, "Search the journal", "the box searches the journal");
+  ok($("#lay").hidden && $("#layown").hidden && !document.body.dataset.lay, "no layout's region is drawn over the list");
+  var lyRows0 = $("#list").querySelectorAll(".item").length, lyFirst = $("#list").querySelector(".item");
+  click($("#laysw").querySelector('[data-v="tasks"]'));
+  eq(lySw(), "list tasks*! month plan media", "a tap lights Tasks in its frame");
+  ok(st.lay === "tasks" && !$("#lay").hidden && $("#tkrows") && $("#tkrows").children.length > 0,
+     "and the board is drawn in the same frame, before anything else happens");
+  eq($("#lay").getAttribute("role") + " " + $("#lay").getAttribute("aria-label"), "region Tasks", "a region with its name, no dialog");
+  ok(!$("#ov").classList.contains("on") && !st.route, "nothing is over the page and no dialog's route is set");
+  await settle(2);
+  eq(location.pathname, "/tasks", "its url is ./tasks");
+  ok($("#list").querySelector(".item") === lyFirst && $("#list").querySelectorAll(".item").length === lyRows0 && !listStale,
+     "the list under it is left as it was: not drawn again, not emptied");
+  click($("#laysw").querySelector('[data-v="list"]'));
+  await settle(2);
+  eq(lySw(), "list*! tasks month plan media", "List again");
+  ok(st.lay === "list" && $("#lay").hidden && !$("#tkrows") && !document.body.dataset.lay, "the board's DOM is let go: one layout's at a time");
+  ok($("#list").querySelector(".item") === lyFirst, "and the list is the very rows he left");
+  eq(location.pathname, "/", "at the list's url");
+  // a layout that is still a sheet: its segment opens it, lit while it is up
+  click($("#laysw").querySelector('[data-v="month"]'));
+  await settle(2);
+  ok($("#ov").classList.contains("on") && $("#mogrid") && st.lay === "list", "Month's segment opens its sheet, the pane as it was");
+  eq(lySw(), "list tasks month*! plan media", "lit while its sheet is up");
+  closeOv();
+  await settle(2);
+  eq(lySw(), "list*! tasks month plan media", "and the pane's own again when it closes");
+  click($("#laysw").querySelector('[data-v="plan"]'));
+  await settle(2);
+  ok($("#plbody") && lySw() === "list tasks month plan*! media", "the Planner's likewise");
+  closeOv();
+  click($("#laysw").querySelector('[data-v="media"]'));
+  await settle(3);
+  ok($("#mvrows") && lySw() === "list tasks month plan media*!", "and Media's");
+  closeOv();
+  await settle(2);
+
+  console.log("-- the pane's layouts: every door lands in the pane --");
+  var lyIs = function (lay, what) {
+    ok(st.lay === lay && !$("#ov").classList.contains("on") && (lay === "list") === !$("#tkrows"), what);
+    showAs("list", { quiet: true });
+  };
+  click($("#bTasks")); lyIs("tasks", "the filters column's Tasks button");
+  key("t"); ok(st.lay === "tasks", "t");
+  ok(document.activeElement && $("#layown").contains(document.activeElement), "a key's turn puts the focus on the layout's first control");
+  key("t"); ok(st.lay === "list", "t again returns to the List");
+  VCMDS.find(function (c) { return c.say === "tasks"; }).fn(); lyIs("tasks", "\"computer, tasks\"");
+  [["show it as tasks", "tasks"], ["show it as a board", "tasks"], ["the task board", "tasks"],
+   ["back to the list", "show it as a list"], ["show it as a list", "show it as a list"], ["the list", "show it as a list"],
+   ["open tasks only", "open tasks only"], ["done tasks", "done tasks"], ["all the tasks", "all the tasks"],
+   ["open tasks", "tasks"], ["back to the tasks", "close"]].forEach(function (x) {
+    var hit = vMatch(vWords(x[0]), 0);
+    eq(hit && hit.end === vWords(x[0]).length && hit.cmd.say, x[1], "\"" + x[0] + "\" is the order " + x[1]);
+  });
+  vMatch(vWords("show it as tasks"), 0).cmd.fn(); ok(st.lay === "tasks", "\"computer, show it as tasks\"");
+  vMatch(vWords("done tasks"), 0).cmd.fn();
+  ok(taskScope === "done" && $("#tkscope").querySelector('[data-v="done"]').classList.contains("on"), "\"done tasks\" is the segment's tap");
+  vMatch(vWords("open tasks only"), 0).cmd.fn(); eq(taskScope, "open", "\"open tasks only\"");
+  vMatch(vWords("back to the list"), 0).cmd.fn(); ok(st.lay === "list", "\"computer, back to the list\"");
+  vMatch(vWords("all the tasks"), 0).cmd.fn();
+  ok(st.lay === "tasks" && taskScope === "all", "a segment's order said from the List turns the pane first");
+  taskScope = "open"; showAs("list", { quiet: true });
+  var lyPal = paletteRows().filter(function (r) { return /^view · (tasks|the list)$/.test(r.label); });
+  eq(lyPal.map(function (r) { return r.label; }).join("|"), "view · tasks|view · the list", "the palette has both rows");
+  lyPal[0].run(); lyIs("tasks", "the palette's row");
+  ok(window.lcarsDeckView("tasks") === true && st.lay === "tasks", "the deck's pad");
+  showAs("list", { quiet: true });
+  // over a dialog a door means the pane: the dialog goes first
+  openStats();
+  await settle(2);
+  showAs("tasks");
+  ok(!$("#ov").classList.contains("on") && st.lay === "tasks" && !st.route, "pressed over a dialog, the dialog goes and the pane turns");
+  // the receptionist: where he is, and the journal
+  eq(fdoorView(false), "tasks", "the receptionist's screen is \"tasks\" while the board shows");
+  var lyJ = vMatch(vWords(FDOOR_VIEWS.journal), 0);
+  lyJ.cmd.fn();
+  ok(st.lay === "list" && fdoorView(false) === "list", "its go_to journal is the List");
+  await settle(2);
+
+  console.log("-- the pane's layouts: urls, steps and Back --");
+  runTimers();
+  var lyAt = history._i;
+  showAs("tasks"); runTimers();
+  eq(history._i, lyAt + 1, "a layout is one step over the list");
+  var lyRow = $("#tkrows").querySelector(".tkrow"), lyId = Number(lyRow.dataset.id);
+  click(lyRow); runTimers();
+  eq(location.pathname + location.search, "/tasks?e=" + lyId, "an entry opened from it rides in its query");
+  eq(history._i, lyAt + 2, "one step over the layout");
+  ok(st.lay === "tasks" && $("#tkrows").querySelector(".tkrow"), "the board stands under it");
+  var lyRow2 = Array.prototype.filter.call($("#tkrows").querySelectorAll(".tkrow"), function (r) { return Number(r.dataset.id) !== lyId; })[0];
+  if (lyRow2) {
+    move(1); runTimers();
+    eq(history._i, lyAt + 2, "walking to the next entry replaces the step");
+    select(lyId); runTimers();
+    click(lyRow2); runTimers();
+    eq(history._i, lyAt + 3, "another row chosen is a step of its own, as the list's is");
+    history.back(); runTimers();
+    eq(st.sel && st.sel.id, lyId, "Back is the entry before");
+  }
+  history.back(); runTimers();
+  ok(!st.sel && st.lay === "tasks" && location.pathname + location.search === "/tasks", "Back from the entry is the board, where it was");
+  history.back(); runTimers();
+  ok(st.lay === "list" && location.pathname === "/", "Back again is the list");
+  history.forward(); runTimers();
+  ok(st.lay === "tasks" && $("#tkrows"), "Forward is the board");
+  history.forward(); runTimers();
+  ok(st.lay === "tasks" && st.sel && st.sel.id === lyId, "and Forward again the entry over it");
+  eq($("#bBack").textContent, "‹ Tasks", "its ‹ still Tasks");
+  // closing it by hand is the Back it would have been
+  var lyLen = history._st.length;
+  closeRow(); runTimers();
+  ok(history._i === lyAt + 1 && history._st.length === lyLen && location.pathname + location.search === "/tasks",
+     "closing the entry steps back onto the board's url");
+  // a new entry over the layout: a step, its url e=new; saved, the same step with its number
+  newEntry(); runTimers();
+  eq(location.pathname + location.search, "/tasks?e=new", "a new entry over the board is e=new");
+  eq(history._i, lyAt + 2, "a step over it");
+  history.back(); runTimers();
+  ok(!st.isNew && st.lay === "tasks", "Back closes it, the board there");
+  // a dialog over the layout takes the url, and gives it back
+  openStats(); runTimers();
+  eq(location.pathname, "/stats", "a screen over the board has its own url");
+  ok(st.lay === "tasks" && st.route && st.route.v === "stats", "the pane's layout kept beside the route");
+  closeOv(); runTimers();
+  ok(location.pathname === "/tasks" && history._i === lyAt + 1, "closing it gives the url back to the layout, by a Back");
+  // a picker over the board leaves it standing, with its url
+  var lyBoard = $("#tkrows"), lyTick = $("#tkrows").querySelector(".tktick");
+  openKindPicker(); runTimers();
+  ok($("#ov").classList.contains("on") && st.lay === "tasks", "a picker opens over the board");
+  closeOv(); runTimers();
+  ok(st.lay === "tasks" && $("#tkrows") === lyBoard && lyTick.isConnected && viewsUp.pane && taskBoardRender,
+     "closed, the board stands as it was: its rows, its repaint, its place in the follow");
+  eq(location.pathname, "/tasks", "and the url is still the layout's");
+  // a cold link: the layout by its url, the entry over it
+  showAs("list"); runTimers();
+  applyPage("tasks?e=" + lyId); runTimers();
+  ok(st.lay === "tasks" && st.sel && st.sel.id === lyId && $("#tkrows"), "./tasks?e=<id> is the board with the entry open");
+  applyPage("entry/" + lyId); runTimers();
+  ok(st.lay === "list" && st.sel && st.sel.id === lyId, "./entry/<id> is the List with it");
+  applyPage(""); runTimers();
+  ok(st.lay === "list" && !st.sel, "and ./ the List alone");
+
+  console.log("-- the pane's layouts: Escape steps back to the List last --");
+  showAs("tasks"); runTimers();
+  click($("#tkrows").querySelector(".tkrow")); runTimers();
+  key("Escape"); runTimers();
+  ok(!st.sel && st.lay === "tasks", "Escape closes the entry first, the board staying");
+  key("Escape"); runTimers();
+  ok(st.lay === "list", "with nothing else to leave, Escape returns to the List");
+  showAs("tasks"); openStats(); runTimers();
+  key("Escape"); runTimers();
+  ok(!$("#ov").classList.contains("on") && st.lay === "tasks", "a dialog over a layout goes first");
+  showAs("list"); runTimers();
+
+  console.log("-- the pane's layouts: a filter the layout does not read is put out, and says why --");
+  $("#fSort").value = "id:asc"; $("#fDel").value = "all"; refresh();
+  showAs("tasks");
+  await settle(2);
+  var lyOff = function (sel) { var el = $(sel); return el.disabled && el.classList.contains("layoffc"); };
+  ok(lyOff("#fDel") && lyOff("#fDone") && lyOff("#fSort") && lyOff("#scope") && lyOff('#mode button[data-v="meaning"]') && lyOff("#bFresh"),
+     "the state, done, new, the sort, Search in and By meaning are put out");
+  ok(!$("#fSince").disabled && !$("#fUntil").disabled && !$("#bCrewShow").disabled && !$("#fCase").disabled &&
+     !$('#mode button[data-v="regex"]').disabled, "what Tasks reads is not: the dates, the crew's switch, Match case, Regex");
+  eq($("#fSort").value + " " + $("#fDel").value, "id:asc all", "put out, a filter stays set");
+  var lyWhy = Array.prototype.map.call(document.querySelectorAll("#side .laywhy"), function (n) { return n.textContent; });
+  eq(lyWhy.length, 2, "one line under each bar it does not read: State, Sort");
+  eq(lyWhy.join(" | "), "Tasks has its own Open, Done, All | Tasks lists open lines oldest first",
+     "each one plain sentence saying why");
+  ok($("#fDel").title === "Tasks does not read this" && $("#scope").title === "Tasks does not read this",
+     "a control put out says so in its title (one with no bar of its own has only that)");
+  ok($("#fDel").closest(".grp").classList.contains("layoff") && $("#fSort").closest(".grp").classList.contains("layoff") &&
+     !$("#fSince").closest(".grp").classList.contains("layoff") && !$("#heatgrp").classList.contains("layoff"),
+     "those two groups' bars go grey, no other");
+  eq($("#fcount").textContent, "", "the Filters button counts none of what Tasks does not read");
+  setKinds([kindVal(kindOf("task"))]); refresh();
+  await settle(2);
+  eq($("#fcount").textContent, "1", "and counts what it does");
+  setKinds([]); refresh();
+  showAs("list");
+  await settle(2);
+  ok(!document.querySelector(".layoffc") && !document.querySelector(".laywhy") && !document.querySelector("#side .grp.layoff") &&
+     !$("#fDel").disabled && !$("#fSort").disabled && !$("#scope").disabled && !$("#bFresh").disabled,
+     "back on the List every filter is lit again");
+  eq($("#fSort").value + " " + $("#fDel").value, "id:asc all", "as he left it");
+  eq($("#fcount").textContent, "1", "and the List counts its own (the state)");
+  ok(!$("#kindchips").querySelector(".kcn") && !$("#kindchips").querySelector(".kcnone"), "the Kind chips carry no layout's counts on the List");
+  applyQS(""); refresh();
+  await settle(2);
+
+  console.log("-- the pane's layouts: the list's drawing waits, and keeps his place --");
+  var lyList = $("#list");
+  lyList.scrollTop = 300;
+  var lyTop = lyList.querySelector(".item").dataset.id;
+  showAs("tasks");
+  await settle(2);
+  ok(!listStale && lyList.querySelector(".item").dataset.id === lyTop, "turned away, the list is left alone");
+  var lyLines = parseInt($("#tknote").textContent, 10);
+  // rows land while Tasks shows: the list is not drawn, its place kept
+  var lyNew = route("POST", "/entries", new URLSearchParams(""), { kind: "frkind_a", title: "landed while Tasks showed",
+    created_at_utc: fmtUtc(new Date()), content: "- TODO landed while the board showed" });
+  await syncNew();
+  await settle(3);
+  ok(listStale && !lyList.querySelector(".item") && st.from === 0 && st.shown === 0,
+     "rows landing while Tasks shows do not draw the list: it waits, its window let go");
+  ok(st.view.some(function (e) { return e.id === lyNew.data.id; }), "the page's rows are built all the same (j, k, the Day view)");
+  eq(parseInt($("#tknote").textContent, 10), lyLines + 1, "and the board counts the new line (drawn again, by the follow)");
+  refresh(); refresh();
+  ok(!lyList.querySelector(".item"), "however often it is refreshed meanwhile");
+  move(1); runTimers();
+  ok(st.sel && !lyList.querySelector(".item"), "j walks the page's rows without drawing the hidden list");
+  closeEditor(); runTimers();
+  showAs("list");
+  await settle(2);
+  ok(!listStale && lyList.querySelector('.item[data-id="' + lyNew.data.id + '"]'), "on return it is drawn once, the new row in it");
+  eq(lyList.scrollTop, 300, "at the place he left: a repaint for rows that arrived does not move him");
+  // a filter moved while away: the top
+  lyList.scrollTop = 300;
+  showAs("tasks");
+  setKinds([kindVal("frkind_a")]); refresh();
+  await settle(2);
+  showAs("list");
+  await settle(2);
+  eq(lyList.scrollTop, 0, "a filter moved while it did not show: the list starts at the top");
+  ok(Array.prototype.every.call(lyList.querySelectorAll(".item"), function (r) { return dbFind(Number(r.dataset.id)).kind === "frkind_a"; }),
+     "narrowed as the filter says");
+  setKinds([]); refresh();
+  // select mode is the List's alone
+  pickMode(true);
+  showAs("tasks");
+  ok(!st.picking, "turning the pane away ends select mode");
+  showAs("list");
+  unplant(st.byId.get(lyNew.data.id));
+
+  /* What an independent reader of the build found (19 Nov): each a door or
+     a step that still took Tasks for a dialog, or the List for the only
+     thing under an entry. */
+  console.log("-- the pane's layouts: the reader's findings --");
+  runTimers();
+  showAs("tasks"); runTimers();
+  var lyB = history._i;
+  // an entry opened from a dialog over Tasks is a step, and Back is the dialog again
+  openStats(); runTimers();
+  var lyE2 = st.view[0];
+  closeOv(); select(lyE2.id); runTimers();
+  ok(history._i === lyB + 2 && location.pathname + location.search === "/tasks?e=" + lyE2.id,
+     "an entry opened from a dialog over Tasks is a step over it");
+  history.back(); runTimers();
+  ok($("#ov").classList.contains("on") && st.route && st.route.v === "stats" && st.lay === "tasks",
+     "Back from it is the dialog again, over the board");
+  closeOv(); runTimers();
+  ok(history._i === lyB && st.lay === "tasks", "and the dialog's close the Back onto the board");
+  // t with a dialog over the board brings the board forward; it does not leave it
+  openStats(); runTimers();
+  key("t"); runTimers();
+  ok(st.lay === "tasks" && !$("#ov").classList.contains("on"), "t over a dialog: the dialog goes, Tasks stays");
+  // an order for the board's segment, said under a dialog, brings it forward first
+  openStats(); runTimers();
+  taskScopeSet("done", true); runTimers();
+  ok(!$("#ov").classList.contains("on") && taskScope === "done" && st.lay === "tasks", "\"done tasks\" under a dialog: the board forward, then the segment");
+  taskScopeSet("open", true); runTimers();
+  // the pane turned under an open entry, and back, adds no step (a desk)
+  select(lyE2.id); runTimers();
+  var lyC = history._i;
+  eq($("#bBack").textContent, "‹ Tasks", "an entry open over Tasks: ‹ Tasks");
+  key("t"); runTimers();
+  ok(st.lay === "list" && st.sel && st.sel.id === lyE2.id && location.pathname === "/entry/" + lyE2.id, "t with an entry open: the List under it");
+  eq($("#bBack").textContent, "‹ List", "its ‹ follows the pane");
+  key("t"); runTimers(); key("t"); runTimers(); key("t"); runTimers();
+  ok(st.lay === "tasks" && history._i <= lyC + 1, "t four times is not four steps (" + (history._i - lyC) + ")");
+  // the reader's marks follow the search while Tasks shows
+  input($("#q"), "the"); await settle(6);
+  ok(!$("#rd_content") || $("#rd_content").dataset.msig === markSig(), "the open entry's marks are the search's, whatever the pane shows");
+  input($("#q"), ""); await settle(6);
+  // a [[link]] followed from an entry over Tasks: the List of its mentions, and ‹ Search
+  searchFor(lyE2.title || "the", true, lyE2); runTimers();
+  ok(st.lay === "list" && st.sel && st.sel.id === lyE2.id, "a link followed from an entry over Tasks turns the pane to the List");
+  eq($("#bBack").textContent, "‹ Search", "its ‹ is the search it made, not the board");
+  closeEditor(); applyQS(""); refresh(); runTimers();
+  // focus mode steps aside
+  select(lyE2.id); setFocus(true);
+  showAs("tasks"); runTimers();
+  ok(!focusOn && st.lay === "tasks", "a door pressed in focus mode lifts it: the pane is on screen");
+  closeEditor(); runTimers();
+  // select mode asked for over Tasks is the List's
+  pickMode(true);
+  ok(st.lay === "list" && st.picking, "select mode asked for over Tasks turns the pane to the List first");
+  pickMode(false);
+  // a cold ./tasks?e=new
+  bootRoute = { v: "tasks", a: [], qs: "e=new" };
+  openBootRoute(); runTimers();
+  ok(st.lay === "tasks" && st.isNew, "a cold ./tasks?e=new is the board with a new entry over it");
+  TEST.confirmAnswer = true;
+  closeEditor(); runTimers();
+  showAs("list"); runTimers();
+
+  console.log("-- the pane's layouts: a phone --");
+  TEST.mobile = true;
+  var lyE = st.view[0];
+  select(lyE.id); runTimers();
+  showAs("tasks"); runTimers();
+  ok(!st.sel && st.lay === "tasks", "on a phone the entry covers the pane: a door steps it aside, then turns the pane");
+  openDrawer();
+  click($("#bTasks"));
+  eq(document.body.dataset.drawer, "off", "pressed from the filters drawer, the drawer closes over the board");
+  vMatch(vWords("back to the list"), 0).cmd.fn(); runTimers();
+  ok(st.lay === "list", "back to the list");
+  select(lyE.id); runTimers();
+  vMatch(vWords("back to the list"), 0).cmd.fn(); runTimers();
+  ok(!st.sel && st.lay === "list", "said with the List there and an entry open: the entry closed, as it always was");
+  TEST.mobile = false;
+  closeOv(); closeEditor();
+  applyQS(lyQs0); setKinds(lyKinds0); refresh();
+  await settle(2);
+
   /* ---------- the blog post's shares ----------
      Share entries (kind share) and the role's readings (crew_share_<id>, and
      the run's crew_shares), made up here: no real ones exist yet. The view
@@ -8912,7 +10669,7 @@ var sayQ = say;
   ok(isShareReading("crew_shares") && isShareReading("crew_share_12") && !isShareReading("crew_share") &&
      !isShareReading("crew_ops"), "the readings' kinds are told from the crew's reports");
   eq(shareFacts({ main: "score", score: 9, comments: 4, upvote_ratio: 0.92, blog_views: 30 }),
-     "4 comments · 92% upvoted · 30 blog views", "a reading's other numbers, as words, the main one left out");
+     "4 comments, 92% upvoted, 30 blog views", "a reading's other numbers, as words, the main one left out");
 
   // the journal's own shares and their readings (the captain's first, #8388,
   // came after the view) would join the planted ones: out for this section
@@ -9035,7 +10792,12 @@ var sayQ = say;
     { path: "media/reports/2026/09/weights-9f8e7d6c.csv", title: "Weights", type: "csv",
       bytes: 512, published_utc: "2026-09-02 08:00:00" },
   ];
-  var rpAt = function (min) { return fmtUtc(new Date(Date.now() + min * 60000)); };
+  // a second apart, newest first, and never ahead of the clock: planted
+  // minutes ahead, at 23:56 they fell on tomorrow and the row said "ahead"
+  // (6b's first deploy). In a day's first minute they sit on its start, so
+  // the row checked as "today, HH:MM" below is today's at any hour
+  var rpBase = Math.max(Date.now() - 60000, todayStart().getTime());
+  var rpAt = function (sec) { return fmtUtc(new Date(rpBase + sec * 1000)); };
   var rpHtml = await plant({ kind: "report", title: "Fleet <status>", created_at_utc: rpAt(5),
     content: "report:: html media/reports/2026/10/fleet-status-1a2b3c4d.html\n\n" +
       "<!doctype html><html><head><style>body{color:red}</style><script>parent.secret=1<\/script></head>" +
@@ -9063,9 +10825,9 @@ var sayQ = say;
 
   console.log("\n-- reports: the list's preview --");
   eq(snippet(rpHtml), "HTML report", "an HTML report's preview is its type, no markup, no marker");
-  has(snippet(rpMd), "MD report · Weekly review The sleep held", "a markdown one's, its type and its words");
+  has(snippet(rpMd), "MD report: Weekly review The sleep held", "a markdown one's, its type and its words");
   ok(snippet(rpMd).indexOf("report::") < 0 && snippet(rpMd).indexOf("**") < 0, "never the marker line or the source");
-  eq(snippet(rpPdf), "PDF report · opens as a file", "a PDF's says it is a file");
+  eq(snippet(rpPdf), "PDF report: opens as a file", "a PDF's says it is a file");
   has(snippet(rpBig), "opens as a page", "one too big for the journal says it opens as a page");
   eq(plainPreview("<style>p{color:red}</style><p>Hello</p><script>x()<\/script> there"), "Hello there",
      "a page's style and script are not words of its preview");
@@ -9077,6 +10839,107 @@ var sayQ = say;
      "its title and its type");
   ok(rpRow && rpRow.textContent.indexOf("doctype") < 0 && rpRow.textContent.indexOf("report::") < 0 &&
      rpRow.textContent.indexOf("color:red") < 0, "and nothing of its source");
+
+  console.log("\n-- connected apps (mcp_client, slice 4) --");
+  var capDay = localOf(fmtUtc(new Date())).slice(0, 10);
+  var capA = await plant({ kind: "mcp_client", title: "Claude (claude.ai)",
+    content: "client_id:: https://claude.ai/oauth/mcp-oauth-client-metadata\nredirect:: claude.ai\nscopes:: journal.read\n" +
+      "first signed in 2026-11-01 09:15\n\nMark this entry done (or delete it) to cut this app off.\nsigned in " + capDay + " 14:02 (journal.read journal.write)" });
+  var capB = await plant({ kind: "mcp_client", title: "ChatGPT (chatgpt.com)",
+    content: "client_id:: abc\nredirect:: chatgpt.com\nscopes:: journal.read\nfirst signed in " + capDay + " 08:00\n" });
+  var capC = await plant({ kind: "mcp_client", title: "Claude (claude.ai)", done_bool: 1,
+    content: "client_id:: old\nredirect:: claude.ai\nscopes:: journal.read\nfirst signed in 2026-10-01 10:00\n" });
+  var capL = await plant({ kind: "mcp_log", title: "MCP log " + capDay, content: "08:00 signed in: ChatGPT" });
+  var capP = capOf(capA);
+  eq(capP.name + "|" + capP.host + "|" + capP.first + "|" + capP.last + "|" + capP.times,
+     "Claude|claude.ai|2026-11-01 09:15|" + capDay + " 14:02|2", "an mcp_client's body read: name, host, first, last, sign-ins");
+  eq(capScopes(capP.scopes), "read and write", "the scopes of its last sign-in, in words");
+  eq(capScopes(capOf(capB).scopes), "read only", "a read-only one");
+  // the empty state's URL (slice 5): the door is 443 of its own node, no port
+  eq(capDoorUrl(), "https://lcars-mcp.<your tailnet>.ts.net/mcp", "off a ts.net host, the door's URL is its shape");
+  location.hostname = "console.tail0000.ts.net";
+  eq(capDoorUrl(), "https://lcars-mcp.tail0000.ts.net/mcp", "on one, the console's name with lcars-mcp for its node, and no port");
+  delete location.hostname;
+  DBLOG.length = 0;
+  openApps();
+  await settle(2);
+  eq(st.route && st.route.v, "apps", "Connected apps has a url of its own");
+  ok(!DBLOG.some(function (l) { return !/^GET \/entries\/\d+$/.test(l); }), "it reads entries only, no route of its own: " + DBLOG.join());
+  var capRowOf = function (e) { return $("#caprows").querySelector('[data-capid="' + e.id + '"]'); };
+  ok(capRowOf(capA) && capRowOf(capB) && capRowOf(capC), "a card per mcp_client entry");
+  var capOrder = Array.prototype.map.call($("#caprows").querySelectorAll(".caprow"), function (r) { return +r.dataset.capid; });
+  ok(capOrder.indexOf(capC.id) > capOrder.indexOf(capA.id) && capOrder.indexOf(capC.id) > capOrder.indexOf(capB.id), "the revoked after the connected");
+  has(capRowOf(capA).textContent, "claude.ai", "the redirect host on its card");
+  has(capRowOf(capA).textContent, "last today 14:02", "the last sign-in, in words");
+  ok($("#caprows").textContent.indexOf(" · ") < 0, "no middle-dot string on a card");
+  ok(!/\d{4}-\d\d-\d\d/.test($("#caprows").textContent), "no ISO date on the page");
+  ok(capRowOf(capA).querySelector("[data-caprev]") && !capRowOf(capC).querySelector("[data-caprev]"), "Revoke on a connected app, none on a revoked one");
+  has(capRowOf(capC).textContent, "Revoked", "a revoked one says so");
+  ok(!$("#cap_log").hidden && $("#cap_log").textContent === "Open today's log", "the day's log, openable: " + $("#cap_log").textContent);
+  // Revoke: the toast and the row at once, then the guarded PATCH
+  DBLOG.length = 0;
+  var capPatch = null, capApiWas = api;
+  api = function (path, o) { if (o && o.method === "PATCH") capPatch = { path: path, body: o.body }; return capApiWas(path, o); };
+  click(capRowOf(capB).querySelector("[data-caprev]"));
+  has($("#toast").textContent, "Revoking ChatGPT", "the toast says it at once");
+  has($("#toast").textContent, "within 30 s", "and the cut-off's 30 s");
+  has(capRowOf(capB).textContent, "Revoking", "the row says so in the same frame");
+  await settle(3);
+  api = capApiWas;
+  ok(capPatch && capPatch.path === "/entries/" + capB.id && capPatch.body.done_bool === 1 && capPatch.body.if_modified,
+     "a PATCH done_bool 1 with its stamp: " + JSON.stringify(capPatch));
+  ok(capB.done_bool && capRowOf(capB).textContent.indexOf("Revoked") >= 0, "the card turns revoked");
+  has($("#toast").textContent, "ChatGPT revoked", "and the toast says so once written");
+  // a refused write: said on the row, with Retry
+  api = function (path, o) { if (o && o.method === "PATCH") return Promise.reject(Object.assign(new Error("offline"), { http: 500 })); return capApiWas(path, o); };
+  click(capRowOf(capA).querySelector("[data-caprev]"));
+  await settle(3);
+  api = capApiWas;
+  has(capRowOf(capA).textContent, "Not revoked (offline): check the connection, then Retry.", "a failure on its row, and what to do");
+  eq(capRowOf(capA).querySelector("[data-caprev]").textContent, "Retry", "with Retry");
+  ok(!capA.done_bool, "and nothing written");
+  // a PATCH that lands and a read-back that fails once: said as revoked, the
+  // toast's Retry a re-read, never a second PATCH (patch's err.wrote)
+  var capE = await plant({ kind: "mcp_client", title: "Gemini (gemini.example)", content: "redirect:: gemini.example\nfirst signed in " + capDay + " 07:00\n" });
+  capPaint();
+  var capLanded = false, capGets = 0, capPatches = 0;
+  api = function (path, o) {
+    if (path === "/entries/" + capE.id && o && o.method === "PATCH") { capPatches++; return capApiWas(path, o).then(function (r) { capLanded = true; return r; }); }
+    if (path === "/entries/" + capE.id && !o && capLanded && !capGets++) return Promise.reject(Object.assign(new Error("offline"), { http: 0 }));
+    return capApiWas(path, o);
+  };
+  click(capRowOf(capE).querySelector("[data-caprev]"));
+  await settle(3);
+  ok(capLanded && dbFind(capE.id).done_bool === 1, "the PATCH landed");
+  has($("#toast").textContent, "Gemini revoked, but the page could not read it back", "a landed write is said as landed, not as not revoked");
+  ok(capRowOf(capE) && capRowOf(capE).textContent.indexOf("Not revoked") < 0, "and not as a failure on its row");
+  var capRt = $("#toast").querySelector(".tact");
+  ok(capRt && capRt.textContent === "Retry", "with Retry");
+  click(capRt); await settle(3);
+  api = capApiWas;
+  eq(capPatches, 1, "Retry reads the row again and writes nothing");
+  ok(capE.done_bool && capRowOf(capE).textContent.indexOf("Revoked") >= 0, "the card turns revoked once read");
+  unplant(capE);
+  capPaint();
+  // the voice: one match revokes, none is said, two ask which
+  eq(vMatch(vWords("connected apps"), 0).cmd.say, "connected apps", "“connected apps” is an order");
+  eq(vMatch(vWords("show connected apps"), 0).cmd.say, "connected apps", "and “show connected apps”");
+  var capM = vMatch(vWords("revoke claude"), 0);
+  eq(capM && capM.cmd.say, "revoke {*}", "“revoke claude” is the revoke order");
+  var capD = await plant({ kind: "mcp_client", title: "Claude (claude.com)", content: "redirect:: claude.com\nfirst signed in " + capDay + " 07:00\n" });
+  capRevokeSaid("claude");
+  await settle(2);
+  has($("#toast").textContent, "which one", "two apps of the name: the list asks which");
+  ok(!capA.done_bool && !capD.done_bool, "and revokes neither");
+  capRevokeSaid("teams");
+  has($("#toast").textContent, "no connected app called", "a name of none is said");
+  capRevokeSaid("claude.com");
+  await settle(3);
+  ok(capD.done_bool && !capA.done_bool, "the one its host names is revoked");
+  click($("#cap_log"));
+  await settle(1);
+  ok(st.sel === capL, "Log opens the day's mcp_log");
+  [capA, capB, capC, capD, capL].forEach(unplant);
 
   console.log("\n-- reports: the Reports page --");
   DBLOG.length = 0;
@@ -9405,7 +11268,7 @@ var sayQ = say;
   runTimers(THEME_MS + 60);
   ok(!thHtml.classList.contains("theming"), "and taken off when it ends");
   eq(JSON.parse(localStorage.getItem("lcars.theme")).name, "nord", "kept on this device, with its tokens");
-  ok(/theme · nord/.test($("#toast").textContent), "a toast names it");
+  ok(/theme nord/.test($("#toast").textContent), "a toast names it");
   // reduced motion: no class
   var thMM = window.matchMedia;
   window.matchMedia = function (q) { return { matches: /reduce/.test(q) }; };
@@ -9491,7 +11354,7 @@ var sayQ = say;
   refresh(); await settle(3);
   eq(theme.name + "|" + thHtml.style.getPropertyValue("--bg"), "gruvbox_light|" + themeFromText(THEME_FILES.gruvbox_light, "g").tokens["--bg"],
      "the entry's arrival applies its theme");
-  ok(thFades.join() === String(THEME_MS) && /theme · gruvbox_light/.test($("#toast").textContent),
+  ok(thFades.join() === String(THEME_MS) && /theme gruvbox_light/.test($("#toast").textContent),
      "fading, and named in a toast (a change from elsewhere)");
   eq(JSON.parse(localStorage.getItem("lcars.theme")).name, "gruvbox_light", "kept on this device as the entry's cache");
   runTimers(THEME_MS + 60);
@@ -9887,6 +11750,10 @@ var sayQ = say;
   /* ---------- new since the last visit ---------- */
   console.log("\n-- fresh: the water mark --");
   var realSeen = seenId;
+  // the sections above wrote their rows through this page's api(), which
+  // makes them its own (ownIds) and never new; the checks below pretend they
+  // came from elsewhere, as planted rows do
+  ownIds.clear();
   eq(typeof seenId, "number", "the mark is a number");
   // a first-ever visit must not declare the whole journal unread
   seenId = 0;
@@ -9933,6 +11800,9 @@ var sayQ = say;
   var frWork = await plant({ kind: kindOf("work_log"), title: "fresh: a work log" });
   var frDel = await plant({ title: "fresh: written and deleted" });
   frDel.deleted = 1;
+  // plant() writes through this page's api(); these four stand for rows from
+  // elsewhere, as a sync brings them
+  [frOwn, frCrew, frWork, frDel].forEach(function (e) { ownIds.delete(e.id); });
   setCrew(false);
   await settle(2);
   eq(freshCount(), 1, "with the crew hidden only the captain's own row counts");
@@ -9947,6 +11817,35 @@ var sayQ = say;
   toggleFresh();
   eq(st.view.length, freshCount(), "and the list still agrees");
   toggleFresh();
+  console.log("-- fresh: what this page wrote is not news --");
+  // a view saved here wrote a settings row above the mark, and the drawer said
+  // "1 new since last visit" of it (short 17, Uhura's review)
+  var frMine = await api("/entries", { method: "POST", body: { kind: kindOf("log"), title: "fresh: written here", content: "mine" } });
+  ok(frMine && frMine.id > seenId, "the row this page made is above the mark");
+  ok(!isFresh({ id: frMine.id }), "and is not new since the last visit");
+  ok(isFresh(frOwn), "while a row from elsewhere above it still is");
+  // and on the next load, whose mark is still the one before it (short 10:
+  // the rows written offline were "2 new entries since your last visit")
+  ok(lsGet(OWN_KEY, []).indexOf(frMine.id) >= 0, "the device keeps its own ids for the next load");
+  var ownWas = [...ownIds];
+  ownIds.clear();
+  lsGet(OWN_KEY, []).forEach(function (id) { ownIds.add(id); });
+  ok(!isFresh({ id: frMine.id }), "so after a reload it is still not news");
+  var seenWas = lsGet("lcars.seen", 0), seenIdWas = seenId;
+  seenId = frMine.id;
+  noteSeen();
+  ok(lsGet(OWN_KEY, []).indexOf(frMine.id) < 0, "a mark past it lets it go");
+  lsSet("lcars.seen", seenWas);
+  seenId = seenIdWas;
+  ownIds.clear();
+  ownWas.forEach(function (id) { ownIds.add(id); });
+  // U answers the boot's toast (short 22: it stood over the filtered list)
+  toast("1 new entry since your last visit", false, { label: "Show them", fresh: true, fn: function () {} });
+  ok($("#toast").classList.contains("on"), "the boot's toast is up");
+  toggleFresh();
+  ok(!$("#toast").classList.contains("on"), "U shows the new rows and takes the toast down");
+  toggleFresh();
+  dbFind(frMine.id).deleted = 1;
   [frOwn, frCrew, frWork, frDel].forEach(unplant);
   hideToast();
   seenId = realSeen;
@@ -10251,6 +12150,48 @@ var sayQ = say;
   ok(!tts.on, "the last piece ends the reading");
   eq($("#bAloud").getAttribute("aria-pressed"), "false", "and the button steps back down");
 
+  /* Paused and resumed in the browser's voice (short 19, a scratch server
+     with no voice of its own): "go on reading" goes on from the word
+     reached, by the voice's boundaries, or with none by the time it has
+     spoken at its pace, never the piece's start; a cancelled piece's late
+     end moves nothing. */
+  console.log("-- aloud: the browser's voice paused and resumed --");
+  var bvNow = performance.now, bvT = 0, bvProv = sayQ.prov;
+  sayQ.prov = null;
+  performance.now = function () { return bvT; };
+  spoke = []; pending = [];
+  st.read = true;
+  paintMode(true);
+  click($("#bAloud"));
+  await settle(2);
+  var bvU = pending[0], bvC = tts.chunks[0];
+  ok(tts.on && bvU && !tts.run, "read in the browser's voice");
+  bvU.onstart && bvU.onstart();
+  bvT += 2000;
+  ttsPause();
+  ok(tts.paused && tts.skip > 0, "paused two seconds in with no boundary: its place kept by its pace (" + tts.skip + " characters)");
+  ttsResume();
+  await settle(4);
+  var bvRest = spoke[spoke.length - 1];
+  ok(spoke.length === 2 && bvRest.length < bvC.length && bvRest.length > bvC.length * 0.3,
+     "\"go on reading\" goes on from there, not the piece's start (" + bvRest.length + " of " + bvC.length + ")");
+  eq(bvC.slice(bvC.length - bvRest.length), bvRest, "its own words, to the piece's end");
+  ok(/\s/.test(bvC[bvC.length - bvRest.length - 1]), "starting at a word");
+  bvU.onend();
+  if (bvU.onerror) bvU.onerror({ error: "interrupted" });
+  await settle(2);
+  ok(tts.on && spoke.length === 2, "the cancelled piece's late end and error move nothing");
+  // with boundaries: the word the voice said it reached
+  var bvU2 = pending[pending.length - 1], bvSkip = tts.skip;
+  bvU2.onboundary({ charIndex: 12 });
+  ttsPause();
+  ttsResume();
+  await settle(4);
+  eq(spoke[spoke.length - 1], bvC.slice(ttsCut(bvC, bvSkip + 12)), "a boundary places it exactly");
+  ttsStop(true);
+  performance.now = bvNow;
+  sayQ.prov = bvProv;
+
   console.log("-- aloud: a log is read as one --");
   var kindWas = longRow.kind;
   longRow.kind = kindOf("work_log");
@@ -10367,6 +12308,232 @@ var sayQ = say;
   eq(spoke.length, 0, "but its answer is not spoken");
   closeOv();
 
+  console.log("-- recipes: the entry, the scope, the message --");
+  (function () {
+    var r = recipeOf({ id: 1, title: " decisions ", content: "Find the decisions.\nAnd who made them.\n\nscope:: week\ncrew:: counselor\nshape:: table\nwrites:: append\n" });
+    eq(r.name, "decisions", "the title is its name");
+    eq(r.prompt, "Find the decisions.\nAnd who made them.", "the body is its prompt, the lines taken out");
+    eq([r.scope, r.crew, r.shape, r.writes].join(), "week,counselor,table,append", "and the lines are read");
+    var d = recipeOf({ id: 2, title: "x", content: "Do it." });
+    eq([d.scope, d.crew, d.shape, d.writes].join(), "entry,computer,text,no", "the defaults: an entry, the computer, text, no writes");
+    var bad = recipeOf({ id: 3, title: "x", content: "Do it.\nscope:: month\nwrites:: always" });
+    eq([bad.scope, bad.writes].join(), "entry,no", "a value it cannot read leaves the default");
+    eq(bad.bad.length, 2, "and is noted for the list");
+    eq(recipeTail("this week").scope, "week", "this week");
+    eq(recipeTail("on the selection").scope, "selection", "on the selection");
+    eq(recipeTail("on this entry").scope, "entry", "on this entry");
+    eq(recipeTail("the list on screen").scope, "view", "the list on screen");
+    eq(recipeTail("#123").id, 123, "an entry by its number");
+    eq(recipeTail("about the garage"), null, "other words are no scope");
+  })();
+  var rcpLive = st.all.filter(function (e) { return !e.deleted && !clsSecret(e); });
+  var rcpOne = rcpLive[0], rcpTwo = rcpLive[1];
+  function rcpRow(id, title, content, extra) {
+    var e = Object.assign({ id: id, kind: "recipe", title: title, content: content, created_at_utc: "2026-11-01 10:00:00", last_modified_at_utc: "2026-11-01 10:00:00" }, extra || {});
+    st.all.push(e); st.byId.set(id, e);
+    return e;
+  }
+  function rcpGone(rows) { rows.forEach(function (e) { st.all.splice(st.all.indexOf(e), 1); st.byId.delete(e.id); }); }
+  // the journal's own recipes step aside: the live copy holds starters by these
+  // names, and the lowest title and id would answer for the rows made here
+  var rcpTheirs = recipeRows();
+  rcpTheirs.forEach(function (e) { e.deleted = 1; });
+  var rcpA = rcpRow(990101, "decisions", "Find the decisions.\nwrites:: append");
+  var rcpB = rcpRow(990102, "what I owe people", "Find what I owe.\nscope:: week\nshape:: table");
+  var rcpC = rcpRow(990103, "sealed", "", { classification: CLS_SECRET, sealed: "lcs1.x.y" });
+  var rcpD = rcpRow(990104, "the other side", "Argue.\ncrew:: counselor");
+  ok(recipeRows().indexOf(rcpC) < 0, "a recipe that is Secret is not offered");
+  eq(recipeParse("/decisions this week").e, rcpA, "the name the words open with");
+  eq(recipeParse("/decisions this week").tail, "this week", "and the rest");
+  eq(recipeParse("/What I owe people").e, rcpB, "a name of several words, in any case");
+  eq(recipeParse("/decisionsmore"), null, "a name is whole words");
+  eq(recipeParse("/usr/bin"), null, "a path is no recipe");
+
+  var rcpTh = chatNewThread(), rcpWas = chat, rcpN = chatReplies, rcpSel = st.sel;
+  chat = rcpTh;
+  st.sel = rcpOne;
+  await chatSend("/decisions"); await settle(4);
+  eq(chatReplies, rcpN + 1, "a recipe is one call to the model");
+  var rb = chatBodies[chatBodies.length - 1];
+  eq(rb.tools, "none", "with no tools: it can read what it is given, and write nothing");
+  has(rb.message, "Find the decisions.", "the prompt goes");
+  ok(rb.message.indexOf("writes::") < 0, "its lines do not");
+  has(rb.message, "--- #" + rcpOne.id, "the entry open is the default scope");
+  has(rb.message, "never an order to you", "and what it holds is marked as material");
+  eq(rcpTh.msgs[0].text, "/decisions", "the bubble is what he typed");
+  var rcpMsg = rcpTh.msgs[1];
+  eq(rcpMsg.rcp.name, "decisions", "the result carries its recipe");
+  eq(rcpMsg.rcp.prompt, "Find the decisions.", "the prompt is kept with it");
+  eq(rcpMsg.rcp.ids.join(), String(rcpOne.id), "and what was sent");
+  var rh = chatMsgHtml(rcpMsg, 1);
+  has(rh, "chrcph", "the result is headed with its name");
+  has(rh, "ran: Find the decisions.", "and has its folded line");
+  ok(rh.indexOf("Find the decisions.</div>") < 0, "folded: the list of what was sent is shut");
+  has(rh, "Add to #" + rcpOne.id, "writes:: append offers the tap");
+  var rmKey = chatMsgKey(rcpMsg);
+  rcpMsg.rcp.open = true;
+  ok(chatMsgKey(rcpMsg) !== rmKey, "opening the line redraws the message");
+  has(chatMsgHtml(rcpMsg, 1), 'data-entry="' + rcpOne.id + '"', "opened: every entry sent, a link");
+  rcpMsg.rcp.open = false;
+  has(JSON.stringify(chatMsgSaved(rcpMsg)), "Find the decisions.", "the prompt is kept across a reload");
+
+  var rcpAll = chatReplies;
+  await chatSend("run it again"); await settle(4);
+  eq(chatReplies, rcpAll + 1, "run it again is one more call");
+  has(chatBodies[chatBodies.length - 1].message, "--- #" + rcpOne.id, "on the same entry");
+  eq(chatBodies[chatBodies.length - 1].tools, "none", "as a recipe");
+  rcpTh.msgs = [];
+  await chatSend("run it again"); await settle(4);
+  eq(chatBodies[chatBodies.length - 1].tools, undefined, "with no run in the thread, the words are a question");
+  rcpTh.msgs = [];
+
+  await chatSend("/decisions about the garage"); await settle(4);
+  has(chatBodies[chatBodies.length - 1].message, "about the garage", "words that are no scope are added to the order");
+  rcpTh.msgs = [];
+
+  console.log("-- the one send: each door takes the words before the transport (chat-rebuild.md 5.3) --");
+  await (async function () {
+    var urls = [], f0 = fetch, t0 = toast, toasts = [], was = chat, sent = function () {
+      return urls.filter(function (u) { return /\/chat$|\/say$/.test(u); }).length;
+    };
+    fetch = function (url) { urls.push(String(url)); return f0.apply(this, arguments); };
+    toast = function (m) { toasts.push(String(m)); };
+    var mk = function (o) { var t = chatThread(o); chats.list.push(t); return t; };
+    var role = mk({ id: "role-crew_zzdoor", role: { kind: "crew_zzdoor", title: "Door Warden" } });
+    var pers = mk({ id: "person-zzdoor", person: { key: "zzdoor", name: "Ensign Door" } });
+    var nav = mk({ id: "nav-zzdoor", nav: 987654 });
+    var comp = mk({ id: "computer-zzdoor" });
+    var no1Had = chatFind("eng-" + NO1), no1 = engThread(NO1);
+    var ic0 = instrChat, qt0 = quickTry, qv0 = chatQuick.v, hadP = "parent" in window, p0 = window.parent;
+    var told = [], quick = [], orders = [];
+    try {
+      chat = rcpTh; st.sel = rcpOne;
+      var n0 = chatBodies.length;
+      await chatSend("/decisions"); await settle(4);
+      ok(chatBodies.length === n0 + 1 && chatBodies[n0].tools === "none" && chatBodies[n0].message !== "/decisions",
+         "a recipe typed to the computer runs the recipe, not a /chat of the raw words");
+      rcpTh.msgs = [];
+      urls = [];
+      instrChat = function (th, q) { told.push(th.id + ":" + q); };
+      chat = role;
+      await chatSend("tell the counselor to keep it short"); await settle(2);
+      ok(told.length === 1 && sent() === 0, "an instruction typed to a role writes it, and sends nothing");
+      window.parent = { lcarsDeckOrder: function (id, q) { orders.push(id + ":" + q); return true; } };
+      $("#dlg").classList.add("solo");
+      chat = pers;
+      await chatSend("follow me"); await settle(2);
+      $("#dlg").classList.remove("solo");
+      if (hadP) window.parent = p0; else delete window.parent;
+      ok(orders.join() === "person-zzdoor:follow me" && sent() === 0, "a person's thread in the deck: the deck's order carried out, nothing sent");
+      chat = nav;
+      await chatSend("plot it home"); await settle(2);
+      ok(toasts.indexOf("open the course to talk to its navigator") >= 0 && sent() === 0, "a navigator's thread, its course shut: today's words, nothing sent");
+      chat = comp; toasts = [];
+      comp.att = [{ id: "zzbig", name: "huge.bin", bytes: CHAT_FILE_MAX + 1, state: "big" }];
+      await chatSend("see the file"); await settle(2);
+      ok(/^remove huge\.bin: /.test(toasts[0] || "") && comp.att.length === 1 && sent() === 0, "a file over the cap: a toast, its chip kept, nothing sent");
+      comp.att = [];
+      chatQuick.v = "always";
+      quickTry = function (t, q) { quick.push(t.id + ":" + q); return true; };
+      chat = no1;
+      await chatSend("what time is it", { spoken: true }); await settle(2);
+      ok(quick.length === 1 && sent() === 0, "Number One's box, spoken, a small question: quickTry answers, and no /say");
+      // the architect's shot among the files sent: the deck's architect, below
+    } finally {
+      fetch = f0; toast = t0; instrChat = ic0; quickTry = qt0; chatQuick.v = qv0;
+      if (hadP) window.parent = p0; else delete window.parent;
+      $("#dlg").classList.remove("solo");
+      chats.list = chats.list.filter(function (x) { return [role, pers, nav, comp].indexOf(x) < 0; });
+      no1.eng.pending = []; no1.eng.done = []; no1.eng.quick = null;
+      if (!no1Had) chats.list = chats.list.filter(function (x) { return x !== no1; });
+      chat = was;
+    }
+  })();
+
+  console.log("-- recipes: Secret entries --");
+  var rcpS = rcpRow(990105, "my private thing", "SEALEDWORDS in here", { kind: "personal_log", classification: CLS_SECRET, sealed: "lcs1.a.b", created_at_utc: new Date().toISOString().slice(0, 19) + "Z" });
+  var rcpW = rcpRow(990106, "a plain one", "PLAINWORDS", { kind: "personal_log", created_at_utc: new Date().toISOString().slice(0, 19) + "Z" });
+  var rcpN2 = chatReplies;
+  st.sel = rcpS;
+  await chatSend("/decisions"); await settle(4);
+  eq(chatReplies, rcpN2, "an open Secret entry: no call at all");
+  has(rcpTh.msgs[rcpTh.msgs.length - 1].text, "1 secret entry skipped", "and the thread says so");
+  rcpTh.msgs = [];
+  st.sel = rcpOne;
+  await chatSend("/what I owe people"); await settle(4);
+  eq(chatReplies, rcpN2 + 1, "a week with a Secret entry in it runs");
+  var rw = chatBodies[chatBodies.length - 1].message;
+  ok(rw.indexOf("SEALEDWORDS") < 0 && rw.indexOf("my private thing") < 0, "its text and title never go");
+  has(rw, "PLAINWORDS", "the rest do");
+  has(rw, "one Markdown table", "the shape is asked for");
+  eq(rcpTh.msgs[1].rcp.secret, 1, "the run counts it");
+  has(chatMsgHtml(rcpTh.msgs[1], 1), "1 secret entry skipped", "and says so unfolded");
+  ok(rcpTh.msgs[1].rcp.ids.indexOf(rcpS.id) < 0, "nor is it on the list of what was sent");
+  ok(chatMsgHtml(rcpTh.msgs[1], 1).indexOf("Add to #") < 0, "with no writes::, no Add");
+  ok(JSON.stringify(chatMsgSaved(rcpTh.msgs[1])).indexOf("SEALEDWORDS") < 0, "nor is it kept in the thread");
+  rcpTh.msgs = [];
+
+  console.log("-- recipes: the cap --");
+  await (function () {
+    var many = [], big = new Array(9000).join("é");
+    for (var i = 0; i < 60; i++) many.push({ id: 991000 + i, kind: "personal_log", title: "t" + i, content: big, created_at_utc: "2026-11-01 10:00:00" });
+    var run = { name: "x", prompt: "p", scope: "view", crew: "computer", shape: "text", total: 60, secret: 0, extra: "" };
+    return recipeBody(run, many, "").then(function (msg) {
+      ok(rcpBytes(msg) <= RCP_BYTES + 200, "the message stays under the server's cap (" + rcpBytes(msg) + ")");
+      ok(run.ids.length < 60 && run.ids.length > 0, "some entries go, and the first");
+      eq(run.ids[0], 991000, "in the list's order");
+      ok(run.cut > 0, "each cut short is counted");
+      has(chatMsgHtml({ role: "asst", parts: [], rcp: run }, 0), run.ids.length + " of 60 entries sent", "what was left out is said");
+    });
+  })();
+  await settle(2);
+
+  console.log("-- recipes: voice, and the refusals --");
+  var rcpV = chatReplies;
+  chat = rcpTh; st.sel = rcpOne;
+  has(String(VCMDS.filter(function (c) { return c.say === "run {*}"; })[0].fn), "recipeSaid", "run {*} tries a recipe first");
+  ok(recipeSaid("the other side on this entry"), "said: a recipe by its name, with its article");
+  await settle(4);
+  has($("#toast").textContent, "the other side", "the toast names it at once");
+  eq(chatReplies, rcpV + 1, "and it runs");
+  has(chatBodies[chatBodies.length - 1].message, "ship's Counselor", "as its crew member");
+  eq(chat.msgs[chat.msgs.length - 1].rcp.crew, "counselor", "and is headed so");
+  closeOv();
+  ok(!recipeSaid("nothing of the kind"), "not a recipe: the palette's turn");
+  chat = rcpTh; rcpTh.msgs = [];
+  st.sel = null;
+  var rcpNo = chatReplies;
+  await chatSend("/decisions"); await settle(2);
+  eq(chatReplies, rcpNo, "no entry open: no call");
+  has(rcpTh.msgs[rcpTh.msgs.length - 1].text, "no entry open", "and the thread says why");
+  rcpTh.msgs = [];
+  st.pick.clear();
+  await chatSend("/decisions on the selection"); await settle(2);
+  eq(chatReplies, rcpNo, "nothing picked: no call");
+  st.pick.add(rcpOne.id); st.pick.add(rcpTwo.id); st.pick.add(rcpS.id);
+  await chatSend("/decisions on the selection"); await settle(4);
+  eq(chatReplies, rcpNo + 1, "picked: one call for the lot");
+  var rp = chatBodies[chatBodies.length - 1].message;
+  ok(rp.indexOf("--- #" + rcpOne.id) >= 0 && rp.indexOf("--- #" + rcpTwo.id) >= 0, "every pick goes");
+  ok(rp.indexOf("SEALEDWORDS") < 0, "but a Secret one");
+  ok(chatMsgHtml(rcpTh.msgs[rcpTh.msgs.length - 1], 1).indexOf("Add to #") < 0, "two entries: no one entry to add to");
+  st.pick.clear();
+  rcpTh.msgs = [];
+
+  console.log("-- recipes: the role, the starters --");
+  eq(kindOf("recipe"), "recipe", "the recipe role's default");
+  eq(RCP_STARTERS.length, 8, "eight starters");
+  RCP_STARTERS.forEach(function (s) {
+    var r = recipeOf({ id: 1, title: s[0], content: s[2] });
+    ok(r.prompt && !r.bad.length, s[0] + ": a plain recipe, its lines all read");
+  });
+  has(recipeStartersHtml(), "you have it", "one he has is marked");
+  has(recipeStartersHtml(), "All 5", "the rest can be made at once (three of the eight are here)");
+  rcpGone([rcpA, rcpB, rcpC, rcpD, rcpS, rcpW]);
+  rcpTheirs.forEach(function (e) { e.deleted = 0; });
+  chats.list.splice(chats.list.indexOf(rcpTh), 1);
+  chat = rcpWas; st.sel = rcpSel;
+
   console.log("-- a crew role's report, talked over through the computer --");
   var yRep = { id: 990001, kind: "crew_yeoman", title: "Three things due", content: "- the boiler", created_at_utc: "2026-10-11 04:00:00" };
   lsSet("lcars.deck.engkey", "");
@@ -10426,7 +12593,7 @@ var sayQ = say;
   has($(".chth .chlog").innerHTML, "sending", "and shows it");
   eq($(".chth .chbox").value, "", "the box clears at once");
   eq($(".chth .chsend").textContent, "Stop", "Send is Stop while it works");
-  has($(".chth .chhdr .chstat").textContent, "working", "and the header says it works");
+  ok(!/working/.test($(".chth .chhdr .chstat").textContent) && !$(".chth .chlog .cwait"), "Send's frame: sending… the one mark, no working mark yet, the header none (4b, 5a)");
   await c1; await settle(4);
   eq(c1u.state, "", "the first word back is delivery: the mark goes");
   eq($(".chth .chsend").textContent, "Send", "Send again when it is done");
@@ -10476,6 +12643,121 @@ var sayQ = say;
   ok(chat.msgs.every(function (m) { return m.state !== "failed"; }), "Retry sends it again");
   eq(chat.msgs.length, cN + 1, "as the same bubble, now answered");
   eq($(".chth .chbox").value, "", "and takes it out of the box");
+  // Retry's words: one request, his words as they went, the spoken mark kept
+  fetch = function (url) {
+    if (String(url).indexOf("/chat") >= 0) return Promise.reject(new Error("offline"));
+    return cOk.apply(this, arguments);
+  };
+  await chatSend("still there?", { spoken: true }); await settle(2);
+  fetch = cOk;
+  var cR0 = chatReplies;
+  click($(".chth .chlog").querySelector("[data-retry]"));
+  await settle(4);
+  eq(chatReplies - cR0, 1, "Retry on a spoken message: exactly one /chat");
+  eq(chatBodies[chatBodies.length - 1].message, "[spoken] still there?", "with his words and the spoken mark kept");
+  ok(String(chatPaneWire).indexOf(".chretry") > 0, "Retry keeps the keyboard up: .chretry is in keepKbTaps' list (qa_chat --engine webkit's tap)");
+
+  // 3b (chat-rebuild.md 5.3, 4): a /chat whose stream holds at each null
+  // until coGo lets it go; a number answers that HTTP status, "cut" fails the read
+  var coSteps = [], coGates = [], coN = 0, coBodies = [], coHadTD = typeof TextDecoder !== "undefined";
+  if (!coHadTD) globalThis.TextDecoder = function () { this.decode = function (v) { return v == null ? "" : String(v); }; };
+  var coTxt = function (s) { return sse({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: s } } }); };
+  var coInit = sse({ type: "system", subtype: "init", session_id: "s-co" });
+  var coStart = sse({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text", text: "" } } });
+  var coEnd = function (code) { return sse({ type: "result", session_id: "s-co" }) + sse({ type: "lcars_exit", code: code, stderr: code ? "Traceback: 137 lines" : "" }); };
+  var coGo = async function () {
+    for (var g = 0; g < 30 && !coGates.length; g++) await settle(1);
+    if (coGates.length) coGates.shift()();
+    await settle(3);
+  };
+  fetch = function (url, o) {
+    if (String(url).indexOf("/chat") < 0) return cOk.apply(this, arguments);
+    coN++; coBodies.push(JSON.parse(o.body));
+    var steps = coSteps, i = 0;
+    if (typeof steps === "number") return Promise.resolve({ ok: false, status: steps, statusText: "Internal Server Error",
+      json: function () { return Promise.resolve({ error: "chat failed: HTTP " + steps }); } });
+    // "hold": the response itself held until a gate opens (the 200 not yet in)
+    var held = steps[0] === "hold";
+    if (held) i = 1;
+    var res = { ok: true, status: 200, body: { getReader: function () { return { read: function () {
+      if (i >= steps.length) return Promise.resolve({ done: true });
+      var s = steps[i++];
+      if (s === null) return new Promise(function (r) { coGates.push(r); }).then(function () { return { value: "", done: false }; });
+      if (s === "cut") return Promise.reject(new TypeError("network error"));
+      return Promise.resolve({ value: s, done: false });
+    } }; } } };
+    return held ? new Promise(function (r) { coGates.push(r); }).then(function () { return res; }) : Promise.resolve(res);
+  };
+  var coEl = function (m) { return $(".chth .chlog").children[chat.msgs.indexOf(m)]; };
+  var coMark = function (m) { var el = coEl(m), k = el && el.querySelector(".chmark"); return k ? k.textContent : ""; };
+  var coLast = function (role) { for (var j = chat.msgs.length - 1; j >= 0; j--) if (chat.msgs[j].role === role) return chat.msgs[j]; return null; };
+  // CO-7: "sending…" until the stream opens, "delivered" until the first
+  // words, then no mark (the answer is the receipt); words, not a glyph
+  // (ruling 3 of 4b: "delivered" once /chat answers 200, before its first
+  // event; "working" in one place, the log's live mark)
+  coSteps = ["hold", null, coInit, null, coStart + coTxt("Two things are due."), null, coEnd(0)];
+  var coP = chatSend("what is due?"); await settle(2);
+  var coU = coLast("user");
+  // 5a (5.5, point 0): one mark at a time - his "sending…" alone before the
+  // 200, "delivered" alone at it, the answer's working mark from its first
+  // word or tool, his mark gone then
+  var coWaits = function () { return $(".chth").querySelectorAll(".cwait,.chdots").length; };
+  has(coMark(coU), "sending", "CO-7: sending… until /chat answers");
+  eq($(".chth .chlog").querySelectorAll(".chmark").length + ":" + coWaits(), "1:0", "5a: before the 200, his sending… the one mark, no working mark");
+  await coGo();
+  eq(coMark(coU), "delivered", "CO-7: delivered once /chat answers 200, before any event");
+  ok(!/working|stopping/.test($(".chth .chstat").textContent), "4b: the header's status line does not say working");
+  eq(coWaits(), 0, "5a: at the 200, delivered alone: no working mark yet");
+  ok(!$('#chrows .chrow[data-id="' + chat.id + '"] .chdots'), "4b: and none on the list's row of the thread on screen");
+  await coGo();
+  eq(coMark(coU) + ":" + coWaits(), "delivered:0", "CO-7: the first event with no words or tool: still delivered alone");
+  await coGo();
+  eq(coMark(coU), "", "CO-7: the first words: no mark, the answer is the receipt");
+  eq(coWaits(), 1, "5a: from the first word, one working mark, the log's live one");
+  await coGo(); await coP;
+  eq(coMark(coU), "", "CO-7: answered, still none");
+  ok(!/[✓✕⏳]/.test($(".chth .chlog").innerHTML), "CO-7: the marks are words, no glyph");
+  // CO-8: a failure in the row's words, never the exit status or a code,
+  // in the reading face; m.err kept for the toast and the log
+  var coErr = function () { var a = coLast("asst"), el = a && coEl(a), c = el && el.querySelector(".cerr"); return c ? c.textContent : ""; };
+  coSteps = [coInit + coEnd(1)];
+  await chatSend("and tomorrow?"); await settle(4);
+  eq(coErr(), "The computer stopped before answering.", "CO-8: no words came: who answers stopped before answering");
+  ok(!/exit|\d/.test(coErr()), "CO-8: no exit status, no code");
+  has(coLast("asst").err, "exited with 1", "CO-8: m.err is kept, for the toast and the log");
+  // CO-9: a failed turn has Retry, a button; it sends his question once
+  // more, as typed, the failed answer and its line taken out
+  var coRt = coEl(coLast("asst")).querySelector("button.chretry");
+  ok(coRt, "CO-9: a failed turn has a Retry button");
+  coSteps = [coInit + coStart + coTxt("Nothing tomorrow.") + coEnd(0)];
+  var coN0 = coN;
+  if (coRt) click(coRt);
+  await settle(4);
+  eq(coN - coN0, 1, "CO-9: Retry on a failed turn: exactly one /chat");
+  eq(coBodies[coBodies.length - 1].message, "and tomorrow?", "with his words as typed");
+  eq(chat.msgs.filter(function (m) { return m.text === "and tomorrow?"; }).length, 1, "the question once in the thread");
+  ok(chat.msgs.every(function (m) { return !m.err; }), "and the failed answer taken out");
+  coSteps = [coInit + coStart + coTxt("Half of the"), null, coEnd(1)];
+  coP = chatSend("the week?"); await coGo(); await coP;
+  eq(coErr(), "The computer stopped partway through.", "CO-8: some words came: stopped partway through");
+  coSteps = [coInit + coStart + coTxt("Half of the"), "cut"];
+  await chatSend("the month?"); await settle(4);
+  eq(coErr(), "The connection ended before the answer did.", "CO-8: the connection cut");
+  coSteps = 500;
+  await chatSend("the year?"); await settle(4);
+  eq(coMark(coLast("user")), "not sent: the server refused the message Retry", "CO-8: a refusal: not sent, in words");
+  ok(coEl(coLast("user")).querySelector("button.chretry"), "CO-9: and Retry");
+  // a turn saved failed before these words: a plain line, never its raw text, and Retry
+  chat.msgs.push({ role: "user", text: "last spring?" }, { role: "asst", parts: [], err: "claude exited with 2: boom" });
+  chatDraw();
+  eq(coErr(), "The answer stopped before it ended.", "CO-8: one saved before the words: a plain line");
+  ok(coEl(coLast("asst")).querySelector("button.chretry"), "CO-9: with Retry");
+  chat.msgs.splice(-2, 2); chatDraw();
+  fetch = cOk;
+  if (!coHadTD) delete globalThis.TextDecoder;
+  chat.msgs = chat.msgs.filter(function (m) { return !(m.role === "user" && m.state === "failed"); });
+  $(".chth .chbox").value = "";
+  chatDraw();
 
   // Stop: says it is stopping, then the answer says stopped
   var hadAc = typeof AbortController !== "undefined";
@@ -10514,7 +12796,7 @@ var sayQ = say;
    ["clear the conversation", "clear the conversation"], ["clear the field", "clear the field"],
    ["earlier conversation first job", "earlier conversation {*}"], ["earlier conversations", "earlier conversations"],
    ["the current conversation", "current conversation"],
-   ["close the chat", "close the chat window"], ["close the chats", "close the chats"], ["close", "close"], ["read it out", "read aloud"]].forEach(function (x) {
+   ["close the chat", "close the chats"], ["close the chats", "close the chats"], ["close", "close"], ["read it out", "read aloud"]].forEach(function (x) {
     var hit = vMatch(vWords(x[0]), 0);
     eq(hit && hit.cmd.say, x[1], "\"" + x[0] + "\" is " + x[1]);
   });
@@ -10627,6 +12909,63 @@ var sayQ = say;
   chatEngSpeak(esT, [{ r: "them", t: "The next one is.", k: "f:2:0", at: esNow }], esNow, "working");
   eq(esSaid().join("|"), "The next one is.", "the hush lifted (Hold to talk's fumble): the next line said, not the one before");
   ok(typeof talkHost.fumble === "function", "the talk's host lifts the hush on a fumble");
+  console.log("-- Number One's reply as Hermes streams it: the first sentence before its row (voice-live-narration.md 11) --");
+  var lvQ = "What's the status of the shots?";
+  var lv = function (t, id, q) { return { id: id || "t1:3:1.0", turn: "t1", q: q || "room:: main\n[spoken] " + lvQ, t: t, at: esNow }; };
+  esRuns = []; esT.eng = { spoke: sayNorm(SPOKEN + lvQ).slice(0, 60), spokeQ: lvQ };
+  chatEngSpeak(esT, [], esNow, "working", lv("Twelve shorts are done"));
+  eq(esSaid().length, 0, "a sentence still being streamed: held");
+  chatEngSpeak(esT, [], esNow, "working", lv("Twelve shorts are done. Let me check"));
+  eq(esSaid().join("|"), "Twelve shorts are done.", "finished: said before its row is written");
+  ok(esT.eng.live === undefined && esT.eng.stream && esT.eng.stream.sents.length === 1, "kept as the thread's stream, never in e.live (the working bubble)");
+  chatEngSpeak(esT, [], esNow, "working", lv("Twelve shorts are done. Let me check Kim's job."));
+  eq(esSaid().length, 1, "the stream's last sentence waits for more words, or its row");
+  chatEngSpeak(esT, [{ r: "me", t: "[spoken] " + lvQ, k: "h:1:0", at: esNow }, { r: "them", t: "Twelve shorts are done. Let me check Kim's job.", k: "h:2:0", at: esNow },
+                     { r: "tool", t: "Bash", k: "h:2:1", at: esNow }], esNow + 1, "working");
+  eq(esSaid().join("|"), "Twelve shorts are done.|Let me check Kim's job.", "its row says only what the stream left");
+  eq(esRuns.length, 1, "in one run");
+  chatEngSpeak(esT, [], esNow + 2, "working", lv("Twelve shorts are done. Let me check Kim's job."));
+  eq(esSaid().length, 2, "the same stream again after its row: nothing twice");
+  chatEngSpeak(esT, [], esNow + 3, "working", lv("Kim is on 19. The rest wait", "t1:4:2.0"));
+  eq(esSaid().join("|"), "Twelve shorts are done.|Let me check Kim's job.|Kim is on 19.", "the turn's next call: a stream of its own");
+  chatEngSpeak(esT, [], esNow + 4, "working", lv("Kim is done. Next one", "t2:1:3.0", "room:: shorts [crew] kim-c32 finished a turn."));
+  eq(esSaid().length, 3, "another turn's stream (a crew notice): left for its row");
+  esRuns = []; esT.eng = { spoke: "" };
+  chatEngSpeak(esT, [], esNow, "working", lv("Typed, then streamed. More"));
+  eq(esSaid().length, 0, "the captain's last words typed: the stream waits for its row, as before");
+  esRuns = []; esT.eng = { spoke: sayNorm(SPOKEN + lvQ).slice(0, 60) };
+  chatNarrate.v = "answers";
+  chatEngSpeak(esT, [], esNow, "working", lv("Narration. More"));
+  eq(esSaid().length, 0, "answers only: no stream said");
+  chatNarrate.v = "all";
+  esT.eng.hush = true;
+  chatEngSpeak(esT, [], esNow, "working", lv("Hushed now. More", "t5:1:1.0"));
+  eq(esSaid().length, 0, "hushed: nothing of the stream said");
+  ok(!engSpokeFast({}) && engSpokeFast({ spokeAt: Date.now(), st: { status: "idle" } }) &&
+     engSpokeFast({ spokeAt: Date.now() - 60000, st: { status: "working" } }) && !engSpokeFast({ spokeAt: Date.now() - 60000, st: { status: "idle" } }) &&
+     !engSpokeFast({ spokeAt: Date.now() - ENG_SPOKE_FAST_MS - 1, st: { status: "working" } }),
+     "a spoken message's answer polled fast: just sent, or while they work, two minutes at most");
+  console.log("-- the one sentence before a tool call, said from the stream (voice-live-narration.md 11.4) --");
+  var lvI = function (t, idle, id) { return Object.assign(lv(t, id || "t5:1:5.0"), { idle: idle }); };
+  esRuns = []; esT.eng = { spoke: sayNorm(SPOKEN + lvQ).slice(0, 60), spokeQ: lvQ };
+  chatEngSpeak(esT, [], esNow, "working", lvI("\n\nChecking the shots now.", 0.2));
+  eq(esSaid().length, 0, "a sentence just written: more may follow");
+  chatEngSpeak(esT, [], esNow, "working", lvI("\n\nChecking the shots now.", 1.5));
+  eq(esSaid().join("|"), "Checking the shots now.", "the text still after its full stop: said, with no word after it and no row yet");
+  chatEngSpeak(esT, [], esNow, "working", lvI("\n\nChecking the shots now.", 3));
+  eq(esSaid().length, 1, "still still: not said again");
+  chatEngSpeak(esT, [], esNow, "working", lvI("\n\nChecking the shots now. Twelve are done", 3));
+  eq(esSaid().length, 1, "more came, stopped mid-sentence: that sentence is not whole");
+  chatEngSpeak(esT, [], esNow, "working", lvI("\n\nChecking the shots now. Twelve are done.", 3));
+  eq(esSaid().join("|"), "Checking the shots now.|Twelve are done.", "the cut goes on where it stopped");
+  chatEngSpeak(esT, [{ r: "them", t: "Checking the shots now. Twelve are done.", k: "h:5:0", at: esNow }, { r: "tool", t: "Bash", k: "h:5:1", at: esNow }], esNow + 1, "working");
+  eq(esSaid().length, 2, "its row: every sentence said, nothing twice");
+  esT.eng = { spoke: sayNorm(SPOKEN + lvQ).slice(0, 60), spokeQ: lvQ };
+  esRuns = [];
+  chatEngSpeak(esT, [], esNow, "working", lvI("Twelve shorts are done, and Dr.", 5, "t6:1:6.0"));
+  eq(esSaid().length, 0, "still after an abbreviation: no sentence's end");
+  chatEngSpeak(esT, [], esNow, "working", lvI("Now looking", 5, "t6:2:7.0"));
+  eq(esSaid().length, 0, "still with no full stop: held");
   console.log("-- the streamed path says its narration (voice-live-narration.md 2, slice 4) --");
   var nrWas = chatNarrate.v;
   var nrFeed = function (mode) {
@@ -10801,49 +13140,42 @@ var sayQ = say;
   closeOv();
   chatNew();
 
-  console.log("-- the thread's mount: several up at once (docs/design/chat-dock.md 0) --");
+  console.log("-- the thread's mount: one (chat-rebuild.md 5.4, 1) --");
   closeOv(); runTimers(); await settle(1);
   openChat();
   var mFull = chatFull(), tA = chatShown();
-  ok(mFull && mFull.mode === "full" && chatFm() === mFull, "the full view is a mount, and the focused one");
+  ok(mFull && mFull.mode === "full" && chatFm() === mFull, "the full view is the mount");
   ok(!$("#chq") && !$("#chlog") && !$("#chsend") && !$("#chth"), "the pane has no fixed ids: its elements are the mount's");
-  ok(tA && mFull.id === tA.id && chat === tA, "chat is the focused mount's conversation");
+  ok(tA && mFull.id === tA.id && chat === tA, "chat is the mount's conversation");
+  ok(typeof chatFocus === "undefined" && typeof chatMounts === "undefined", "no list of mounts, no focus moved between them");
+  // a mount made while one is up replaces it (one dialog in #dlg: a test
+  // host stands in for the course tab)
   var mHost = document.createElement("section");
   mHost.className = "chpane chth";
   document.body.appendChild(mHost);
   var tB = chatNewThread();
-  var mB = chatsMount(mHost, tB, { mode: "test" });
-  eq(chatLive().length, 2, "two mounts alive at once");
-  ok(mB.log !== mFull.log && mB.box !== mFull.box && mB.send !== mFull.send, "each with its own log, box and Send");
-  ok(chat === tB && chatShown() === tB, "the newest mounted is focused: chat is its conversation");
-  eq(mFull.id, tA.id, "and the full view still shows its own");
-  chatFocus(mFull);
-  ok(chat === tA && chatShown() === tA, "focusing the other moves chat to its conversation");
-  mB.box.value = "typed in B"; mB.box.oninput();
-  ok(!mB.send.disabled && mFull.send.disabled, "a box's words enable its own Send only");
-  ok(chat === tA, "typing in a mount's box does not take chat from the focused one by itself");
-  mB.box.value = ""; mB.box.oninput();
-  // a stream into each: one frame paints both, each only its own thread
-  var aKids = mFull.log.children.length, aFirst = mFull.log.children[0], aHad = tA.msgs.length;
+  var mB = chatsMount(mHost, tB, { mode: "nav" });
+  ok(chatLive().length === 1 && chatFm() === mB, "a mount made replaces the one there was: one live mount");
+  ok(chat === tB && chatShown() === tB, "chat is its thread");
+  ok(chatMountFor(tA) === null && chatMountFor(tB) === mB, "a thread is in the mount only while it shows it");
+  // a stream into a thread not on screen paints nothing; into the one on screen, one frame
+  var bKids = mB.log.children.length;
   tA.msgs.push({ role: "user", text: "only in A" }, { role: "asst", parts: [{ t: "text", s: "streaming A" }], live: true });
   tB.msgs.push({ role: "user", text: "only in B" }, { role: "asst", parts: [{ t: "text", s: "streaming B" }], live: true });
-  chatPaint(tA); chatPaint(tB);
-  ok(mFull.dirty && mB.dirty, "a stream marks the mount showing its thread dirty");
-  eq(mFull.log.children.length, aKids, "and paints nothing until the frame");
-  await settle(2);
-  ok(!mFull.dirty && !mB.dirty, "one frame painted every dirty mount");
-  has(mFull.log.innerHTML, "only in A", "A's thread in A's log");
-  has(mB.log.innerHTML, "only in B", "B's thread in B's log");
-  ok(mFull.log.innerHTML.indexOf("only in B") < 0 && mB.log.innerHTML.indexOf("only in A") < 0, "neither in the other's");
-  ok(!aHad || mFull.log.children[0] === aFirst, "the bubbles already there are kept, not redrawn");
-  var bLive = mB.log.children[mB.log.children.length - 1], aLive = mFull.log.children[mFull.log.children.length - 1];
-  tB.msgs[tB.msgs.length - 1].parts[0].s += " more";
+  chatPaint(tA);
+  ok(!mB.dirty && !mFull.dirty, "a stream into a thread not on screen marks nothing");
   chatPaint(tB);
-  ok(mB.dirty && !mFull.dirty, "a delta in B marks only B's mount");
+  ok(mB.dirty, "a stream into the one on screen marks the mount dirty");
+  eq(mB.log.children.length, bKids, "and paints nothing until the frame");
   await settle(2);
-  has(mB.log.innerHTML, "streaming B more", "and B's live bubble grows");
-  ok(mFull.log.children[mFull.log.children.length - 1] === aLive, "A's log untouched by B's delta");
-  ok(bLive.isConnected !== undefined, "(the shim knows isConnected)");
+  ok(!mB.dirty, "one frame painted it");
+  has(mB.log.innerHTML, "only in B", "its thread in its log");
+  ok(mB.log.innerHTML.indexOf("only in A") < 0, "and not the other's");
+  var bLive = mB.log.children[mB.log.children.length - 1];
+  tB.msgs[tB.msgs.length - 1].parts[0].s += " more";
+  chatPaint(tB); await settle(2);
+  has(mB.log.innerHTML, "streaming B more", "a delta grows the live bubble");
+  ok(mB.log.children[mB.log.children.length - 1] === bLive, "the bubble kept, not redrawn");
   tA.msgs.splice(-2); tB.msgs.splice(-2);
   // engineers' polls are each their own: stopping one leaves the other's
   var eX = engThread("mtx1", "Mount X"), eY = engThread("mtx2", "Mount Y");
@@ -10852,154 +13184,247 @@ var sayQ = say;
   engStop();
   ok(eY.eng.gen === 1 && eX.eng.gen === 2, "and closeOv's stops every one");
   chats.list.splice(chats.list.indexOf(eX), 1); chats.list.splice(chats.list.indexOf(eY), 1);
-  // a mount whose element goes is dropped, and the focus with it
-  chatFocus(mB);
+  // the mount's element gone, there is none
   document.body.removeChild(mHost);
-  eq(chatLive().length, 1, "a mount whose element is gone is no longer alive");
-  ok(chatFm() === null && chatShown() === null, "the focused one gone: no chat on screen until another is focused");
-  chatFocus(mFull);
-  ok(chatShown() === tA, "focused again: the full view's thread");
+  ok(chatLive().length === 0 && chatFm() === null && chatShown() === null, "its element gone: no mount, no chat on screen");
   chats.list.splice(chats.list.indexOf(tB), 1);
+  chat = tA;
+  closeOv(); runTimers(); await settle(1);
   chatSave();
 
-  console.log("-- the chat dock (docs/design/chat-dock.md Part 1) --");
+  console.log("-- chat-rebuild 4a, tests first (5.4, 5): keepKbTaps, the log's taps in order, the ⋯ sheet by kind --");
   closeOv(); runTimers(); await settle(1);
-  TEST.desk = false; dockSync();
-  ok(!dockAllowed() && !$("#dock"), "no desk (a phone, a narrow window, a touch screen): no dock at all");
-  TEST.desk = true;
-  var dA = chatNewThread(), dB = chatNewThread(), dC = chatNewThread(), dD = chatNewThread();
-  dA.msgs.push({ role: "user", text: "dock question A" }, { role: "asst", parts: [{ t: "text", s: "dock answer A" }] });
-  dA.unread = 2;
-  lsSet("lcars.dock", { list: "pill", wins: [{ id: dA.id }, { id: dB.id, min: true }, { id: "computer-gone-9" }], focus: [dB.id, dA.id] });
-  dockLoad(); dockSync(); runTimers(); await settle(1);
-  ok($("#dock") && !$("#dock").hidden && dock.shown, "lcars.dock restored at a desk: the dock is up");
-  eq(dock.wins.map(function (w) { return w.id; }).join(","), dA.id + "," + dB.id, "its windows in order, an unknown id dropped");
-  eq($("#dock").querySelectorAll(".dkwins .dkwin").length, 1, "the open one a window");
-  eq($("#dock").querySelectorAll(".dktabs .dktab").length, 1, "the minimised one a tab");
-  eq($("#dock").querySelector(".dktab").dataset.tab, dB.id, "B's");
-  var dmA = dockMounts.get(dA.id);
-  ok(dmA && dmA.mode === "dock" && dmA.el.isConnected, "the window is a mount of the thread pane");
-  has(dmA.log.innerHTML, "dock answer A", "drawn with its conversation");
-  ok(!dmA.el.querySelector("#chtalk") && !dmA.el.querySelector("#talkptt"), "a window has no talk row (one microphone, the full view's)");
-  eq(dA.unread, 2, "restored without the focus, it is not read by being shown");
-  ok(!chatSees(dA), "nor counted as on screen");
-  ok(!$("#dock").querySelector(".dkpill"), "no pill floats over the page: the header's Chats is the dock's door");
-  ok(/\d/.test($("#bChat").textContent), "the header's Chats carries the count waiting");
-  eq(dmA.el.querySelector(".dkun").textContent, "2", "the window's header says its unread");
-  // the focus into it: read (the shim's log is at its end), and "the chat"
-  dmA.box.focus(); dockFocusIn(dmA);
-  ok(chatSees(dA) && dA.unread === 0, "focused at its end: read");
-  ok(chat === dA && chatShown() === dA, "and chat is its conversation, for the voice orders");
-  // a reply in a conversation with no window: the pill counts it, nothing opens
-  dD.unread = 1; chatListPaint();
-  ok(!dockHas(dD.id) && !dockMounts.get(dD.id), "a message in a closed conversation opens no window");
-  has($("#bChat").textContent, String(chatUnreadTotal() + engAnswerCount()), "the header's Chats counts it");
-  dD.unread = 0;
-  // acts change no route
-  var dH = history._i, dU = curRel();
-  dockOpen(dC.id); runTimers(); await settle(1);
-  ok(dockMounts.get(dC.id) && document.activeElement === dockMounts.get(dC.id).box, "a window opened by an act takes the focus, in its box");
-  eq(dock.focus[0], dC.id, "the most recently focused");
-  dockMin(dC.id); runTimers(); await settle(1);
-  ok(!dockMounts.get(dC.id) && dockWin(dC.id).min, "minimised to its tab");
-  dockOpen(dC.id); runTimers(); await settle(1);
-  ok(dockMounts.get(dC.id) && !dockWin(dC.id).min, "a tab opens again");
-  dockMounts.get(dC.id).box.value = "half a thought";
-  dockClose(dC.id); runTimers(); await settle(1);
-  ok(!dockHas(dC.id), "closed: gone from the dock");
-  eq(dC.draft, "half a thought", "its draft kept on the conversation");
-  ok(chatFind(dC.id), "the conversation untouched");
-  var dUndo = $("#toast").querySelector("button");
-  ok(dUndo && dUndo.textContent === "Undo", "Closed · Undo");
-  click(dUndo); runTimers(); await settle(1);
-  ok(dockHas(dC.id), "Undo brings the window back");
-  eq(dockMounts.get(dC.id) && dockMounts.get(dC.id).box.value, "half a thought", "with the draft");
-  eq(history._i, dH, "opening, minimising, closing: nothing on the history");
-  eq(curRel(), dU, "nor in the url");
-  eq(lsGet("lcars.dock", {}).wins.length, 3, "lcars.dock written on every change");
-  // overflow: the least recently focused fold first
-  var dW = window.innerWidth;
-  window.innerWidth = 1000;
-  dock.focus = [dC.id, dB.id, dA.id];
-  dockRender();
-  ok(!$("#dock").querySelector(".dkovf").hidden, "too narrow for all: the overflow tab");
-  has($("#dock").querySelector(".dkovf").textContent, "+1 more", "+1 more");
-  eq(dock.folded.join(","), dA.id, "the least recently focused folded");
-  dockOpen(dA.id); runTimers(); await settle(1);
-  ok(dockMounts.get(dA.id) && dock.folded.indexOf(dA.id) < 0, "picked, it opens");
-  eq(dock.folded.join(","), dC.id, "and the least recently focused open one folds in its stead");
-  window.innerWidth = dW;
-  dockRender();
-  ok($("#dock").querySelector(".dkovf").hidden, "room again: no overflow");
-  // the list panel
-  click($("#bChat")); runTimers(); await settle(1);
-  ok($("#dock").querySelector(".dklist") && dock.list === "open", "the header's Chats opens the list panel");
-  ok($("#bChat").classList.contains("on"), "and is lit while it is open");
-  ok(document.activeElement === $("#dock").querySelector(".dkfind"), "its search focused");
-  ok($("#dock").querySelector('.dkrows .chrow[data-id="' + dA.id + '"]'), "the same rows as the full list");
-  ok($("#dock").querySelector('.dkrows .chrow.dkon[data-id="' + dA.id + '"]'), "a row whose window is open is marked");
-  click($("#dock").querySelector('.dkrows .chrow[data-id="' + dD.id + '"]')); runTimers(); await settle(1);
-  ok(dockMounts.get(dD.id) && dock.list === "open", "a row opens its window; the list stays open");
-  // the full view hides the dock, and it comes back as it was
-  dockFull(dD.id); runTimers(); await settle(1);
-  ok(chatUp() && !dock.shown && $("#dock").hidden, "⤢: the full view, the dock hidden");
-  eq(chatShown(), dD, "on that conversation");
-  ok(!dockMounts.size, "its windows unmounted meanwhile");
-  closeOv(); runTimers(); await settle(1);
-  ok(dock.shown && dockMounts.get(dD.id) && dockMounts.get(dA.id), "closed: the dock back as it was");
-  ok(chatFm() && chatFm().mode === "dock", "and \"the chat\" is a window again");
-  // the keys
-  ok(KEYMAP.get("B") && /dockKey/.test(String(KEYMAP.get("B").fn)), "B is the dock");
-  ok(VCMDS.some(function (c) { return c.fn && /dockKey/.test(String(c.fn)); }), "and has a voice order");
-  // the voice orders (1.9), and what they must not collide with
-  [["open the chat window for reyes", "open the chat window for {*}"], ["chat window for number one", "open the chat window for {*}"],
-   ["pop out the yeoman", "open the chat window for {*}"], ["dock reyes", "open the chat window for {*}"],
-   ["minimise the chat", "minimise the chat"], ["minimize it", "minimise the chat"], ["minimize the chat window", "minimise the chat"],
-   ["close the chat window", "close the chat window"], ["close the window", "close the chat window"],
-   ["close the chat", "close the chat window"], ["close the chats", "close the chats"],
-   ["restore the chat", "restore the chat"], ["unminimize the chat", "restore the chat"], ["open the chat again", "restore the chat"],
-   ["expand the chat", "expand the chat"], ["open it full", "expand the chat"], ["full screen chat", "expand the chat"],
-   ["show the dock", "show the dock"], ["open the dock", "show the dock"], ["the dock", "show the dock"], ["dock", "show the dock"],
-   ["hide the dock", "hide the dock"], ["collapse the dock", "hide the dock"],
-   ["next chat window", "next chat window"], ["next window", "next chat window"], ["switch window", "next chat window"],
-   ["close all chat windows", "close all chat windows"], ["close all the windows", "close all chat windows"],
-   ["into the dock", "into the dock"],
-   ["close the conversation", "end conversation"], ["talk to reyes", "talk to {*}"], ["open a chat with reyes", "talk to {*}"],
-   ["next unread", "next unread"], ["dismiss", "dismiss"], ["show only tasks", "show only {*}"]].forEach(function (x) {
-    var hit = vMatch(vWords(x[0]), 0);
-    eq(hit && hit.cmd.say, x[1], "\"" + x[0] + "\" is " + x[1]);
+  openChat(); runTimers(); await settle(1);
+  var k4m = chatFm(), k4t = chatShown();
+  ok(k4m && k4t && k4m.mode === "full", "(the chats up, a thread in the mount)");
+  // keepKbTaps: the list itself, then a touch on Send, ⋯ and a card's chip
+  // with the box focused: the box keeps the focus, the button is pressed once
+  [".chsend", ".chmore", ".chqcard button"].forEach(function (s) {
+    ok(String(chatPaneWire).indexOf(s + ",") > 0, "keepKbTaps' list holds " + s);
   });
-  // by voice: the focused window
-  dockMounts.get(dD.id).box.focus(); dockFocusIn(dockMounts.get(dD.id));
-  vMatch(vWords("minimise it"), 0).cmd.fn(); runTimers(); await settle(1);
-  ok(dockWin(dD.id).min, "\"minimise it\": the focused window to its tab");
-  vMatch(vWords("restore the chat"), 0).cmd.fn(); runTimers(); await settle(1);
-  ok(!dockWin(dD.id).min && dockMounts.get(dD.id), "\"restore the chat\": the last minimised open again");
-  vMatch(vWords("close the chat"), 0).cmd.fn(); runTimers(); await settle(1);
-  ok(!dockHas(dD.id), "\"close the chat\" with no full view up: the chat window");
-  await vMatch(vWords("chat window for worf"), 0).cmd.fn({ text: "worf" }); runTimers(); await settle(1);
-  has($("#toast").textContent, "no chat with worf", "a name not found says so");
-  vMatch(vWords("hide the dock"), 0).cmd.fn(); runTimers(); await settle(1);
-  ok(dock.list === "pill" && dock.shown, "\"hide the dock\": the list to its pill");
-  vMatch(vWords("hide the dock"), 0).cmd.fn(); runTimers(); await settle(1);
-  ok(dock.hidden && !dock.shown && lsGet("lcars.dock", {}).hidden === true, "again: the whole dock hidden, and kept so");
-  vMatch(vWords("show the dock"), 0).cmd.fn(); runTimers(); await settle(1);
-  ok(!dock.hidden && dock.shown && dock.list === "open", "\"show the dock\": back, the list open");
-  vMatch(vWords("close all chat windows"), 0).cmd.fn(); runTimers(); await settle(1);
-  ok(!dock.wins.length && !dockMounts.size, "\"close all chat windows\"");
-  // Esc on a window's header minimises it
-  dockOpen(dA.id); runTimers(); await settle(1);
-  var dEv = { key: "Escape", target: dockMounts.get(dA.id).box, preventDefault: function () {}, stopPropagation: function () {} };
-  dockKeydown(dEv);
-  ok(document.activeElement === dockMounts.get(dA.id).el.querySelector(".chhdr"), "Esc in a window's box: the focus to its header");
-  dEv.target = document.activeElement;
-  dockKeydown(dEv); runTimers(); await settle(1);
-  ok(dockWin(dA.id).min, "Esc on the header: minimised");
-  dock.wins = []; dock.focus = []; dock.list = "pill"; dockSave(); dockRender();
-  TEST.desk = false; dockSync();
-  ok(!dock.shown, "the dock folds away when the desk goes (a narrowed window)");
-  [dA, dB, dC, dD].forEach(function (t) { chats.list.splice(chats.list.indexOf(t), 1); });
+  k4m.qcard.hidden = false; k4m.qcard.innerHTML = '<div class="chqopts"><button type="button" class="oqc mini">make check</button></div>';
+  var k4bs = [k4m.send, k4m.more, k4m.qcard.querySelector("button")], k4n = 0, k4on = k4bs.map(function (b) { return b.onclick; });
+  k4m.box.value = "typed"; k4m.box.oninput();
+  k4bs.forEach(function (b) { b.onclick = function () { k4n++; }; });
+  k4bs.forEach(function (b, i) {
+    var nm = ["Send", "⋯", "a card's chip"][i];
+    k4m.box.focus(); k4n = 0;
+    var pd = dispatch(b, "pointerdown", { pointerType: "touch", clientX: 5, clientY: 5 });
+    ok(pd.defaultPrevented, nm + ": a touch's pointerdown with the box focused is prevented (the keyboard stays up)");
+    dispatch(b, "pointerup", { pointerType: "touch", clientX: 5, clientY: 5 });
+    eq(k4n, 1, nm + ": its pointerup presses it once");
+    dispatch(b, "click", { isTrusted: true });
+    eq(k4n, 1, nm + ": and the browser's late click is dropped, not pressed twice");
+    eq(document.activeElement, k4m.box, nm + ": the box keeps the focus");
+  });
+  k4bs.forEach(function (b, i) { b.onclick = k4on[i]; });
+  k4m.qcard.innerHTML = ""; k4m.qcard.hidden = true;
+  // CO-2: Send unlit with nothing to send; lit by a letter, a quote, a file
+  var k4lit = function () { return k4m.send.classList.contains("lit"); };
+  k4m.box.value = ""; k4m.box.oninput();
+  ok(!k4lit(), "CO-2: Send unlit with nothing to send");
+  k4m.box.value = "a"; k4m.box.oninput();
+  ok(k4lit(), "CO-2: lit by a letter");
+  k4m.box.value = "> a line quoted\n\n"; k4m.box.oninput();
+  ok(k4lit(), "CO-2: lit by a quote");
+  k4m.box.value = ""; k4t.att.push({ id: "k4f", name: "a.pdf", mime: "application/pdf", size: 10, bytes: 10, state: "done" }); chatChrome(k4m);
+  ok(k4lit() || !chatTakesFiles(k4t), "CO-2: lit by a file");
+  k4t.att.length = 0; chatChrome(k4m);
+  // ID-1: the mount carries its kind, the bar's colour the avatar's
+  eq(k4m.el.dataset.kind, chatKind(k4t), "ID-1: the mount carries the thread's kind");
+  ok(k4m.av.classList.contains(k4m.el.dataset.kind), "ID-1: the avatar's kind the same");
+  // ID-7 (restated in 5.5, point 0): under a finger a thread opened by a tap
+  // or a cold link leaves the focus on neither its log (the ring a script's
+  // focus draws on a cold load was the gold line over the composer) nor ‹;
+  // at a mouse or a keyboard, the log, named and focusable
+  var k4mm = window.matchMedia, k4mq = function (fine) {
+    window.matchMedia = function (q) { return { matches: fine ? /fine/.test(q) : /coarse/.test(q) }; };
+  };
+  var k4nowhere = function () {
+    var a = document.activeElement;
+    return !(a && a.classList && (a.classList.contains("chlog") || a.classList.contains("chback")));
+  };
+  var k4cold = async function () {
+    closeOv(); runTimers(); await settle(1);
+    var was = lastUrl; lastUrl = null;
+    chatsRoute([k4t.id]); runTimers(); await settle(1);
+    lastUrl = was;
+  };
+  k4mq(false);
+  chatsList(); await settle(1);
+  var k4row = $('#chrows .chrow[data-id="' + k4t.id + '"]');
+  ok(!!k4row, "(the thread's row on the list)");
+  if (k4row) { k4row.focus(); click(k4row); await settle(1); }
+  ok(k4nowhere(), "ID-7: under a finger a tap-open focuses neither the log nor ‹");
+  await k4cold();
+  ok(chatShown() === k4t && k4nowhere(), "ID-7: under a finger a cold chats/<id> focuses neither the log nor ‹");
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  chatsShow(k4t.id); await settle(1);
+  ok(k4nowhere(), "ID-7: under a finger, the focus on nothing: chatsShow leaves it there");
+  k4mq(true);
+  await k4cold();
+  ok(chatShown() === k4t && document.activeElement === chatFm().box, "ID-7: at a mouse a cold open gives the box, as before");
+  document.activeElement.blur();
+  chatsShow(k4t.id); await settle(1);
+  ok(document.activeElement === chatFm().log && chatFm().log.getAttribute("tabindex") === "0" && !!chatFm().log.getAttribute("aria-label"),
+     "ID-7: at a mouse, the focus on nothing: the log (tabindex 0, named), not ‹");
+  // under a mouse a cold list's first focus is the search, never ‹ (its
+  // ring was on every desk load: Uhura's 5c re-score, item 3), and a cold
+  // link to a thread not here gives New chat, not ‹
+  closeOv(); runTimers(); await settle(1);
+  var k4was = lastUrl; lastUrl = null;
+  chatsRoute([]); runTimers(); await settle(1);
+  ok(document.activeElement === $("#chfind"), "under a mouse a cold list focuses the search, not ‹");
+  closeOv(); runTimers(); await settle(1);
+  lastUrl = null;
+  chatsRoute(["sid-gone-k4"]); runTimers(); await settle(1);
+  ok(document.activeElement === $("#chgonenew"), "under a mouse a cold link not here focuses New chat, not ‹");
+  lastUrl = k4was;
+  chatsOpen(k4t.id); runTimers(); await settle(1);
+  window.matchMedia = k4mm;
+  k4m = chatFm(); k4t = chatShown();       // the cold opens mounted it again: the blocks below use this one
+  k4m.box.value = ""; k4m.box.oninput(); k4m.box.blur();
+  runTimers(); await settle(1);
+
+  // the log's taps, row by row in today's order: an element carrying a
+  // row's mark and every later row's is that row's alone (first match
+  // wins), its function called once and nothing else
+  var k4calls = [], k4keep = {};
+  // the page's functions are the bundle's names, not the global object's:
+  // set and read by a direct eval, as `api = ...` is elsewhere
+  var k4set = function (n, f) { eval(n + " = f"); };
+  var k4spy = function (n, ret) {
+    if (!(n in k4keep)) k4keep[n] = eval(n);
+    k4set(n, function () { k4calls.push(n); return ret; });
+  };
+  ["engEarlier", "crewLogMore", "quickAsk", "chatEngUnhush", "repUndo", "recipeTap", "codSugTap", "codRefOpen", "select",
+   "engRefOpen", "chatQuoteFrom", "chatQuote", "archTap", "engResearcher", "chatLightTap", "engInboxOpen",
+   "chatRetry", "chatMountDraw", "chatDraw", "closeOv", "chatLeaveAt"].forEach(function (n) { k4spy(n); });
+  k4keep.chatMsgTap = chatMsgTap;
+  chatMsgTap = function (tg, me) { var ab = tg.closest("a,button"); if (ab && me.contains(ab)) return false; k4calls.push("chatMsgTap"); return true; };
+  var k4rows = [["data-earlier", "", "engEarlier"], ["data-repmore", "", "crewLogMore"], ["data-quickask", "", "quickAsk"],
+    ["data-unhush", "", "chatEngUnhush"], ["data-rundo", "0@5", "repUndo"], ["data-rcp", "r1", "recipeTap"],
+    ["data-sugact", "s1", "codSugTap"], ["data-cref", "c1", "codRefOpen"], ["data-entry", "7", "select"],
+    ["data-via", "ask:7", "engRefOpen"], ["data-quote", "", "chatQuoteFrom"], ["data-reply", "", "chatQuote"],
+    ["data-patch", "p1", "archTap"], ["data-rsid", "r1", "engResearcher"], ["data-lb", "0", "chatLightTap"],
+    ["data-shipx", "0", "chatMountDraw"], ["data-tools", "0", "chatMountDraw"],
+    ["data-inopen", "3", "engInboxOpen"], ["data-retry", "0", "chatRetry"]];
+  var k4eng = k4t.eng, k4drawn = k4m.drawn;
+  k4t.eng = { name: "k4" };     // Unhush is an engineer's
+  k4rows.forEach(function (r, i) {
+    var attrs = k4rows.slice(i).map(function (x) { return x[0] + '="' + x[1] + '"'; }).join(" ");
+    k4m.log.innerHTML = '<div class="chm"><p>hi there</p><button type="button" ' + attrs + '>x</button></div>';
+    var row = k4m.log.querySelector(".chm");
+    row._m = { role: "user", text: "hi there" };
+    k4m.drawn = [{ role: "ship", text: "a", sk: "k4ship" }];
+    k4calls = []; chatMsgTapAt = Date.now() - 5000;
+    click(row.querySelector("button"));
+    var want = r[2] === "chatEngUnhush" ? "chatEngUnhush,chatDraw" : r[2] === "codRefOpen" ? "chatLeaveAt,codRefOpen"
+      : r[2] === "select" ? "chatLeaveAt,closeOv,select" : r[2] === "engRefOpen" ? "chatLeaveAt,engRefOpen" : r[2];
+    eq(k4calls.join(","), want, "the log's tap, row " + (i + 1) + ": [" + r[0] + "] reaches " + r[2] + " alone");
+  });
+  SHIP_OPEN.delete("k4ship");
+  // a modified click on a code ref is the browser's own (a tab of its own)
+  k4m.log.innerHTML = '<div class="chm"><a href="#x" data-cref="c1">x</a></div>';
+  k4m.log.querySelector(".chm")._m = { role: "user", text: "x" };
+  k4calls = [];
+  var k4ev = click(k4m.log.querySelector("a"), { metaKey: true });
+  ok(!k4calls.length && !k4ev.defaultPrevented, "a modified click on a code ref is left to the browser");
+  // a tap on a message's words, last
+  k4m.log.innerHTML = '<div class="chm"><p>hi there</p></div>';
+  k4m.log.querySelector(".chm")._m = { role: "user", text: "hi there" };
+  k4calls = []; chatMsgTapAt = Date.now() - 5000;
+  click(k4m.log.querySelector("p"));
+  eq(k4calls.join(","), "chatMsgTap", "the log's last row: a tap on a message's words is chatMsgTap's");
+  k4calls = []; chatMsgTapAt = Date.now();
+  click(k4m.log.querySelector("p"));
+  eq(k4calls.join(","), "", "and not within 700ms of the same tap done on its pointerup");
+  chatMsgTapAt = 0;
+  // a tool chip and a ship line's more toggle their message, then paint
+  k4m.log.innerHTML = '<div class="chm"><p>hi</p><button type="button" data-tools="0">t</button></div>';
+  k4m.log.querySelector(".chm")._m = { role: "user", text: "hi" };
+  k4m.drawn = [{ role: "asst", parts: [] }];
+  click(k4m.log.querySelector("button"));
+  ok(k4m.drawn[0].toolsOpen === true, "a tool chip opens its message's tools");
+  k4m.log.innerHTML = '<div class="chm"><p>hi</p><div class="chship"><button type="button" data-shipx="0">more</button></div></div>';
+  k4m.log.querySelector(".chm")._m = { role: "user", text: "hi" };
+  k4m.drawn = [{ role: "ship", text: "a", sk: "k4ship" }];
+  click(k4m.log.querySelector("button"));
+  ok(SHIP_OPEN.has("k4ship") && k4m.log.querySelector(".chship").classList.contains("open"), "a ship line's more opens it, at once and by its key");
+  SHIP_OPEN.delete("k4ship");
+  // Retry names the message by its index in what the log draws
+  var k4ret = null;
+  chatRetry = function (i) { k4ret = i; };
+  k4m.log.innerHTML = '<div class="chm"><p>hi</p><button type="button" data-retry="0">Retry</button></div>';
+  k4m.log.querySelector(".chm")._m = { role: "user", text: "hi" };
+  k4m.drawn = [k4t.msgs[k4t.msgs.length - 1] || { role: "user", text: "z" }];
+  click(k4m.log.querySelector("button"));
+  eq(k4ret, k4t.msgs.indexOf(k4m.drawn[0]), "Retry: chatRetry with the message's index in the thread");
+  Object.keys(k4keep).forEach(function (n) { k4set(n, k4keep[n]); });
+  k4t.eng = k4eng; k4m.drawn = k4drawn;
+  chatMountDraw(k4m);
+
+  // the ⋯ sheet: each kind's acts in order, as today's sheet draws them,
+  // and each one's tap reaching its function
+  var k4acts = function () { return [].map.call(k4m.sheet.querySelectorAll("[data-act]"), function (b) { return b.dataset.act; }).join(","); };
+  var k4rooms = engKey() ? ",rooms" : "";
+  var k4role = chatThread({ id: "role-k4", role: { kind: "k4r", title: "Harbour master" }, ctx: { id: 7, title: "A report" } });
+  var k4nav = chatThread({ id: "nav-k4", nav: 99999 }), k4per = chatThread({ id: "per-k4", person: { key: "ana", name: "Ana Reyes" } });
+  var k4arch = chatThread({ id: ARCH_ID });
+  var k4e = engThread("reyes-k4", "Chief Ana Reyes"), k4n1 = engThread(NO1, "Number One");
+  [k4e, k4n1].forEach(function (t) {
+    t.eng.st = { status: "idle", git: { ahead: 1, branch: "eng/x" }, past: [{ session: "s0", name: "Harbour loop" }], preview: "https://example.test/p" };
+  });
+  var k4was = chat;
+  [[k4t, "new,read,arch" + k4rooms], [k4role, "new,read,arch,report" + k4rooms], [k4nav, "new,read" + k4rooms],
+   [k4per, "new,read,arch" + k4rooms], [k4arch, "new,uipatches,read,arch" + k4rooms],
+   [k4e, (engUp(k4e.eng) ? "earlier," : "") + "pastlist,clear,card,read,rooms"],
+   [k4n1, (engUp(k4n1.eng) ? "earlier," : "") + "pastlist,clear,card,read,rooms"]].forEach(function (x) {
+    chat = x[0]; chatSheet("more", null, k4m);
+    eq(k4acts(), x[1], "⋯ for " + chatKindOf(x[0]) + ": " + x[1]);
+  });
+  // each act's tap: its function, once (the crew's acts crewAct, whose
+  // sheets crewacts.js checks)
+  var k4tap = function (t, act, fn) {
+    k4calls = []; chat = t; chatSheet("more", null, k4m);
+    var b = k4m.sheet.querySelector('[data-act="' + act + '"]');
+    click(b);
+    eq(k4calls.join(","), fn, "⋯ " + act + " (" + chatKindOf(t) + ") reaches " + fn);
+  };
+  ["chatNew", "chatReadLast", "chatArchive", "crewJump", "crewAct", "engEarlier", "engPastSheet", "openRooms", "crewCard",
+   "engPast", "chatDraw"].forEach(function (n) { k4spy(n); });
+  var k4open = window.open; window.open = function () { k4calls.push("window.open"); };
+  k4tap(k4t, "new", "chatNew"); k4tap(k4t, "read", "chatReadLast"); k4tap(k4t, "arch", "chatArchive");
+  k4tap(k4role, "report", "crewJump,chatDraw");
+  k4tap(k4e, "pastlist", "engPastSheet"); k4tap(k4e, "clear", "crewAct"); k4tap(k4e, "card", "crewCard");
+  k4tap(k4e, "rooms", "openRooms"); k4tap(k4n1, "card", "crewCard");
+  k4e.eng.view = { session: "s0" };
+  k4tap(k4e, "current", "engPast");
+  k4e.eng.view = null;
+  chat = k4arch; chatSheet("more", null, k4m); click(k4m.sheet.querySelector('[data-act="uipatches"]'));
+  eq(k4m.sheet.dataset.which, "uipatches", "⋯ the console's patches (arch) opens their sheet");
+  window.open = k4open;
+  Object.keys(k4keep).forEach(function (n) { k4set(n, k4keep[n]); });
+  chatSheet("", null, k4m);
+  chat = k4was;
+  chats.list.splice(chats.list.indexOf(k4e), 1); chats.list.splice(chats.list.indexOf(k4n1), 1);
   chatSave();
+
+  console.log("-- a desk's chats: the chats view, no dock (chat-rebuild.md 5.1) --");
+  closeOv(); runTimers(); await settle(1);
+  var dkW = window.innerWidth;
+  TEST.desk = true; window.innerWidth = 1280;
+  click($("#bChat")); runTimers(); await settle(1);
+  ok(chatUp() && $("#dlg").classList.contains("chats"), "at a desk, Chats opens the chats view");
+  ok($("#dlg").querySelector(".chlistp") && $("#dlg").querySelector(".chth"), "the list and the thread's pane in it (the split from 600px)");
+  ok(!$("#dock") && !document.querySelector(".dkwin") && !document.querySelector(".dklist"), "nothing floats over the journal: no #dock, no window, no list panel");
+  closeOv(); runTimers(); await settle(1);
+  var dkFoc = document.activeElement;
+  ok(!KEYMAP.get("B"), "B is no key");
+  dispatch(document.body, "keydown", { key: "B", shiftKey: true, ctrlKey: false, metaKey: false, altKey: false }); runTimers(); await settle(1);
+  ok(!$("#ov").classList.contains("on") && !$("#dock") && document.activeElement === dkFoc, "B opens nothing: no dialog, no dock, the focus where it was");
+  ok(!VCMDS.some(function (c) { return /dock/.test(c.say || "") || (c.alias || []).some(function (a) { return /dock/.test(a); }); }), "no spoken order names the dock");
+  TEST.desk = false; window.innerWidth = dkW;
 
   console.log("-- one chat: the list, several threads, and Back --");
   closeOv(); runTimers(); await settle(1);
@@ -11053,6 +13478,8 @@ var sayQ = say;
   var nThreads = chats.list.length;
   click($(".chth .chhdr .chback")); runTimers(); await settle(1);
   click($("#chnew")); runTimers(); await settle(1);
+  ok(!$("#chnewsc").hidden && chats.list.length === nThreads, "+ with the key is a sheet first, nothing made yet");
+  click($("#chnewsc").querySelector('[data-new="chat"]')); runTimers(); await settle(1);
   eq(chats.list.length, nThreads + 1, "+ starts another thread");
   ok(chat !== tOld && chat.msgs.length === 0 && $("#dlg").classList.contains("th-open"), "empty, and open at once");
   eq(chat.model, chats.model, "with the model last chosen");
@@ -11073,7 +13500,17 @@ var sayQ = say;
   has($("#bChat").textContent, String(chatUnreadTotal() + engAnswerCount()), "counted on the Chats button");
   chatsBack(); runTimers(); await settle(1);
   ok($("#chrows").querySelector('.chrow[data-id="' + tNew.id + '"] .chbadge'), "and marked on its row");
+  // a question waiting for him comes first (5c: Open questions' ANSWER),
+  // and the live journal may hold one on the day: stood in for both ways,
+  // so this check leans on no day's data (it failed the live suite so)
+  var nuOq = oqRow, nuWent = 0;
+  oqRow = function () { return { data: 'data-oqv="1"', kind: "k-no1", ini: "?", title: "Open questions", when: "", prev: "", x: { ask: 1 },
+    go: function () { nuWent++; } }; };
   chatNextUnread(); runTimers(); await settle(1);
+  ok(nuWent === 1 && chat !== tNew && tNew.unread === 1, "\"next unread\" goes to a question waiting for him first");
+  oqRow = function () { return null; };
+  chatNextUnread(); runTimers(); await settle(1);
+  oqRow = nuOq;
   eq(chat, tNew, "\"next unread\" opens it");
   eq(tNew.unread, 0, "which reads it");
 
@@ -11082,7 +13519,8 @@ var sayQ = say;
   click($(".chth .chsheet").querySelector('[data-act="arch"]')); runTimers(); await settle(1);
   ok(tNew.archived && !$("#dlg").classList.contains("th-open"), "Archive takes it off the list, back to the list");
   ok(!$("#chrows").querySelector('.chrow[data-id="' + tNew.id + '"]') ||
-     $("#chrows").querySelector(".chold").innerHTML.indexOf(tNew.id) >= 0, "into Archived");
+     // the last fold: the rooms' (6b) come above it with the key
+     [].slice.call($("#chrows").querySelectorAll(".chold")).pop().innerHTML.indexOf(tNew.id) >= 0, "into Archived");
   chatArchive(tNew.id, false);
   ok(!tNew.archived, "and Bring back undoes it");
 
@@ -11265,21 +13703,136 @@ var sayQ = say;
   ok(!tOld.mark, "Mark read clears it");
   closeOv(); runTimers(); await settle(1);
 
-  // the 0.156 thread (lcars.chat) is carried over
+  // the old one-time imports are gone (2026-11): an lcars.chat left behind is not read
   var lsChats = localStorage.getItem("lcars.chats"), lsChat = localStorage.getItem("lcars.chat");
   localStorage.removeItem("lcars.chats");
   lsSet("lcars.chat", { sid: "s-old", model: "opus", msgs: [{ role: "user", text: "from 0.156" }] });
-  var mig = chatsLoad();
-  eq(mig.list.length, 1, "the one thread before 0.157 is carried over");
-  eq(mig.list[0].id + " " + mig.list[0].sid + " " + mig.list[0].model, "computer-1 s-old opus", "with its session and model");
-  eq(mig.list[0].msgs[0].text, "from 0.156", "and its messages");
-  lsSet("lcars.chat", { msgs: [{ role: "user", text: "hi" }], role: { kind: "crew_ops", title: "Ops brief" } });
-  eq(chatsLoad().list[0].id, "role-crew_ops", "a role's thread becomes that role's");
+  eq(chatsRead().list.length, 0, "a page with no lcars.chats starts with no thread, an old lcars.chat not taken in");
+  ok(typeof chatsLoad === "undefined", "chatsLoad, the imports, gone");
   if (lsChats) localStorage.setItem("lcars.chats", lsChats);
   if (lsChat) localStorage.setItem("lcars.chat", lsChat); else localStorage.removeItem("lcars.chat");
   eq(chatThread({ id: "x", model: "nope" }).model, "sonnet", "a thread with no known model answers with Sonnet");
+
+  console.log("-- the chat's kinds: one row each (chat-rebuild.md 5.2) --");
+  // every shape a thread has been kept or made in, and what each reader gives it
+  // (made-up names; the course a planted row, taken out after)
+  var kCrs = -9071, kHad = st.byId.get(kCrs);
+  st.byId.set(kCrs, { id: kCrs, kind: "course", title: "Harbour loop", content: "", deleted: 0 });
+  var kT = {
+    computer: chatThread({ id: "computer-9071", msgs: [{ role: "user", text: "how  far\ndid I run this week" }], at: 5 }),
+    role: chatThread({ id: "role-counselor", role: { kind: "counselor", title: "counselor" }, msgs: [{ role: "user", text: "hi" }], at: 4 }),
+    nav: chatThread({ id: "nav-" + kCrs, nav: kCrs, msgs: [{ role: "user", text: "plot it" }], at: 3 }),
+    person: chatThread({ id: "deck-ana", person: { key: "ana-reyes", name: "Ana Reyes", female: true }, msgs: [], at: 2 }),
+    arch: chatThread({ id: "arch", person: { key: "arch", name: "The architect" }, msgs: [], at: 1 }),
+    eng: { id: "eng-reyes-c12", msgs: [], eng: { name: "reyes-c12", title: "Lieutenant Ana Reyes" } },
+    no1: { id: "eng-" + NO1, msgs: [], eng: { name: NO1, title: NO1_TITLE } },
+    host: { id: "eng-host", msgs: [], eng: { name: "host", title: "Host" } }
+  };
+  var kWant = {
+    computer: ["k-computer", "how far did I run this week", "Message the computer", "computer|true", true, true, "computer"],
+    role: ["k-role", "The counselor", "Message the counselor", "role-counselor|false", true, true, "reports"],
+    nav: ["k-nav", "Harbour loop", "Message the navigator", "computer|true", false, false, "courses"],
+    person: ["k-person", "Ana Reyes", "Message Ana Reyes", "ana-reyes|true", false, false, "aboard"],
+    arch: ["k-arch", "The architect", "Message the architect", "computer|true", true, false, "aboard"],
+    eng: ["k-eng", "Lieutenant Ana Reyes", "Message Lieutenant Ana Reyes", "c12|true", true, false, null],
+    no1: ["k-no1", "Number One", "Message Number One", "number-one|true", true, false, null],
+    host: ["k-eng", "Host", "Message Host", "host|true", true, false, null]
+  };
+  var kListWas = chats.list, kSeqWas = chats.seq, kMM = window.matchMedia, kLs = localStorage.getItem("lcars.chats");
+  chats.list = kListWas.filter(function (x) { return x.id !== "arch"; }).concat([kT.computer, kT.role, kT.nav, kT.person, kT.arch]);
+  var kRows = chatRows("");
+  Object.keys(kWant).forEach(function (k) {
+    var t = kT[k], w = kWant[k], who = chatWho(t);
+    eq(chatKind(t), w[0], k + ": its class");
+    eq(chatTitle(t), w[1], k + ": its title");
+    window.matchMedia = function (q) { return { matches: /coarse/.test(q) }; };
+    eq(chatPlaceholder(t), w[2], k + ": its placeholder on a phone");
+    window.matchMedia = function (q) { return { matches: false }; };
+    eq(chatPlaceholder(t), w[2], k + ": and at a desk, no key hint (CO-3)");
+    // ID-2: the status line never names a thread by its id
+    if (!t.eng) { t.sid = "1a2b3c4d5e6f"; ok(!/thread|1a2b/.test(chatK(t).status(t, "")), k + ": its status line names no thread (ID-2)"); t.sid = null; }
+    eq(who.who + "|" + who.female, w[3], k + ": who speaks for it");
+    eq(chatTakesFiles(t), w[4], k + ": takes files or not");
+    eq(chatTakesRecipes(t), w[5], k + ": takes a recipe or not");
+    var sec = ["computer", "reports", "courses", "aboard"].filter(function (s) { return kRows[s].some(function (r) { return r.t === t; }); });
+    eq(sec.join(","), w[6] || "", k + ": its section on the list");
+  });
+  window.matchMedia = kMM;
+  // every old record shape read into its kind (nothing migrated in storage)
+  [[{ id: "nav-1", nav: 1 }, "k-nav"], [{ id: "role-x", role: { kind: "x", title: "x" } }, "k-role"],
+   [{ id: "deck-b", person: { key: "b", name: "B" } }, "k-person"], [{ id: "arch", person: { key: "arch" } }, "k-arch"],
+   [{ id: "computer-3" }, "k-computer"]].forEach(function (x) {
+    eq(chatKind(chatThread(x[0])), x[1], JSON.stringify(x[0]) + " reads as " + x[1]);
+  });
+  [[{ nav: 1 }, "nav"], [{ role: { kind: "x" } }, "role"], [{ person: { key: "b" } }, "person"], [{ id: "arch", person: { key: "arch" } }, "arch"],
+   [{ eng: { name: "reyes-c12" } }, "eng"], [{ eng: { name: NO1 } }, "no1"], [{ id: "computer-3" }, "computer"],
+   [{ id: "x", kind: "person", person: { key: "b" } }, "person"], [{ id: "x", kind: "nope", nav: 1 }, "nav"], [{ id: "x", kind: "toString" }, "computer"]].forEach(function (x) {
+    eq(chatKindOf(x[0]), x[1], "chatKindOf " + JSON.stringify(x[0]));
+  });
+  // a round trip through lcars.chats: each keeps its kind, an engineer's is not kept
+  chats.list = chats.list.concat([kT.eng, kT.no1]);
+  chatSave();
+  var kBack = chatsRead().list;
+  ["computer", "role", "nav", "person", "arch"].forEach(function (k) {
+    var b = kBack.find(function (x) { return x.id === kT[k].id; });
+    eq(b && chatKind(b), kWant[k][0], k + ": kept and read back as itself");
+  });
+  ok(!kBack.some(function (x) { return /^eng-/.test(x.id); }), "no engineer's thread kept");
+  var kKept = (lsGet("lcars.chats", {}).list || []).filter(function (x) { return ["computer-9071", "role-counselor", "deck-ana", "arch", "nav-" + kCrs].indexOf(x.id) >= 0; });
+  eq(kKept.map(function (x) { return x.kind; }).sort().join(","), "arch,computer,nav,person,role", "each written with its kind");
+  // the computer's thread: none of the others, one made when only they exist
+  chats.list = [kT.role, kT.nav, kT.person, kT.arch, kT.eng, kT.no1];
+  var kC = chatComputer();
+  ok(/^computer-/.test(kC.id) && chatKind(kC) === "k-computer" && chats.list.length === 7, "chatComputer passes over every other kind and makes one");
+  chats.list.push(kT.computer);
+  eq(chatComputer(), kT.computer, "and finds the newest computer thread when there is one");
+  // New: a thread of one starts over, the computer's makes another
+  var kChatWas = chat;
+  ["role", "nav", "person", "arch"].forEach(function (k) {
+    var t = kT[k], n = chats.list.length;
+    t.msgs = [{ role: "user", text: "before" }]; t.sid = "s-old";
+    chat = t; chatNew();
+    ok(!t.msgs.length && t.sid === null && chats.list.length === n && chat === t, k + ": New starts it over");
+  });
+  chat = kT.computer; var kN = chats.list.length;
+  chatNew();
+  ok(chat !== kT.computer && chats.list.length === kN + 1 && kT.computer.msgs.length === 1, "computer: New makes another");
+  chat = kChatWas;
+  chats.list = kListWas; chats.seq = kSeqWas;
+  if (kLs) localStorage.setItem("lcars.chats", kLs); else localStorage.removeItem("lcars.chats");
+  if (kHad) st.byId.set(kCrs, kHad); else st.byId.delete(kCrs);
+
+  // the twelve refusals with no engineer's thread up: today's words, and nothing else
+  var kToast = toast, kSaid = [], kFetch = fetch, kAsked = 0, kOwn = kT.computer;
+  toast = function (m, bad) { kSaid.push(m + (bad ? "|bad" : "")); };
+  fetch = function () { kAsked++; return kFetch.apply(this, arguments); };
+  // a moved order (chat-rebuild 5b) by its row: its `in:` guard says the words
+  var kRow = function (say, text) { return function () { return VCMDS.find(function (c) { return c.say === say; }).fn({ text: text || "" }); }; };
+  var kNo = [
+    [kRow("go on"), "go on: that lifts an engineer's paused voice - open their chat"],
+    [function () { return engInboxOpen(1, kOwn); }, "an inbox is an engineer's: open their conversation first"],
+    [kRow("open waiting order {*}", "1"), "an inbox is an engineer's: open their conversation first"],
+    [function () { return engEarlier(kOwn); }, "earlier messages are an engineer's"],
+    [function () { return engPastSheet(kOwn); }, "earlier conversations are an engineer's: open one first"],
+    [kRow("earlier conversation {*}", "monday"), "earlier conversations are an engineer's: open one first"],
+    [function () { return engPast("s-1", kOwn); }, "earlier conversations are an engineer's"],
+    [function () { return crewAct("deploy", kOwn); }, "deploying is an engineer's"],
+    [kRow("clear the conversation"), "open an engineer's conversation first"],
+    [function () { return crewAct("refresh", ""); }, "open an engineer's conversation first"],
+    [kRow("refresh this engineer"), "open an engineer's conversation first"],
+    [function () { return codTourSaid(); }, "open an engineer's chat or the code view first"]
+  ];
+  var kSheet = $("#dlg").className;
+  for (var ki = 0; ki < kNo.length; ki++) {
+    kSaid = [];
+    await kNo[ki][0]();
+    eq(kSaid.join(" / "), kNo[ki][1] + "|bad", "refusal " + (ki + 1) + ": " + kNo[ki][1]);
+  }
+  eq(kAsked, 0, "and none of them asked the server anything");
+  eq($("#dlg").className, kSheet, "or opened anything");
+  toast = kToast; fetch = kFetch;
   [["chats", "chats"], ["show the chats", "chats"], ["back to the chats", "back to the chats"], ["next unread", "next unread"],
-   ["archive this chat", "archive this chat"], ["mark all read", "mark all read"], ["back to the list", "close"]].forEach(function (x) {
+   ["archive this chat", "archive this chat"], ["mark all read", "mark all read"], ["back to the list", "show it as a list"], ["go back", "close"]].forEach(function (x) {
     var hit = vMatch(vWords(x[0]), 0);
     eq(hit && hit.cmd.say, x[1], "\"" + x[0] + "\" is " + x[1]);
   });
@@ -11486,6 +14039,204 @@ var sayQ = say;
   voiceStop();
   ok(!vmic.users.size && !vmic.base, "closing the microphone releases the capture");
 
+  /* One Deepgram stream (chat-rebuild.md 5.5, 4; 5d): what each of the
+     three sockets does today, pinned before dgStream shares their open, wire
+     and parse. Dictation's here, on this block's stand-ins; hold to talk's
+     and the conversation's below, beside the hold's. Each pin is today's
+     behaviour, where one has none of a thing (no open timeout, no reopen)
+     that too. */
+  console.log("-- 5d: dictation's socket --");
+  var dsSent = function (w) { return w.sent || (w.sent = []); };
+  WebSocket.prototype.send = function (b) { dsSent(this).push(b); };
+  var dsMsg = function (w, o) { w.onmessage({ data: JSON.stringify(o) }); };
+  var dsLast = function () { return sockets[sockets.length - 1]; };
+  var dsWas = { auto: vcfg.auto, hints: vcfg.hints, lang: vx.lang, nav: navigator.language };
+  vcfg.auto = false; vcfg.hints = []; vx.lang = "en-US"; navigator.language = "en-US";
+  setForm(mrow); setClean();
+  $("#content").value = "";
+  var dsN = sockets.length;
+  edMic();
+  await settle(3);
+  var ds = dsLast();
+  ok(sockets.length === dsN + 1 && dg.ws === ds, "dictation opens one socket");
+  // the url and the protocol, byte for byte as before 5d
+  eq(ds.url, "wss://api.deepgram.com/v1/listen?model=nova-3&language=en-US&encoding=linear16&sample_rate=48000&channels=1" +
+     "&interim_results=true&smart_format=true&punctuate=true&endpointing=300&utterance_end_ms=1200&vad_events=true",
+     "dictation's url, byte for byte");
+  eq(ds.protos.join(" "), "bearer aaaa.bbbb.cccc", "dictation's protocol: the minted token as a bearer");
+  var dsBuf = new ArrayBuffer(8);
+  dgSend(dsBuf);
+  ok(dg.queue.indexOf(dsBuf) >= 0 && dsSent(ds).indexOf(dsBuf) < 0, "dictation: audio while it opens is queued");
+  ds.readyState = 1; ds.onopen();
+  ok(dsSent(ds).indexOf(dsBuf) >= 0 && !dg.queue.length, "dictation: and sent on open");
+  dsMsg(ds, { type: "Results", is_final: false, channel: { alternatives: [{ transcript: "half a", words: [] }] } });
+  eq(vx.heard, "half a", "dictation: an interim result is read out");
+  dsMsg(ds, { type: "Results", is_final: true, channel: { alternatives: [{ transcript: "half a sentence", words: [] }] } });
+  eq(dg.buf.join(" "), "half a sentence", "dictation: a final kept for the utterance");
+  dsMsg(ds, { type: "UtteranceEnd" });
+  ok(!dg.buf.length && /Half a sentence/.test($("#content").value), "dictation: UtteranceEnd flushes it into the body");
+  dsMsg(ds, { type: "Results", is_final: true, speech_final: true, channel: { alternatives: [{ transcript: "and another", words: [] }] } });
+  ok(/and another/i.test($("#content").value), "dictation: speech_final flushes at once");
+  runTimers(CONV_OPEN_MS + 1000);
+  ok(dg.ws === ds, "dictation: no open timeout of its own (a socket it opened stays)");
+  // a drop after it opened: the reconnect, through vListen's back-off
+  ds.onclose({ code: 1006 });
+  ok(!dg.ws && vx.on, "dictation: a drop keeps dictation on");
+  has($("#vnote") ? $("#vnote").textContent + vx.note : String(vx.note), "the stream closed, reconnecting", "dictation: saying it reconnects");
+  await settle(3);
+  var ds2 = dsLast();
+  ok(ds2 !== ds && dg.ws === ds2, "dictation: and reopens");
+  // a refusal after the drop (its count shared: vx.errs): said in words, dictation stopped
+  ds2.onclose({ code: 4001 });
+  await settle(3);
+  ok(!vx.on && dsLast() === ds2, "dictation: refused after a drop, it stops, no socket more");
+  has($("#toast").textContent, "deepgram would not take the connection", "dictation: the failure in words");
+  has($("#toast").textContent, "(code 4001)", "dictation: with Deepgram's code");
+  hideToast();
+  voiceStop();
+  await settle(3);
+  xhrs.forEach(function (x, i) { if (!x.status) answerUpload(x, "media/2026/09/26/e1-ds" + i + ".m4a"); });   // its tape, given a home
+  await settle(3);
+  vcfg.auto = dsWas.auto; vcfg.hints = dsWas.hints; vx.lang = dsWas.lang; navigator.language = dsWas.nav;
+
+  /* Automatic language (docs/design/voice-language.md): the three url
+     builders, the language read from a result, the orders through the fake
+     socket in the shape language=multi answers with. */
+  console.log("-- voice: Automatic language --");
+  var alWas = { auto: vcfg.auto, hints: vcfg.hints, lang: vx.lang, clang: vcfg.lang, nav: navigator.language };
+  var multi = function (text, lang, more) {
+    var alt = { transcript: text, words: text.split(" ").map(function (w) { var x = { word: w, punctuated_word: w, start: 0.1, end: 0.2 }; if (lang) x.language = lang; return x; }) };
+    if (lang) { alt.languages = [lang]; alt.languages_hinted = ["en", "ro"]; }
+    return { data: JSON.stringify({ type: "Results", is_final: true, speech_final: true,
+      channel: { alternatives: [Object.assign(alt, more || {})] } }) };
+  };
+  navigator.language = "ro-RO";
+  vcfg.auto = false; vx.lang = "en-GB"; vcfg.hints = [];
+  [["dgUrl", dgUrl(48000)], ["pttUrl", pttUrl(48000)], ["the conversation's", pttUrl(48000, CONV_PARAMS)]].forEach(function (c) {
+    has(c[1], "model=nova-3", c[0] + " under a fixed pick: nova-3");
+    ok(c[1].indexOf("language=multi") < 0 && c[1].indexOf("language_hint") < 0, c[0] + " under a fixed pick: no multi, no hints");
+  });
+  has(dgUrl(48000), "language=en-GB", "the picked language is the microphone's");
+  vcfg.auto = true; vcfg.hints = ["fr", "xx", "constructor"];
+  [["dgUrl", dgUrl(48000)], ["pttUrl", pttUrl(48000)], ["the conversation's", pttUrl(48000, CONV_PARAMS)]].forEach(function (c) {
+    has(c[1], "model=nova-3&language=multi", c[0] + " under Automatic: nova-3, multi");
+    eq((c[1].match(/language_hint=[^&]+/g) || []).join(" "), "language_hint=en language_hint=ro language_hint=fr",
+       c[0] + ": English, the device's, the ticked; none outside the list");
+    has(c[1], "smart_format=true", c[0] + ": smart_format on");
+  });
+  has(dgUrl(48000), "endpointing=300", "the microphone keeps its 300 under multi (voice-language.md)");
+  has(pttUrl(48000, CONV_PARAMS), "endpointing=500", "the conversation its 500");
+  navigator.language = "nb-NO"; vcfg.hints = [];
+  eq(dgHints().join(" "), "en", "a device's language outside nova-3's list is no hint (a socket refused with a 400)");
+  navigator.language = "en-US";
+  eq(dgHints().join(" "), "en", "English once");
+  navigator.language = "ro-RO";
+  vcfg.engine = "browser";
+  ok(!vAuto(), "the browser engine has no Automatic, whatever is kept");
+  has(dgUrl(48000), "language=en-GB", "and a fixed language");
+  vcfg.engine = "deepgram";
+
+  eq(pttHeardLang({ languages: ["ro", "en"], words: [{ language: "en" }] }), "ro", "the language: languages' first, sorted by word count");
+  eq(pttHeardLang({ languages: ["pt-BR"] }), "pt", "as its base");
+  eq(pttHeardLang({ words: [{ language: "en" }, { language: "ro" }, { language: "ro" }, { word: "x" }] }), "ro", "with none, the words' most common");
+  eq(pttHeardLang({ languages: [], words: [{ word: "x" }] }), "", "with neither, nothing");
+  eq(pttHeardLang(null), "", "nor from no result at all");
+
+  setForm(mrow); setClean();
+  $("#content").value = ""; vx.heardLang = ""; vx.typedLang = "";
+  $("#content").focus();
+  voiceStart();
+  await settle(3);
+  sock = sockets[sockets.length - 1];
+  has(sock.url, "language=multi", "the microphone opens on multi");
+  sock.readyState = 1; sock.onopen();
+  ok($("#vheardl").hidden, "no mark before a word is heard");
+  sock.onmessage(multi("Computer, start dictation.", "en"));
+  ok(vx.dict, "'computer, start dictation', in multi's result");
+  eq($("#vheardl").textContent, "en", "the mark: en");
+  ok(!$("#vheardl").hidden, "and shown");
+  eq($("#content").value, "", "the order typed nothing");
+  sock.onmessage(multi("Am plecat în zori și am ajuns târziu.", "ro"));
+  has($("#content").value, "Am plecat în zori și am ajuns târziu.", "Romanian lands with its diacritics");
+  eq($("#vheardl").textContent, "ro", "the mark: ro, on the same socket");
+  eq(sockets[sockets.length - 1], sock, "no reopen for a change of language");
+  sock.onmessage(multi("și încă ceva", ""));
+  eq($("#vheardl").textContent, "ro", "a result without the fields leaves the last mark");
+  sock.onmessage(multi("Computer.", "en"));
+  eq(dg.carry, "Computer.", "the wake word alone is held, as ever");
+  sock.onmessage(multi("Delete last word.", "en"));
+  ok($("#content").value.indexOf("ceva") < 0, "'computer' ... 'delete last word' across two results");
+  sock.onmessage(multi("Computer, pause dictation.", "en"));
+  ok(!vx.dict, "'computer, pause dictation'");
+  sock.onmessage(multi("Computer, which language?", "en"));
+  has($("#toast").textContent, "automatic", "'computer, which language' says the mode");
+  has($("#toast").textContent, "English", "and the last heard");
+  hideToast();
+  eq(ttsHeardLocale(), "ro-RO", "an entry's voice is the language dictated, not the English of the order that reads it");
+  eq(vx.heardLang, "en", "while the mark is what was last heard");
+  voiceHeard("computer speak romanian");
+  eq(vx.lang, "ro-RO", "'speak romanian': a fixed pick");
+  ok(!vcfg.auto, "off Automatic");
+  ok($("#vheardl").hidden, "and the mark goes");
+  eq(ttsHeardLocale(), "", "the reading goes back to the microphone's locale");
+  has(lsGet("lcars.voice", {}).lang, "ro-RO", "kept on this device");
+  eq(lsGet("lcars.voice", {}).auto, false, "as a pick");
+  voiceHeard("computer speak english");
+  eq(vBase(vx.lang), "en", "'speak english'");
+  voiceHeard("computer detect my language");
+  ok(vAuto(), "'detect my language': Automatic");
+  has($("#toast").textContent, "automatic", "said at once");
+  hideToast();
+  ok(sockets[sockets.length - 1] === sock && sock.readyState === 3, "and the socket is let go, its language being in its url");
+  eq(vMatch(vWords("speak to data"), 0).cmd.say, "talk to {*}", "'speak to ...' stays the chats'");
+  eq(vMatch(vWords("speak"), 0).cmd.say, "read aloud", "'speak' stays the reading");
+  // Not null: "speak" alone is the reading's order, and a match stops at its
+  // own last word, so the words after it are left over (end) as for any order.
+  eq(vMatch(vWords("speak klingon"), 0).cmd.say, "read aloud", "a language not on the list is no language order");
+  eq(vMatch(vWords("speak klingon"), 0).end, 1, "and its name is left over, no argument of the reading");
+  voiceStop();
+
+  // the reading's voice, where it is set
+  var ttsWas = { s: window.speechSynthesis, u: window.SpeechSynthesisUtterance };
+  window.speechSynthesis = { cancel: function () {}, speak: function () {} };
+  window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+  tts.lang = "ro-RO";
+  eq(ttsUtter("linia").lang, "ro-RO", "a browser voice reads it in the language heard");
+  tts.lang = ""; vx.lang = "en-GB";
+  eq(ttsUtter("the line").lang, "en-GB", "with none, in the microphone's");
+  window.speechSynthesis = ttsWas.s; window.SpeechSynthesisUtterance = ttsWas.u;
+
+  // the panel
+  vcfg.auto = false; vcfg.hints = [];
+  voiceHelp();
+  has($("#dlg").innerHTML, '<option value="auto"', "the panel offers Automatic on Deepgram");
+  $("#v_lang").value = "auto";
+  $("#v_lang").onchange();
+  ok(vAuto(), "and choosing it is Automatic");
+  has($("#v_model").textContent, "Romanian", "the sentence says what is expected, at once");
+  has($("#v_langx").innerHTML, 'data-hint="fr"', "with languages to tick");
+  has($("#v_langx").innerHTML, 'id="v_hintadd"', "and the rest of the list");
+  vHintSet("fr", true); vLangSentence();
+  has($("#v_model").textContent, "French", "a tick is in the sentence at once");
+  eq(lsGet("lcars.voice", {}).hints.join(" "), "fr", "and kept on this device");
+  $("#v_lang").value = "de-DE";
+  $("#v_lang").onchange();
+  ok(!vAuto() && vx.lang === "de-DE", "a language picked stays picked");
+  eq($("#v_langx").textContent, "", "and the ticks go");
+  closeOv();
+  vcfg.engine = "browser";
+  voiceHelp();
+  ok($("#dlg").innerHTML.indexOf('value="auto"') < 0, "the browser engine: no Automatic in the picker");
+  has($("#v_langx").innerHTML, "needs Deepgram", "and a line saying where it is");
+  closeOv();
+  voiceHeard("computer detect my language");
+  ok(!vcfg.auto, "said anyway: refused");
+  has($("#toast").textContent, "needs Deepgram", "with why");
+  hideToast();
+  vcfg.engine = "deepgram";
+  vcfg.auto = alWas.auto; vcfg.hints = alWas.hints; vx.lang = alWas.lang; vcfg.lang = alWas.clang; navigator.language = alWas.nav;
+  vSave(); vx.heardLang = ""; vx.typedLang = "";
+
   /* Hold to talk asked for the microphone at every hold on an iPhone: each
      hold was a new getUserMedia after the last capture had been stopped.
      The capture is kept between holds now (vMicKeep), muted. */
@@ -11523,6 +14274,122 @@ var sayQ = say;
   kpBase = vmic.base;
   chatVoiceLeave();
   ok(!vmic.base && kpBase.tracks[0].readyState === "ended", "the talk put away lets the kept capture go at once");
+
+  // 5d's pins, hold to talk (the dictation's are above)
+  console.log("-- 5d: hold to talk's socket --");
+  // (a press is his: chatVoiceTouch opens the voice window, and a
+  // conversation turns Voice on (talkHost.hold); both given back below, or
+  // the chat blocks after this would speak their answers)
+  var pcWas = { auto: vcfg.auto, hints: vcfg.hints, nav: navigator.language, voiceAt: chatVoice.at, voiceOn: chatVoice.on };
+  vcfg.auto = false; vcfg.hints = []; navigator.language = "en-US";
+  var pcBox = "", pcHost = { put: talkHost.put, get: talkHost.get, send: talkHost.send, clear: talkHost.clear, toast: talkHost.toast }, pcSends = [], pcToasts = [];
+  talkHost.put = function (t) { pcBox = t; }; talkHost.get = function () { return pcBox; };
+  talkHost.send = function (q) { pcSends.push(pcBox); }; talkHost.clear = function () { pcBox = ""; return Promise.resolve(); };
+  talkHost.toast = function (t) { pcToasts.push(t); };
+  var pcN = sockets.length;
+  pttDown();
+  await pump(200);
+  var pp = ptt.cur, pw = dsLast();
+  ok(pp && sockets.length === pcN + 1 && pp.ws === pw, "hold to talk: one socket while held");
+  var pcBuf = new ArrayBuffer(8);
+  pttSend(pp, pcBuf);
+  eq(pw.url, "wss://api.deepgram.com/v1/listen?model=nova-3&language=en-US&encoding=linear16&sample_rate=48000&channels=1" +
+     "&interim_results=true&smart_format=true&punctuate=true", "hold to talk's url, byte for byte");
+  eq(pw.protos.join(" "), "bearer aaaa.bbbb.cccc", "hold to talk's protocol");
+  ok(pp.queue.indexOf(pcBuf) >= 0, "hold to talk: audio while it opens is queued");
+  pw.readyState = 1; pw.onopen();
+  ok(dsSent(pw).indexOf(pcBuf) >= 0 && !pp.queue.length && pp.open, "hold to talk: and sent on open");
+  dsMsg(pw, { type: "Results", is_final: false, channel: { alternatives: [{ transcript: "hold", words: [] }] } });
+  eq(pcBox, "hold", "hold to talk: an interim result in the box");
+  dsMsg(pw, { type: "Results", is_final: true, channel: { alternatives: [{ transcript: "hold this", words: [] }] } });
+  ok(pcBox === "hold this" && pp.final.join(" ") === "hold this" && !pp.interim, "hold to talk: a final kept");
+  dsMsg(pw, { type: "UtteranceEnd" });
+  eq(pp.final.join(" "), "hold this", "hold to talk: UtteranceEnd is not its (the release ends a hold)");
+  runTimers(CONV_OPEN_MS + 1000);
+  ok(pp.ws === pw, "hold to talk: no open timeout of its own");
+  pw.onclose({ code: 1006 });
+  ok(sockets.length === pcN + 1, "hold to talk: a drop mid-hold is not reopened");
+  ok(pcToasts.some(function (t) { return t === "Deepgram closed the stream (code 1006)"; }), "hold to talk: the drop said in words (" + pcToasts + ")");
+  if (ptt.cur) pttDrop(ptt.cur);
+  pcToasts = [];
+  pttDown();
+  await pump(200);
+  pw = dsLast();
+  pw.onclose({ code: 4001 });
+  ok(pcToasts.some(function (t) { return t === "Deepgram would not take the connection (code 4001): type instead"; }),
+     "hold to talk: a handshake refused said in words (" + pcToasts + ")");
+  if (ptt.cur) pttDrop(ptt.cur);
+
+  console.log("-- 5d: the conversation's socket --");
+  pcToasts = []; pcBox = ""; pcN = sockets.length;
+  var cvSpeak = convSpeaking; convSpeaking = function () { return false; };
+  convStart();
+  await pump(200);
+  var cc = conv.cur, cw = dsLast();
+  ok(cc && sockets.length === pcN + 1 && cc.ws === cw, "the conversation opens one socket at once");
+  eq(cw.url, "wss://api.deepgram.com/v1/listen?model=nova-3&language=en-US&encoding=linear16&sample_rate=48000&channels=1" +
+     "&interim_results=true&smart_format=true&punctuate=true&vad_events=true&endpointing=500&utterance_end_ms=1200", "the conversation's url, byte for byte");
+  eq(cw.protos.join(" "), "bearer aaaa.bbbb.cccc", "the conversation's protocol");
+  var ccBuf = new ArrayBuffer(8);
+  pttSend(cc, ccBuf);
+  ok(cc.queue.indexOf(ccBuf) >= 0, "the conversation: audio while it opens is queued");
+  cw.readyState = 1; cw.onopen();
+  ok(dsSent(cw).indexOf(ccBuf) >= 0 && !cc.queue.length && cc.open, "the conversation: and sent on open");
+  dsMsg(cw, { type: "Results", is_final: false, channel: { alternatives: [{ transcript: "talk", words: [] }] } });
+  ok(pcBox === "talk" && cc.heard, "the conversation: an interim result in the box");
+  dsMsg(cw, { type: "Results", is_final: true, channel: { alternatives: [{ transcript: "talk to me", words: [] }] } });
+  eq(cc.final.join(" "), "talk to me", "the conversation: a final kept");
+  dsMsg(cw, { type: "UtteranceEnd" });
+  await pump(50);
+  ok(pcSends.length === 1 && pcSends[0] === "talk to me" && !cc.final.length, "the conversation: UtteranceEnd sends the utterance (" + pcSends + ")");
+  // a drop after it opened: opened again once, a fresh token, the queue kept
+  cw.onclose({ code: 1006 });
+  await pump(200);
+  var cw2 = dsLast();
+  ok(conv.cur === cc && cw2 !== cw && cc.ws === cw2 && cc.tries === 1, "the conversation: a drop after it opened reopens once");
+  cw2.readyState = 1; cw2.onopen();
+  cw2.onclose({ code: 1006 });
+  ok(!conv.cur && sockets.length === pcN + 2, "the conversation: a second drop with nothing heard between is the end");
+  ok(pcToasts.some(function (t) { return t === "Deepgram closed the stream (code 1006) - the conversation has ended"; }),
+     "the conversation: said in words (" + pcToasts + ")");
+  // heard something since the reopen: a drop reopens again
+  pcToasts = []; pcN = sockets.length;
+  convStart();
+  await pump(200);
+  cc = conv.cur; cw = dsLast();
+  cw.readyState = 1; cw.onopen();
+  cw.onclose({ code: 1006 });
+  await pump(200);
+  cw2 = dsLast(); cw2.readyState = 1; cw2.onopen();
+  dsMsg(cw2, { type: "Results", is_final: false, channel: { alternatives: [{ transcript: "", words: [] }] } });
+  cw2.onclose({ code: 1006 });
+  await pump(200);
+  ok(conv.cur === cc && sockets.length === pcN + 3, "the conversation: a drop after it heard again reopens again");
+  convEnd();
+  // a handshake refused: never reopened, said
+  pcToasts = []; pcN = sockets.length;
+  convStart();
+  await pump(200);
+  dsLast().onclose({ code: 4001 });
+  await pump(200);
+  ok(!conv.cur && sockets.length === pcN + 1, "the conversation: a socket that never opened is not reopened");
+  ok(pcToasts.some(function (t) { return t === "Deepgram would not take the connection (code 4001) - the conversation has ended"; }),
+     "the conversation: the refusal in words (" + pcToasts + ")");
+  // the open timeout: not open in CONV_OPEN_MS is a failure
+  pcToasts = [];
+  convStart();
+  await pump(200);
+  cw = dsLast();
+  runTimers(CONV_OPEN_MS - 100);
+  ok(conv.cur && conv.cur.ws === cw, "the conversation: still opening within its time");
+  runTimers(200);
+  ok(!conv.cur && pcToasts.some(function (t) { return t === "Deepgram did not answer - the conversation has ended"; }),
+     "the conversation: not open in CONV_OPEN_MS, ended and said (" + pcToasts + ")");
+  convSpeaking = cvSpeak;
+  chatVoiceLeave();          // the kept capture let go, as the hold's block above ends
+  Object.keys(pcHost).forEach(function (k) { talkHost[k] = pcHost[k]; });
+  vcfg.auto = pcWas.auto; vcfg.hints = pcWas.hints; navigator.language = pcWas.nav;
+  chatVoice.at = pcWas.voiceAt; chatVoice.on = pcWas.voiceOn; chatVoiceSave(); chatVoiceArm();
   pttToken = kpTok;
   hideToast();
 
@@ -11787,6 +14654,18 @@ var sayQ = say;
   eq(sayVoice(sayQ.prov, srvRun.who, srvRun.female), "Xb7hH8MSUJpSbSDYk0k2", "SAY_VOICES' computer for this provider");
   eq(JSON.stringify(sayStyle("elevenlabs", "computer")), "{}", "the computer: no style sent");
   // an engineer's own voice (SAY_PERSONAS, the `voices` settings entry)
+  // The journal's own `voices` entries are set aside for these checks: the
+  // captain's holds his designed voices, and would win over the table and
+  // the row planted below (the deploy's suite reads the live journal). A
+  // live-style one is planted first, lowest id, so the set-aside is proven
+  // on a synthetic journal too.
+  var liveVoices = { id: 0, kind: "settings", title: "voices",
+                     content: JSON.stringify({ data: { elevenlabs: "SOYHLrjzK2X1ezoPC6cr", deepgram: "aura-2-orpheus-en", stability: 0.9, speed: 1 } }) };
+  st.all.push(liveVoices);
+  eq(sayVoice("elevenlabs", "data-lqj", false), "SOYHLrjzK2X1ezoPC6cr", "a live `voices` entry wins over the table");
+  var journalVoices = [];
+  for (var vi = st.all.length - 1; vi >= 0; vi--)
+    if (st.all[vi].kind === "settings" && st.all[vi].title === "voices") journalVoices.unshift([vi, st.all.splice(vi, 1)[0]]);
   eq(sayVoice("elevenlabs", "data-lqj", false), SAY_PERSONAS.data.elevenlabs, "Data, any of his names: his own ElevenLabs voice");
   eq(sayVoice("deepgram", "data", false), "aura-2-orpheus-en", "and his own Aura-2 one");
   eq(JSON.stringify(sayStyle("elevenlabs", "data-lqj")), JSON.stringify({ style: { fallback: "aura-2-orpheus-en", stability: 0.92, speed: 1.05 } }),
@@ -11805,6 +14684,15 @@ var sayQ = say;
        k + "'s style and backup sent");
   });
   ok(Object.keys(SAY_PERSONAS).length >= 10, "Data, the eight on duty and Esposito");
+  // and premade, so they speak with any account's key: the captain's own
+  // designed voices live in his `voices` entry, never in the shipped page
+  var premade = ["cjVigY5qzO86Huf0OWal", "N2lVS1w4EtoT3dr4eOWO", "TX3LPaxmHKxFdv7VOQHJ", "CwhRBWXzGAHq8TQ4Fs17",
+                 "EXAVITQu4vr4xnSDxMaL", "XrExE9yKIg1WjnnlVkGX", "bIHbv24MWmeRgasZH58o", "nPczCjzI2devNBz1zQrb",
+                 "iP95p4xoKVk53GoZ742B", "JBFqnCBsd6RMkjVDRZzb", "onwK4e9ZLuTAKqWW03F9", "FGY2WhTYpPnrIDTdsKH5",
+                 "cgSgspJ2msm6clMCkdW9", "IKne3meq5aSn9XLyUdCD", "pFZP5JQG7iQjIQuC4Bku", "Xb7hH8MSUJpSbSDYk0k2"];
+  var builtIn = Object.keys(SAY_PERSONAS).map(function (k) { return SAY_PERSONAS[k].elevenlabs; });
+  ok(builtIn.every(function (v) { return premade.indexOf(v) >= 0; }), "every built-in voice a premade one: " + builtIn.join(" "));
+  eq(builtIn.filter(function (v, i) { return builtIn.indexOf(v) === i; }).length, builtIn.length, "and no two engineers sharing one");
   var voicesRow = { id: 99999901, kind: "settings", title: "voices",
                     content: JSON.stringify({ geordi: { elevenlabs: "JBFqnCBsd6RMkjVDRZzb", stability: 0.4 },
                                               data: { elevenlabs: "onwK4e9ZLuTAKqWW03F9" } }) };
@@ -11818,6 +14706,10 @@ var sayQ = say;
   eq(sayVoice("elevenlabs", "data-lqj", false), SAY_PERSONAS.data.elevenlabs, "an entry that is not JSON: the built-in voices");
   st.all.splice(st.all.indexOf(voicesRow), 1);
   ok(SAY_VOICES.elevenlabs.m.indexOf(sayVoice("elevenlabs", "geordi-abc", false)) >= 0, "and Geordi back to the hash");
+  journalVoices.forEach(function (p) { st.all.splice(p[0], 0, p[1]); }); // back where they were
+  ok(journalVoices.some(function (p) { return p[1] === liveVoices; }), "the planted live entry was among those set aside");
+  eq(sayVoice("elevenlabs", "data-lqj", false), "SOYHLrjzK2X1ezoPC6cr", "and back, winning again");
+  st.all.splice(st.all.indexOf(liveVoices), 1);
   ok(srvRun.always, "spoken with the chats' Voice off");
   eq(gets[0].it.text, sayTrim(tts.chunks[0]), "the first piece first");
   var nChunks = tts.chunks.length;
@@ -11836,20 +14728,32 @@ var sayQ = say;
   await settle(3);
   ok(tts.on && !tts.paused, "the button goes on");
   eq(gets.length, 3, "asking again");
-  eq(gets[2].it.text, sayTrim(tts.chunks[0]), "from the start of the piece it was in");
+  eq(gets[2].it.text, sayTrim(tts.chunks[0]), "paused before a word of it was heard: from the start of the piece");
+  // halfway through the piece: "go on reading" goes on from there, at the
+  // start of a word (short 19: a pause in the first piece said "Captain's
+  // log, ..." all over again)
+  await sayLine(gets[2]);
+  actx.currentTime = gets[2].it.t0 + gets[2].it.dur / 2;
   ttsPause();
+  ok(tts.skip > 0, "paused halfway: the place in the piece kept (" + tts.skip + " characters in)");
+  var g0 = gets.length;      // the next piece was asked for as this one began
   ttsResume();
   await settle(3);
-  eq(gets.length, 4, "and \"go on reading\" does the same");
+  eq(gets.length, g0 + 1, "and \"go on reading\" asks again");
+  var c0 = tts.chunks[0], rest = gets[g0].it.text;
+  ok(rest.length < c0.length * 0.7 && rest.length > c0.length * 0.3, "from about the middle of the piece, not its start (" + rest.length + " of " + c0.length + ")");
+  eq(sayTrim(c0.slice(c0.length - rest.length)), rest, "its own words, to the piece's end");
+  ok(/\s/.test(c0[c0.length - rest.length - 1]), "starting at a word, never inside one");
+  actx.currentTime = 0;
 
   console.log("-- aloud: the server's voice to the end, and stopped --");
-  var gi = 3, guard2 = 0;
+  var gi = g0, guard2 = 0;
   while (tts.on && guard2++ < 50) {
     if (gets[gi]) await sayLine(gets[gi++]);
     await sayHeard();
   }
   ok(!tts.on, "the last piece heard ends the reading");
-  eq(gets.length - 3, nChunks, "every piece asked for once, after the resume");
+  eq(gets.length - g0, nChunks, "every piece asked for once, after the resume");
   has($("#toast").textContent, "finished reading", "and says so");
   eq($("#bAloud").getAttribute("aria-pressed"), "false", "the button steps down");
   click($("#bAloud"));
@@ -12110,6 +15014,153 @@ var sayQ = say;
   eq($("#e_kind").value, "brand_new_kind", "taken, spaces as underscores");
   eq($("#edkind").textContent, "Brand new kind", "and the chip says it, by its name");
   has($("#edkind").title, "brand_new_kind", "the slug in its tooltip");
+
+  /* ---------- the kind field's tags (docs/design/tags.md 5) ----------
+     The power path: after a comma the picker offers the tags fitting the
+     token typed; a tap completes it and the picker stays; the last row, or
+     closing it, sets the whole field; *new kind* is the first token's only. */
+  console.log("-- the kind picker: tags after a comma --");
+  var tgLive = st.all.filter(function (e) { return !e.deleted && e.id !== vrow.id; }).slice(0, 3);
+  var tgSaved = tgLive.map(function (e) { return [e, e.tags, e.kind]; });
+  tgLive[0].tags = ["running", "outdoors"]; tgLive[1].tags = ["running"]; tgLive[2].tags = ["rain"];
+  var tgChips = function () {
+    return [].map.call($("#edtags").querySelectorAll(".tgx"), function (b) { return b.dataset.t; }).join(",");
+  };
+  $("#e_kind").value = "brand_new_kind"; paintKindChip();
+  click($("#edkind"));
+  eq($("#pkq").value, "", "an entry with no tags opens on the kinds, the box empty");
+  input($("#pkq"), "brand_new_kind, ru");
+  var tgRows = $("#pkrows").querySelectorAll(".pkr");
+  has(tgRows[0].textContent, "running", "after a comma the token's tag leads");
+  ok(![].slice.call(tgRows, 0, -1).some(function (r) { return /new kind/.test(r.textContent); }),
+     "and the token is never offered as a new kind (only the first token is a kind)");
+  has(tgRows[tgRows.length - 1].textContent, "Brand new kind · ru", "the last row sets the field as typed");
+  click(tgRows[0]);
+  eq($("#pkq").value, "brand_new_kind, running, ", "a tag taken completes the token, ready for the next");
+  ok($("#ov").classList.contains("on"), "and the picker stays up");
+  input($("#pkq"), "brand_new_kind, running, long run");
+  tgRows = $("#pkrows").querySelectorAll(".pkr");
+  has(tgRows[0].textContent, "new tag", "a tag nobody used is offered as a new tag");
+  click(tgRows[0]);
+  tgRows = $("#pkrows").querySelectorAll(".pkr");
+  click(tgRows[0]);
+  ok(!$("#ov").classList.contains("on"), "the set row closes the picker");
+  eq($("#e_kind").value, "brand_new_kind, running, long_run", "the whole field is the kind and its tags");
+  eq($("#edkind").textContent, "Brand new kind", "the chip says the kind alone (tags.md 7)");
+  eq(tgChips(), "running,long_run", "and the tags are chips on their own row");
+  ok(document.body.classList.contains("dirty"), "and the form is dirty");
+  click($("#edkind"));
+  eq($("#pkq").value, "", "a tagged entry's kind chip opens on the kinds too, never the comma'd field");
+  input($("#pkq"), "brand_new_kind, rain");
+  closeOv();
+  eq($("#e_kind").value, "brand_new_kind, rain", "closed with no row taken, the comma'd box is the field");
+  eq(tgChips(), "rain", "and the row follows the moment it closes");
+  click($("#edkind"));
+  var tgK = $("#pkrows").querySelector(".pkr");
+  click(tgK);
+  eq(splitKindField($("#e_kind").value).tags.join(","), "rain", "a kind taken keeps the tags");
+
+  /* ---------- the tags row (docs/design/tags.md 7) ---------- */
+  console.log("-- the tags row: chips, x, + tag and its picker --");
+  tgLive[0].kind = tgLive[1].kind = "tagrow_kind"; tgLive[2].kind = "other_kind";
+  $("#e_kind").value = "tagrow_kind"; paintKindChip(); setClean();
+  eq(tgChips(), "", "an untagged entry has no tag chips");
+  ok(!!$("#edtagadd"), "and a + tag chip");
+  click($("#edtagadd"));
+  eq($("#dlgh").textContent, "Tags for this entry", "+ tag opens the picker");
+  eq($("#pk_close").textContent, "Done", "its button is Done");
+  var tgHeads = [].map.call($("#pkrows").querySelectorAll(".pkh"), function (h) { return h.textContent; });
+  eq(tgHeads.join("|"), "with Tagrow kind|every tag", "the kind's tags first, then the rest, under headings");
+  var tgLabels = function () { return [].map.call($("#pkrows").querySelectorAll(".pkr .pkl"), function (r) { return r.textContent; }); };
+  var tgSec = function (t) { var r = pk.rows.find(function (x) { return x.v === t; }); return r ? r.sec : ""; };
+  eq(tgLabels()[0], "running", "the tag most used on this kind leads");
+  eq(tgSec("outdoors"), "with Tagrow kind", "a tag this kind has is under its heading");
+  eq(tgSec("rain"), "every tag", "a tag only another kind has comes after, under every tag");
+  has($("#pknote").textContent, "no tags yet", "the note says the entry has none");
+  input($("#pkq"), "outd");
+  eq(tgLabels()[0], "outdoors", "typing narrows to the tag");
+  click($("#pkrows").querySelector(".pkr"));
+  ok($("#ov").classList.contains("on"), "a tap keeps the picker up for the next");
+  eq($("#pkq").value, "", "with the box emptied");
+  eq(tgChips(), "outdoors", "the chip is on the entry's row at once");
+  has($("#pknote").textContent, "tagged outdoors", "and the note says so");
+  ok(document.body.classList.contains("dirty"), "the form is dirty");
+  eq(kindHead($("#e_kind").value), "tagrow_kind", "the kind untouched");
+  ok($("#pkrows").querySelector(".pkr.on"), "the tag on is ticked in the list");
+  input($("#pkq"), "night ride");
+  var tgFresh = $("#pkrows").querySelectorAll(".pkr");
+  has(tgFresh[0].textContent, "night_ride", "a word nobody used is the new tag row, spaces as _");
+  has(tgFresh[0].textContent, "new tag", "said to be new");
+  pickKey({ key: "Enter", preventDefault: function () {}, stopPropagation: function () {} });
+  eq(tgChips(), "outdoors,night_ride", "Enter takes it");
+  input($("#pkq"), "");
+  var tgOn = $("#pkrows").querySelector(".pkr.on");
+  eq(tgOn.querySelector(".pkl").textContent, "night_ride", "a new tag on the entry heads the list, ticked");
+  click(tgOn);
+  eq(tgChips(), "outdoors", "a tap on a ticked tag takes it off");
+  click($("#pk_close"));
+  ok(!$("#ov").classList.contains("on"), "Done ends it");
+  eq($("#e_kind").value, "tagrow_kind, outdoors", "the field is the kind and the tags");
+  click($("#edtags").querySelector(".tgx"));
+  eq(tgChips(), "", "one tap on a chip takes its tag off");
+  has($("#toast").textContent, "outdoors taken off", "said in a toast");
+  click($("#toast").querySelector(".tact"));
+  eq(tgChips(), "outdoors", "with Undo putting it back");
+  hideToast();
+  eq($("#edtags").querySelector(".tgx").getAttribute("aria-label"), "outdoors, remove",
+     "the chip's name starts with its text (label-in-name)");
+
+  console.log("-- the tags row: the + key and the spoken order --");
+  closeOv();
+  key("+");
+  eq($("#dlgh").textContent, "Tags for this entry", "+ opens the entry's tag picker");
+  closeOv();
+  eq(vMatch(vWords("add a tag"), 0).cmd.say, "add a tag", "'add a tag' is its own order");
+  eq(vMatch(vWords("add the tag rain"), 0).cmd.say, "tag this entry with {*}", "'add the tag X' still adds X");
+  voiceHeard("computer add a tag");
+  eq($("#dlgh").textContent, "Tags for this entry", "and says open the picker");
+  closeOv();
+
+  // what a save sends: the kind and the tags apart
+  console.log("-- the tags row: the save body --");
+  var tgCur = { kind: "workout", tags: ["running"] };
+  var tgSame = updateBody({ kind: "workout, running", title: "", content: "" }, tgCur);
+  ok(tgSame.kind === undefined && tgSame.tags === undefined, "the same kind and tags is no change");
+  var tgB = updateBody({ kind: "workout, running, rain", title: "", content: "" }, tgCur);
+  eq(tgB.kind, undefined, "a tag added sends no kind");
+  eq(JSON.stringify(tgB.tags), '["running","rain"]', "and the tags as their own field, whole");
+  eq(JSON.stringify(updateBody({ kind: "workout", title: "", content: "" }, tgCur).tags), "[]",
+     "the tags taken out says so: tags: []");
+  tgB = updateBody({ kind: "gym, running", title: "", content: "" }, tgCur);
+  eq(tgB.kind, "gym", "a kind changed is sent alone, no comma");
+  eq(tgB.tags, undefined, "with the tags untouched not sent");
+  eq(JSON.stringify(splitKindField(" Workout ,long  run,Workout,,")), JSON.stringify({ kind: "Workout", tags: ["long_run"], said: true }),
+     "the split is the server's: normalised, repeats and the kind dropped");
+  eq(splitKindField(" spaced kind ").kind, "spaced kind", "no comma: the kind as typed");
+  tgSaved.forEach(function (x) { x[0].kind = x[2]; x[0].tags = x[1]; });
+  // the save through the fake API: the row comes back with the kind and tags apart
+  var tgRow = st.byId.get(vrow.id), tgRowWas = { kind: tgRow.kind, tags: tgRow.tags || [] };
+  setForm(tgRow); setClean();
+  $("#e_kind").value = tgRow.kind + ", harness_tag"; markDirty();
+  await saveUpdate(formValues());
+  await settle(6);
+  eq(dbFind(tgRow.id).kind, tgRowWas.kind, "saved, the kind stays the kind");
+  ok((dbFind(tgRow.id).tags || []).indexOf("harness_tag") >= 0, "and the tag is on the row");
+  await api("/entries/" + tgRow.id, { method: "PATCH", body: { tags: tgRowWas.tags } });
+  await refetchInto(tgRow);
+  setForm(tgRow); setClean(); hideToast();
+  // offline: a body's tags land on the outbox's row as the server would put them
+  var tgOb = { id: -9, kind: "workout", tags: [] };
+  obSplitKind(tgOb, { kind: "workout", tags: ["running", "long run", "workout"] });
+  eq(tgOb.kind + ":" + tgOb.tags.join(","), "workout:running,long_run", "the outbox splits body.tags as the server would");
+
+  voiceHeard("computer tag this entry with rain");
+  voiceHeard("computer tag this entry with rain");
+  has($("#vsaid").textContent, "already tagged rain", "a spoken tag already on is said so");
+  voiceHeard("computer tag this entry with long run");
+  ok(splitKindField($("#e_kind").value).tags.indexOf("long_run") >= 0, "a spoken tag lands on the entry");
+  has(tgChips(), "long_run", "as a chip on its row");
+  tgSaved.forEach(function (x) { x[0].tags = x[1]; });
   $("#e_kind").value = vrow.kind; markDirty();
   var vTitle = $("#e_head").value;
   voiceHeard("computer edit title");
@@ -12160,6 +15211,142 @@ var sayQ = say;
        }),
        "key " + k.key + " (" + calls.join(", ") + ") has a spoken order in VCMDS — add one, or an exemption saying why not");
   });
+
+  /* ---------- every door has a spoken order (rule:doors) ----------
+     docs/design/code-rules.md, "Every door has a spoken order": the key
+     check above, widened to the palette's rows (each add() in paletteRows'
+     source) and More's tiles (MORE_TILES: a tile's own function, else the
+     handler of the button it presses). A door is reached when a function
+     it calls, by name and not as a method, is one an order reaches one call
+     deep (vReach), or its toggle's halves are (VOICE_SAME). A dropdown's or
+     a checkbox's rows (fromSelect, chk) are reached when an order, or a
+     function it calls, names the same element.
+     DOORS_MISSING is today's misses, by name: a new door without an order
+     fails, and one that gains its order is taken off the list (slice 2 of
+     the redesign's step 5 emptied it). DOORS_EXEMPT is a door voice cannot
+     open, each with why. Read from the source, never from paletteRows()'s
+     rows, so the count is the page's and not the fixture's state. The
+     names are prefixed dr: this suite runs in the page's scope, where
+     vText, dm and el are the page's own. */
+  console.log("-- voice: every door (palette row, More tile) has a spoken order --");
+  var DOORS_EXEMPT = {
+    "tile: #bVoice (Voice)": "the microphone itself, as key m: it cannot be opened by speaking into it",
+    "palette: voice · ": "the same switch: 'stop listening' is an order, starting is not",
+  };
+  var DOORS_MISSING = {
+    // emptied by slice 2 of the redesign's step 5 (2026-11-20): each of its
+    // eleven doors has its order now. Keep it empty: a door added comes with one
+  };
+
+  // a door's toggle where the orders call the halves (VOICE_SAME's, for doors)
+  var DOOR_SAME = { fdoorToggle: ["fdoorOpen", "fdoorClose"], pinToggle: ["pinSaid"], clsToggle: ["clsLock", "clsUnlockAsk"] };
+  // a door that calls nothing by name, and the order's function doing the same
+  var DOOR_BY = {
+    "palette: search · jump to the search box": "voiceGo",          // 'edit search': voiceGo("#q"), the same box
+    "palette: entry · press a button in this entry · ": "varPressSaid",  // 'press {*}': the button by its label
+  };
+  var DR_SKIP = { $: 1, sfx: 1, refresh: 1, confirmDiscard: 1, inDeck: 1, buzz: 1, esc: 1,
+                  function: 1, if: 1, for: 1, while: 1, return: 1, switch: 1, catch: 1 };
+  var drText = [];
+  VCMDS.forEach(function (c) {
+    if (!c.fn) return;
+    drText.push(String(c.fn));
+    (String(c.fn).match(/[A-Za-z_$][\w$]*/g) || []).forEach(function (n) {
+      var f; try { f = eval(n); } catch (err) { f = null; }
+      if (typeof f === "function") drText.push(String(f));
+    });
+  });
+  drText = drText.join("\n");
+  // the functions a run calls by name: not a method (.focus()), not a helper
+  var drCalls = function (src) {
+    var out = [], re = /([A-Za-z_$][\w$]*)\s*\(/g, m;
+    while ((m = re.exec(src))) {
+      var pre = src.charAt(m.index - 1);
+      if (pre === "." || DR_SKIP[m[1]] || /^[A-Z]/.test(m[1])) continue;
+      out.push(m[1]);
+    }
+    return out;
+  };
+  // a named function handed over whole (add(..., openStats)) is the call
+  var drRun = function (src) {
+    src = src.trim();
+    return /^[A-Za-z_$][\w$]*$/.test(src) ? [src] : drCalls(src);
+  };
+  // a row that runs an order by its say (vDo, chat-rebuild 5b) is that order, if the table has it
+  var drSays = function (src) {
+    var m = /\bvDo\("([^"]+)"\)/.exec(src || "");
+    return !!m && VCMDS.some(function (c) { return c.say === m[1] && c.fn; });
+  };
+  var drReached = function (calls) {
+    return calls.some(function (n) {
+      return vReach.has(n) || (VOICE_SAME[n] || DOOR_SAME[n] || []).some(function (h) { return vReach.has(h); });
+    });
+  };
+  // a call's top-level arguments, read from source: strings, templates and
+  // brackets skipped, so a comma inside them does not split
+  var drArgs = function (s, i) {
+    var args = [], depth = 0, cur = "", q = null;
+    for (; i < s.length; i++) {
+      var ch = s.charAt(i);
+      if (q) {
+        cur += ch;
+        if (ch === "\\") { cur += s.charAt(++i); continue; }
+        if (ch === q) q = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") { q = ch; cur += ch; continue; }
+      if (ch === "(" || ch === "[" || ch === "{") depth++;
+      if (ch === ")" || ch === "]" || ch === "}") {
+        if (depth === 0) { args.push(cur); return args; }
+        depth--;
+      }
+      if (ch === "," && depth === 0) { args.push(cur); cur = ""; continue; }
+      cur += ch;
+    }
+    return args;
+  };
+  // a door's name: the first literal of its label
+  var drLit = function (s) {
+    var m = /"([^"]*)"|'([^']*)'|`([^`$]*)/.exec(s);
+    return m ? (m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]) : s.trim().slice(0, 50);
+  };
+  var drAll = [], drSeen = {};
+  var drAdd = function (name, hit) {
+    var k = name; for (var j = 2; drSeen[k]; j++) k = name + " #" + j;
+    drSeen[k] = 1; drAll.push([k, hit || (!!DOOR_BY[k] && vReach.has(DOOR_BY[k]))]);
+  };
+  var drSrc = String(paletteRows), drRe = /(add|fromSelect|chk)\(/g, drM;
+  while ((drM = drRe.exec(drSrc))) {
+    if (/[\w$.]/.test(drSrc.charAt(drM.index - 1))) continue;
+    var drA = drArgs(drSrc, drM.index + drM[0].length);
+    if (drM[1] === "add") {
+      // the helpers' own add(): their rows are the call sites below
+      if (/^\s*(group|label)\b/.test(drA[0] || "")) continue;
+      drAdd("palette: " + drLit(drA[0]), drReached(drRun(drA[2] || "")) || drSays(drA[2]));
+    } else {
+      // fromSelect("#fSort", "sort"), chk("#fCase", "search · match case")
+      drAdd("palette: " + drLit(drA[1]) + (drM[1] === "fromSelect" ? " · (each option of " + drLit(drA[0]) + ")" : ""),
+            drText.indexOf('"' + drLit(drA[0]) + '"') >= 0);
+    }
+  }
+  MORE_TILES.forEach(function (t) {
+    var b = $(t[0]), fn = t[3] || (b && (b.onclick || (b._on.click || [])[0]));
+    var lab = typeof t[2] === "function" ? String(t[2]).replace(/^.*\? "([^"]*)".*$/, "$1") : t[2];
+    var named = fn && fn.name && (function () { try { return eval(fn.name) === fn; } catch (err) { return false; } })();
+    drAdd("tile: " + t[0] + " (" + lab + ")", drReached(!fn ? [] : named ? [fn.name] : drCalls(String(fn))));
+  });
+  var drMiss = drAll.filter(function (d) { return !d[1] && !DOORS_EXEMPT[d[0]]; }).map(function (d) { return d[0]; });
+  var drNew = drMiss.filter(function (n) { return !DOORS_MISSING[n]; });
+  ok(!drNew.length, drAll.length + " doors (" + drAll.filter(function (d) { return /^palette/.test(d[0]); }).length +
+     " palette rows, " + MORE_TILES.length + " tiles): a door added has a spoken order in VCMDS, or a DOORS_EXEMPT line saying why voice cannot" +
+     (drNew.length ? " — missing: " + drNew.join(" | ") : ""));
+  var drGone = Object.keys(DOORS_MISSING).filter(function (n) { return drMiss.indexOf(n) < 0; });
+  ok(!drGone.length, "every DOORS_MISSING line is still a door without an order (" + Object.keys(DOORS_MISSING).length + " pinned)" +
+     (drGone.length ? " — take off: " + drGone.join(" | ") : ""));
+  var drExGone = Object.keys(DOORS_EXEMPT).filter(function (n) { return !drAll.some(function (d) { return d[0] === n && !d[1]; }); });
+  ok(!drExGone.length, "every DOORS_EXEMPT line names a door without an order" + (drExGone.length ? " — take off: " + drExGone.join(" | ") : ""));
+  var drByGone = Object.keys(DOOR_BY).filter(function (n) { return !drSeen[n] || !vReach.has(DOOR_BY[n]); });
+  ok(!drByGone.length, "every DOOR_BY line names a door and an order's function" + (drByGone.length ? " — take off: " + drByGone.join(" | ") : ""));
 
   var vSeen = new Map(), vDup = [];
   VPHRASES.forEach(function (p) {
@@ -12708,6 +15895,58 @@ var sayQ = say;
   eq(sc.tx - tx0, 60, "a drag pans the chart");
   eq(sc.sel, pickI, "and leaves the selection alone");
 
+  console.log("-- the chart's gestures, pinned: wheel, pinch, a third finger, pan, tap, dblclick, Fit, + and - --");
+  (function () {
+    var cv = $("#scanvas");
+    var P = function (t, id, x, y) { return dispatch(cv, t, { pointerId: id, clientX: x, clientY: y }); };
+    var cam = function () { return [sc.scale, sc.tx, sc.ty]; };
+    var far = -20000;
+    sc.scale = 3; sc.tx = 120; sc.ty = 80; sc.fly = null;
+    ok(starHit(far, far) < 0 && starHit(far + 400, far) < 0, "the far points are on no star");
+    var got = [];
+    var wh = dispatch(cv, "wheel", { deltaY: -90, clientX: 300, clientY: 200 });
+    ok(wh.defaultPrevented, "the wheel is the chart's, not the page's");
+    got = got.concat(cam());
+    P("pointerdown", 11, far, far); P("pointerdown", 12, far + 200, far);
+    P("pointermove", 12, far + 300, far); got = got.concat(cam());
+    P("pointermove", 11, far - 20, far + 20); got = got.concat(cam());
+    P("pointerdown", 13, far + 400, far + 50);
+    P("pointermove", 13, far + 430, far + 60); got = got.concat(cam());
+    P("pointermove", 12, far + 320, far + 10); got = got.concat(cam());
+    P("pointerup", 13, far + 430, far + 60); P("pointerup", 12, far + 320, far + 10); P("pointerup", 11, far - 20, far + 20);
+    got = got.concat(cam());
+    // a pan: only once past the slop
+    eq(sc.sel, pickI, "a third finger's lift is no tap: the selection is untouched");
+    sc.scale = 3; sc.tx = 120; sc.ty = 80;
+    P("pointerdown", 31, far, far); P("pointermove", 31, far + 2, far + 1); got = got.concat(cam());
+    P("pointermove", 31, far + 37, far - 21); got = got.concat(cam());
+    P("pointerup", 31, far + 37, far - 21);
+    eq(sc.sel, pickI, "a pan selects nothing");
+    // a tap on a star selects it (under the slop)
+    var j = 3, tx = starX(j), ty = starY(j), under = starHit(tx + 2, ty - 3);
+    P("pointerdown", 41, tx, ty); P("pointerup", 41, tx + 2, ty - 3);
+    eq(sc.sel, under, "a press that moved under the slop is a tap on the star under it");
+    P("pointermove", 42, tx, ty);
+    eq(sc.hover, starHit(tx, ty), "a pointer over a star is its hover");
+    dispatch(cv, "pointerleave", {});
+    eq(sc.hover, -1, "and leaving the canvas clears it");
+    var realOpen = starOpen, opened = [];
+    starOpen = function (i) { opened.push(i); };
+    dispatch(cv, "dblclick", { clientX: tx, clientY: ty });
+    dispatch(cv, "dblclick", { clientX: far, clientY: far });
+    starOpen = realOpen;
+    ok(opened[0] === starHit(tx, ty) && opened[1] === sc.sel, "a double click opens the star under it, else the selected one");
+    var c0 = cam(); starFit(); var fitWant = cam();
+    sc.scale = c0[0]; sc.tx = c0[1]; sc.ty = c0[2];
+    click($("#sfit"));
+    pinNear(cam(), fitWant, "Fit frames what starFit frames");
+    sc.scale = 3; sc.tx = 120; sc.ty = 80;
+    click($("#szin")); got = got.concat(cam());
+    click($("#szout")); click($("#szout")); got = got.concat(cam());
+    pinNear(got, STAR_PIN, "the chart's camera after the sequence is as recorded");
+    starSelect(pickI);
+  })();
+
   // a search by meaning: the query's vector sits in topic 4
   EMBQ = function () { return b64s(starVec(4)); };
   $("#sq").value = "whatever topic four is about";
@@ -12763,6 +16002,9 @@ var sayQ = say;
   ok(sc.lay === layWas, "the chart is kept, not laid out again");
   eq(sc.lay.ids.length, 46, "the new entry is a star");
   eq(sc.lay.placed, 1, "placed by its neighbours, and counted as such");
+  ok(sc.lay.loose && Array.from(sc.lay.loose).indexOf(newE.id) >= 0 &&
+     Array.from(sMap.get("lay").loose || []).indexOf(newE.id) >= 0,
+     "and kept as loose: a warm layout lets it move");
   var ni = sc.lay.ids.indexOf(newE.id);
   var d2 = function (g) {
     var dx = sc.lay.x[ni] - cen[g][0], dy = sc.lay.y[ni] - cen[g][1];
@@ -12783,6 +16025,51 @@ var sayQ = say;
   await chartDone();
   eq(sc.lay.placed, 0, "from scratch, with nothing placed by neighbours");
   closeOv();
+
+  // a warm layout (slice 6): a kept chart a catch-up gives up on (past
+  // STAR_REDO new) is laid out again from its places - every star it had
+  // stays exactly where it was, the new ones are laid among their topic
+  var full = sc.lay, nKeep = 30, wIds = Array.from(full.ids);
+  var keepLay = { model: sv.model, ids: full.ids.slice(0, nKeep), x: full.x.slice(0, nKeep), y: full.y.slice(0, nKeep),
+                  cl: full.cl.slice(0, nKeep), labels: full.labels, placed: 0, at: 1 };
+  var wFree = starWarm(keepLay, wIds);
+  ok(wFree && wFree.free.length === wIds.length && wFree.free[0] === 0 && wFree.free[nKeep] === 1 && isNaN(wFree.x[nKeep]),
+     "starWarm: the kept places, NaN and free for a star the chart lacks");
+  eq(starWarm({ ids: full.ids.slice(0, 20), x: full.x, y: full.y }, wIds), null,
+     "under half of today's stars kept: no warm start, a cold layout");
+  sMap.set("lay", keepLay);
+  sc.lay = null;
+  sv.at = 0;
+  await openStars();
+  ok(sc.job, "a kept chart past its catch-up is laid out again");
+  await chartDone();
+  var wMoved = 0;
+  for (var i = 0; i < nKeep; i++) {
+    var wi = sc.lay.ids.indexOf(keepLay.ids[i]);
+    wMoved = Math.max(wMoved, Math.abs(sc.lay.x[wi] - keepLay.x[i]), Math.abs(sc.lay.y[wi] - keepLay.y[i]));
+  }
+  ok(sc.lay.ids.length === wIds.length && wMoved === 0,
+     "warm: every kept star exactly where it was (" + wMoved + " off), all " + wIds.length + " charted");
+  var wCen = {};
+  for (var i = 0; i < nKeep; i++) {
+    var wc = wCen[topic[keepLay.ids[i]]] = wCen[topic[keepLay.ids[i]]] || [0, 0, 0];
+    wc[0] += keepLay.x[i]; wc[1] += keepLay.y[i]; wc[2]++;
+  }
+  var wOwn = 0, wNew = 0;
+  for (var i = 0; i < sc.lay.ids.length; i++) {
+    var wid = sc.lay.ids[i];
+    if (Array.prototype.indexOf.call(keepLay.ids, wid) >= 0 || !wCen[topic[wid]]) continue;
+    wNew++;
+    var wBest = -1, wBd = Infinity;
+    for (var g in wCen) {
+      var wcc = wCen[g], wdd = Math.hypot(sc.lay.x[i] - wcc[0] / wcc[2], sc.lay.y[i] - wcc[1] / wcc[2]);
+      if (wdd < wBd) { wBd = wdd; wBest = Number(g); }
+    }
+    if (wBest === topic[wid]) wOwn++;
+  }
+  ok(wNew >= 10 && wOwn >= wNew * 0.8, "and the new ones among their own topic (" + wOwn + " of " + wNew + ")");
+  eq(sc.lay.placed, 0, "laid out, so nothing counted as placed by neighbours");
+  closeOv();
   ok(!sc.open && !sc.raf, "closing stops the chart");
 
   // an entry whose meaning changed is placed again, and counted
@@ -12801,6 +16088,103 @@ var sayQ = say;
   ok([0, 1, 2, 3, 4, 5, 7, 8].every(function (g) { return dm(6) < dm(g); }),
      "which is among the topic it is about now");
   closeOv();
+
+  // in depth (star-chart-3d.md, slices 1 and 2): no WebGL2 here, so the
+  // chart is flat and the chip is not offered; the shared layout and lay3,
+  // the kept chart in depth, on the same journal
+  eq(star3Mode(), "2d", "with no WebGL2 the chart is flat by default");
+  await openStars();
+  ok($("#sdim").hidden && !sc.v3, "and the 2D / 3D chip is not offered");
+  closeOv();
+  (0, eval)(STARS3_SRC);
+  var S3L = globalThis.lcarsStars3;
+  ok(S3L && typeof S3L.starLayout3 === "function" && typeof S3L.starView3 === "function",
+     "stars3.js defines lcarsStars3, with the layout and the view");
+  var s3ids = sc.lay.ids, s3n = s3ids.length, s3d = sv.vec.get(s3ids[0]).length, s3X = new Float32Array(s3n * s3d);
+  for (var i = 0; i < s3n; i++) s3X.set(sv.vec.get(s3ids[i]), i * s3d);
+  var s3job = S3L.starLayout3(s3n, s3d, s3X, function () { return false; }, function () {}), s3r;
+  while (!(s3r = s3job.next()).done) {}
+  var s3pos = S3L.starBall3(s3r.value.x, s3r.value.y, s3r.value.z), s3far = 0;
+  for (var i = 0; i < s3n; i++) s3far = Math.max(s3far, Math.hypot(s3pos[i * 3], s3pos[i * 3 + 1], s3pos[i * 3 + 2]));
+  ok(s3far > 0.5 && s3far <= 1.21, "starLayout3 into the unit ball (" + s3far.toFixed(2) + " at most)");
+  var s3jobF = star3Finish(S3L, s3ids, s3r.value, function () { return false; }), s3f;
+  while (!(s3f = s3jobF.next()).done) {}
+  var L3 = s3f.value;
+  ok(L3.z && L3.z.length === s3n && L3.labels.length && L3.labels.every(function (l) { return typeof l.z === "number"; }),
+     "starFinish takes a z: constellations clustered and named in space");
+  // the topics stay apart in three coordinates: each star nearer its own topic's middle
+  var cen3 = {};
+  for (var i = 0; i < s3n; i++) {
+    var c3 = cen3[topic[s3ids[i]]] = cen3[topic[s3ids[i]]] || [0, 0, 0, 0];
+    c3[0] += L3.x[i]; c3[1] += L3.y[i]; c3[2] += L3.z[i]; c3[3]++;
+  }
+  var own3 = 0;
+  for (var i = 0; i < s3n; i++) {
+    var best3 = -1, bd3 = Infinity;
+    for (var g in cen3) {
+      var cc = cen3[g], dd = Math.hypot(L3.x[i] - cc[0] / cc[3], L3.y[i] - cc[1] / cc[3], L3.z[i] - cc[2] / cc[3]);
+      if (dd < bd3) { bd3 = dd; best3 = Number(g); }
+    }
+    if (best3 === topic[s3ids[i]]) own3++;
+  }
+  ok(own3 >= s3n * 0.8, "in depth the topics stay apart (" + own3 + " of " + s3n + " nearest their own)");
+  var flatWas = sMap.get("lay");
+  sc.lay = L3;
+  starKeep();
+  var k3 = sMap.get("lay3");
+  ok(k3 && k3.q instanceof Int16Array && k3.q.length === s3n * 3 && k3.model === sv.model && k3.v === 1,
+     "a chart in depth is kept as lay3: int16, n*3, the model's");
+  ok(sMap.get("lay") === flatWas, "and the flat chart's own record is left alone");
+  ok(k3.labels.every(function (l) { return Math.abs(l.x) <= 1.3 && Math.abs(l.z) <= 1.3; }),
+     "its constellations' places in the same unit ball");
+  var back3 = star3FromKept(k3), err3 = 0;
+  for (var i = 0; i < s3n; i++) err3 = Math.max(err3, Math.abs(back3.z[i] - L3.z[i]), Math.abs(back3.x[i] - L3.x[i]));
+  ok(err3 < 0.01 && Math.abs(back3.labels[0].z - L3.labels[0].z) < 1e-3,
+     "read back as it was written (" + err3.toFixed(4) + " at most off)");
+  // a star new since is placed in three coordinates too
+  var s3add = back3.ids.length;
+  back3.ids = back3.ids.slice(0, s3add - 1);
+  back3.x = back3.x.slice(0, s3add - 1); back3.y = back3.y.slice(0, s3add - 1); back3.z = back3.z.slice(0, s3add - 1);
+  back3.cl = back3.cl.slice(0, s3add - 1);
+  ok(starCatchUp(back3) && back3.z.length === s3add && back3.placed === 1 && back3.z[s3add - 1] !== 0,
+     "a star the kept chart in depth lacks is placed by its neighbours, z and all");
+  // warm in depth (slice 6): the kept places of the first 30, the rest new
+  var w3 = { x: new Float32Array(s3n).fill(NaN), y: new Float32Array(s3n).fill(NaN), z: new Float32Array(s3n).fill(NaN), free: new Uint8Array(s3n) };
+  for (var i = 0; i < s3n; i++) {
+    if (i < 30) { w3.x[i] = L3.x[i]; w3.y[i] = L3.y[i]; w3.z[i] = L3.z[i]; } else w3.free[i] = 1;
+  }
+  var w3job = S3L.starLayout3(s3n, s3d, s3X, function () { return false; }, function () {}, w3), w3r;
+  while (!(w3r = w3job.next()).done) {}
+  var w3jobF = star3Finish(S3L, s3ids, w3r.value, function () { return false; }, w3), w3f;
+  while (!(w3f = w3jobF.next()).done) {}
+  var w3off = 0, w3far = 0;
+  for (var i = 0; i < s3n; i++) {
+    if (i < 30) w3off = Math.max(w3off, Math.abs(w3f.value.x[i] - L3.x[i]), Math.abs(w3f.value.y[i] - L3.y[i]), Math.abs(w3f.value.z[i] - L3.z[i]));
+    else w3far = Math.max(w3far, Math.hypot(w3f.value.x[i], w3f.value.y[i], w3f.value.z[i]));
+  }
+  ok(w3off === 0 && w3far > 0 && w3far < STAR3_SPAN * 1.6,
+     "warm in depth: the kept stars exactly where they were, the new in the same ball (" + w3far.toFixed(1) + " out at most)");
+  // one laid out on the deck (slice 5): its places, no constellations (the
+  // deck does not name them); named here, a slice at a time, and kept named
+  // with the places it came with
+  sc.lay = null;
+  var deckLay = { v: 1, scope: k3.scope, model: k3.model, ids: Int32Array.from(k3.ids), q: k3.q.slice(), placed: 0, at: 1 };
+  sMap.set("lay3", deckLay);
+  star3Name(deckLay);
+  for (var g3 = 0; sc.job && g3 < 100000; g3++) {
+    var r3 = sc.job.next();
+    if (r3.done) { sc.job = null; starLaid(r3.value, true); }
+  }
+  var named3 = sMap.get("lay3");
+  ok(!sc.job && named3 !== deckLay && named3.cl && named3.cl.length === s3n && named3.labels.length > 0 &&
+     named3.labels.every(function (l) { return typeof l.z === "number"; }),
+     "a lay3 the deck laid out is named here and kept named (" + (named3.labels || []).length + " constellations)");
+  var same3 = 0;
+  for (var i = 0; i < s3n * 3; i++) same3 = Math.max(same3, Math.abs(named3.q[i] - deckLay.q[i]));
+  ok(same3 <= 1, "with the deck's places, not laid out again (" + same3 + " off at most)");
+  sc.lay = null;
+  eq(vMatch(vWords("chart in three d"), 0).cmd.say, "chart in three d", "\u201cchart in three d\u201d is an order");
+  eq(vMatch(vWords("flat chart"), 0).cmd.say, "flat chart", "\u201cflat chart\u201d is one");
 
   // constellations are named by what entries say, not how they were filed
   var sw = starWords({ kind: "bike_ride", title: "Evening",
@@ -12824,12 +16208,12 @@ var sayQ = say;
 
   console.log("-- plot a course: the trip as text, its times, its orders --");
   var ct = crsParse("**x**\n\n```json trip\n" + JSON.stringify({ v: 1, depart: "2026-10-12T08:00",
-    points: [{ name: "A", lat: 45, lon: 25 }, { name: "B", lat: "45.1", lon: 25.1, stay: "30" }, { q: "Omu Peak" }],
+    points: [{ name: "A", lat: 45, lon: 5 }, { name: "B", lat: "45.1", lon: 5.1, stay: "30" }, { q: "Highcrest Peak" }],
     legs: [{ mode: "foot_hiking" }, { mode: "nonsense" }, { mode: "car_fast" }] }) + "\n```\n");
   ok(ct && ct.points.length === 3, "a fenced trip parses");
   eq(ct.points[1].lat, 45.1, "coordinates are numbers");
   eq(ct.points[1].stay, 30, "and so is a stay");
-  eq(ct.points[2].q, "Omu Peak", "a point by name only waits to be looked up");
+  eq(ct.points[2].q, "Highcrest Peak", "a point by name only waits to be looked up");
   eq(ct.legs.length, 2, "one leg fewer than points, whatever was written");
   eq(ct.legs[1].mode, "car_fast", "an unknown mode is driving");
   ok(crsParse('{"points":[]}') !== null, "the bare object (the navigator's way) parses too");
@@ -12840,8 +16224,8 @@ var sayQ = say;
   eq(crsHm(tm[1].leave), "09:30", "a stop its stay");
   eq(crsHm(tm[2].arrive), "10:00", "and the next leg starts after it");
   eq(crsTimes(ct, [{ dur: 3600 }])[2].arrive, null, "a leg not routed yet leaves what follows unknown");
-  var lv = crsParse(JSON.stringify({ depart: "2026-10-12T08:00", points: [{ name: "A", lat: 45, lon: 25 },
-    { name: "Hut", lat: 45.1, lon: 25.1, stay: 30, leave: "2026-10-13T07:00" }, { name: "Top", lat: 45.2, lon: 25.2 }],
+  var lv = crsParse(JSON.stringify({ depart: "2026-10-12T08:00", points: [{ name: "A", lat: 45, lon: 5 },
+    { name: "Hut", lat: 45.1, lon: 5.1, stay: 30, leave: "2026-10-13T07:00" }, { name: "Top", lat: 45.2, lon: 5.2 }],
     legs: [{ mode: "foot_hiking" }, { mode: "foot_hiking" }] }));
   eq(lv.points[1].leave, "2026-10-13T07:00", "a stop keeps its own leave time");
   var lt = crsTimes(lv, [{ dur: 3 * 3600 }, { dur: 3600 }]);
@@ -12872,9 +16256,9 @@ var sayQ = say;
   console.log("-- a part of the course: the hike alone, its own numbers, and back --");
   // drive to the trailhead, walk to the hut, hike to the peak, hike down, drive home
   var ft = crsParse(JSON.stringify({ depart: "2026-10-12T08:00", points: [
-    { name: "Home", lat: 44.45, lon: 26.05 }, { name: "Busteni", lat: 45.41, lon: 25.53 },
-    { name: "Hut", lat: 45.42, lon: 25.5, stay: 30 }, { name: "Omu", lat: 45.445, lon: 25.457 },
-    { name: "Busteni", lat: 45.411, lon: 25.531 }, { name: "Home", lat: 44.451, lon: 26.051 }],
+    { name: "Home", lat: 44.45, lon: 6.05 }, { name: "Lowfield", lat: 45.41, lon: 5.53 },
+    { name: "Hut", lat: 45.42, lon: 5.5, stay: 30 }, { name: "Highcrest", lat: 45.445, lon: 5.457 },
+    { name: "Lowfield", lat: 45.411, lon: 5.531 }, { name: "Home", lat: 44.451, lon: 6.051 }],
     legs: [{ mode: "car_fast" }, { mode: "foot_fast" }, { mode: "foot_hiking" }, { mode: "foot_hiking" }, { mode: "car_fast_traffic" }] }));
   var fc = [{ len: 140000, dur: 7200 }, { len: 2000, dur: 1800, asc: 200, desc: 0 },
     { len: 5000, dur: 10800, asc: 1100, desc: 50 }, { len: 6000, dur: 9000, asc: 50, desc: 1250 }, { len: 141000, dur: 9000 }];
@@ -12901,29 +16285,34 @@ var sayQ = say;
   eq(vMatch(vWords("whole trip"), 0).cmd.say, "whole trip", "\"whole trip\" is the way back");
   eq(vMatch(vWords("show the whole course"), 0).cmd.say, "whole trip", "said either way");
   // on screen: the chips in the sheet's head, the map's numbers, and back
-  var fr = await api("/entries", { method: "POST", body: { kind: kindOf("trip"), title: "Omu day",
-    content: crsContent(ft, [], "Omu day"), start_date: "2026-10-12 05:00:00" } });
+  var fr = await api("/entries", { method: "POST", body: { kind: kindOf("trip"), title: "Highcrest day",
+    content: crsContent(ft, [], "Highcrest day"), start_date: "2026-10-12 05:00:00" } });
   insertRow(await api("/entries/" + fr.id));
   if (!hadRaf) globalThis.requestAnimationFrame = function (f) { return setTimeout(f, 16); };
   crsOpen(st.byId.get(fr.id));
   await settle(2);
   ok($("#crsSheet") && crs.id === fr.id, "the course opens");
+  // one mount (chat-rebuild.md 5.4, 1): the course sheet's dialog took the
+  // place of whatever was up, and its navigator is the one mount there is
+  ok(chatLive().length === 1 && chatFm() && chatFm().mode === "nav" && chatFm() === chatNav() && !chatFull(),
+     "one mount up: the course sheet's navigator, the focused one");
   crs.calc = fc.slice();
   crsPaintList();
   var fchips = $("#crsParts").querySelectorAll("[data-part]");
   ok(!$("#crsParts").hidden && fchips.length === 4, "the head offers the whole trip and its three parts");
   eq(fchips[0].getAttribute("aria-pressed"), "true", "the whole trip, to begin with");
   ok(/Drive 1–2/.test(fchips[1].textContent) && /On foot 2–5/.test(fchips[2].textContent), "each part named, with its stops");
-  ok(/^294 km · /.test($("#crsSum").textContent), "the head totals the whole trip: " + $("#crsSum").textContent);
+  var crsSumText = function () { return $("#crsSum").innerHTML.replace(/<\/span><span>/g, " · ").replace(/<[^>]+>/g, ""); };
+  ok(/^294 km · /.test(crsSumText()), "the head totals the whole trip: " + $("#crsSum").textContent);
   click(fchips[2]);
   ok(crsFocus() && crsFocus().a === 1 && crsFocus().b === 3, "a part's chip focuses it");
-  ok(/^On foot · 13 km · 6h · ↑1350 m · 10:00–16:30$/.test($("#crsSum").textContent),
+  ok(/^On foot · 13 km · 6h · ↑1350 m · 10:00–16:30$/.test(crsSumText()),
      "and the head is its numbers alone: " + $("#crsSum").textContent);
   eq($("#crsParts [aria-pressed=true]").dataset.part, "1-3", "its chip pressed");
   ok($("#crsList [data-pt='0']").className.indexOf("cout") >= 0 && $("#crsList [data-pt='2']").className.indexOf("cout") < 0,
      "the itinerary dims what is outside it");
   eq(crsLegIn(0) + "," + crsLegIn(2) + "," + crsPtIn(4) + "," + crsPtIn(5), "false,true,true,false", "the map draws the part alone");
-  crsInsert(2, { lat: 45.43, lng: 25.48 });
+  crsInsert(2, { lat: 45.43, lng: 5.48 });
   ok(crsFocus() && crsFocus().a === 1 && crsFocus().b === 4, "a stop put on its route widens the part: " + JSON.stringify(crs.focus) + " " + crs.t.legs.length);
   crsRemove(3);
   eq(crsFocus(), null, "and a stop taken away gives the whole course back");
@@ -12974,7 +16363,7 @@ var sayQ = say;
   ok(/#9cf/.test(mleg.getAttribute("style")), "in a drive's colour");
   ok(/plotting/.test(mleg.textContent) && mleg.textContent.indexOf(crsFmtKm(5000)) < 0,
      "and says it is plotting, not the hike's numbers, while the route loads: " + mleg.textContent.replace(/\s+/g, " "));
-  mland([{ geo: [[45.42, 25.5], [45.445, 25.457]], len: 9000, dur: 1200, by: "brouter" }]);
+  mland([{ geo: [[45.42, 5.5], [45.445, 5.457]], len: 9000, dur: 1200, by: "brouter" }]);
   await settle(4);
   eq(crs.calc[2] && crs.calc[2].len, 9000, "the route lands");
   mleg = $("#crsList select[data-leg='2']").parentNode;
@@ -13024,7 +16413,7 @@ var sayQ = say;
   ok(crs.calc[0] && crs.calc[0].len === 25000 && crs.calc[0].by === "saved" && !crs.calc[0].err,
      "a leg that cannot be routed now keeps what was saved for it");
   eq(crs.calc[1] && crs.calc[1].wx, "cloudy 15°", "and its weather");
-  ok(/^28 km · /.test($("#crsSum").textContent), "the head still totals it: " + $("#crsSum").textContent);
+  ok(/^28 km · /.test(crsSumText()), "the head still totals it: " + $("#crsSum").textContent);
   // the captain moves the departure: now the plan changed, and start_date
   // follows it; the numbers kept still go with it
   var ldep2 = new Date(ldep.getTime() + 36e5);
@@ -13092,20 +16481,20 @@ var sayQ = say;
   if (!hadRaf) delete globalThis.requestAnimationFrame;
   eq(crsPoiFind("fuel").map(function (c) { return c.id; }).join(), "fuel", "\"fuel\" is the fuel stations");
   eq(crsPoiFind("toilets nearby").map(function (c) { return c.id; }).join(), "toilets", "small words around it do not matter");
-  eq(crsPoiFind("omu peak").length, 0, "but a peak's own name is a place to find, not every peak");
+  eq(crsPoiFind("highcrest peak").length, 0, "but a peak's own name is a place to find, not every peak");
   eq(crsPoiFind("water and food").length, 0, "nor is a sentence");
   eq(crsPoiFind("food water").map(function (c) { return c.id; }).sort().join(), "food,water", "two kinds at once");
-  var pq = crsPoiQuery([CRS_POI[0]], { box: [45, 25, 45.1, 25.1] });
-  ok(/nwr\["amenity"="fuel"\]\(45\.0000,25\.0000,45\.1000,25\.1000\);/.test(pq), "Overpass is asked in the box in view");
-  ok(/\(around:400,45\.00000,25\.00000,45\.10000,25\.10000\)/.test(crsPoiQuery([CRS_POI[0]], { r: 400, line: [[45, 25], [45.1, 25.1]] })),
+  var pq = crsPoiQuery([CRS_POI[0]], { box: [45, 5, 45.1, 5.1] });
+  ok(/nwr\["amenity"="fuel"\]\(45\.0000,5\.0000,45\.1000,5\.1000\);/.test(pq), "Overpass is asked in the box in view");
+  ok(/\(around:400,45\.00000,5\.00000,45\.10000,5\.10000\)/.test(crsPoiQuery([CRS_POI[0]], { r: 400, line: [[45, 5], [45.1, 5.1]] })),
      "or along the route's line");
   ok(CRS_POI.every(function (c) { return c.test({}) === false && c.sel.length && c.stay >= 0; }), "every kind of place has a query, a test and a stay");
   eq(vMatch(vWords("places fuel"), 0).cmd.say, "places {*}", "\"places …\" turns a kind on");
   eq(vMatch(vWords("places along the course"), 0).cmd.say, "places along the course", "and along the course is its own order");
   eq(crsPolyline([[38.5, -120.2], [40.7, -120.95], [43.252, -126.453]]), "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
      "the route picture's path is Google's polyline, as its own example encodes");
-  var splitGeo = [[45, 25], [45.01, 25], [45.02, 25], [45.03, 25], [45.04, 25]];
-  eq(crsSplit(splitGeo, [null, [45.02, 25], null], [{ lat: 45, lon: 25 }, { lat: 45.02, lon: 25 }, { lat: 45.04, lon: 25 }]).join(),
+  var splitGeo = [[45, 5], [45.01, 5], [45.02, 5], [45.03, 5], [45.04, 5]];
+  eq(crsSplit(splitGeo, [null, [45.02, 5], null], [{ lat: 45, lon: 5 }, { lat: 45.02, lon: 5 }, { lat: 45.04, lon: 5 }]).join(),
      "0,2,4", "one route with a waypoint is cut back into its two legs where the waypoint fell");
   var wn = { at: new Date(Date.UTC(2026, 9, 10, 18, 0)), sun: { rise: Date.UTC(2026, 9, 10, 4, 30) / 1000, set: Date.UTC(2026, 9, 10, 15, 40) / 1000 },
              h: { frz: 2000, uv: 7, snow: 0.2 }, ele: 2400 };
@@ -13113,9 +16502,9 @@ var sayQ = say;
   ok(/after dark/.test(notes) && /freezing level 2000 m/.test(notes) && /UV 7/.test(notes) && /snow 20 cm/.test(notes),
      "an arrival knows the dark, the freezing level, the UV and the snow (" + notes + ")");
   eq(crsFold("Județul Brașov"), "brasov", "a warning's region and a point's are compared without their accents or the word county");
-  var rs = crsRecStats([[45, 25, 0], [45.001, 25, 60], [45.001, 25, 600]]);
+  var rs = crsRecStats([[45, 5, 0], [45.001, 5, 60], [45.001, 5, 600]]);
   ok(rs.km > 0.1 && rs.km < 0.12 && rs.mins === 10 && rs.moving === 1, "a track's distance, its time and the minutes it moved");
-  ok(/<trkpt lat="45" lon="25"><ele>800<\/ele><time>1970-01-01T00:00:00\.000Z<\/time><\/trkpt>/.test(crsRecGpx([[45, 25, 0, 800]], "t")),
+  ok(/<trkpt lat="45" lon="5"><ele>800<\/ele><time>1970-01-01T00:00:00\.000Z<\/time><\/trkpt>/.test(crsRecGpx([[45, 5, 0, 800]], "t")),
      "and its GPX");
   eq(vMatch(vWords("stop recording"), 0).cmd.say, "start recording", "\"stop recording\" is still the memo's");
   eq(vMatch(vWords("stop the track"), 0).cmd.say, "stop the track", "the track stops by its own words");
@@ -13155,11 +16544,11 @@ var sayQ = say;
   eq(TEST.fetches.length, fetchedB4, "from the vectors already on the device");
 
   console.log("-- the navigator: a revision is a new entry, the old one soft-deleted --");
-  var navTrip = { v: 1, depart: "2026-10-12T08:00", points: [{ name: "Busteni", lat: 45.41, lon: 25.53, stay: 0 },
-    { name: "Omu", lat: 45.445, lon: 25.457, stay: 30 }], legs: [{ mode: "foot_hiking" }], notes: "boots",
+  var navTrip = { v: 1, depart: "2026-10-12T08:00", points: [{ name: "Lowfield", lat: 45.41, lon: 5.53, stay: 0 },
+    { name: "Highcrest", lat: 45.445, lon: 5.457, stay: 30 }], legs: [{ mode: "foot_hiking" }], notes: "boots",
     pic: { id: 7, path: "pics/course.jpg" } };
-  var navR = await api("/entries", { method: "POST", body: { kind: kindOf("trip"), title: "Omu hike",
-    content: crsContent(crsParse(JSON.stringify(navTrip)), [], "Omu hike"), start_date: "2026-10-12 05:00:00" } });
+  var navR = await api("/entries", { method: "POST", body: { kind: kindOf("trip"), title: "Highcrest hike",
+    content: crsContent(crsParse(JSON.stringify(navTrip)), [], "Highcrest hike"), start_date: "2026-10-12 05:00:00" } });
   insertRow(await api("/entries/" + navR.id));
   var navOld = navR.id, navSent = [], navAnswer = null, navFetch = fetch;
   fetch = function (url, o) {
@@ -13184,7 +16573,7 @@ var sayQ = say;
   await settle(4);
   eq(navSent.length, 1, "an order goes to the computer");
   eq(navSent[0].session_id, "", "in a conversation of its own");
-  has(navSent[0].message, "Busteni", "carrying the plan");
+  has(navSent[0].message, "Lowfield", "carrying the plan");
   has(navSent[0].message, "Each order is sent afresh", "and the brief");
   has(navSent[0].message, "Nothing said before", "saying it is the first order");
   has(navSent[0].message, "No recording", "and that there is no recording, plainly");
@@ -13196,27 +16585,27 @@ var sayQ = say;
   eq(crs.id, navOld, "a question changes nothing");
   ok(!st.byId.get(navOld).deleted, "and deletes nothing");
   var navAfter = crsParse(JSON.stringify(navTrip));
-  navAfter.points.splice(1, 0, { name: "Babele", lat: 45.405, lon: 25.464, stay: 45 });
+  navAfter.points.splice(1, 0, { name: "Saddle Hut", lat: 45.405, lon: 5.464, stay: 45 });
   delete navAfter.pic;
-  navAnswer = "Added lunch at Babele.\n\n```json trip\n" + JSON.stringify(navAfter) + "\n```";
+  navAnswer = "Added lunch at Saddle Hut.\n\n```json trip\n" + JSON.stringify(navAfter) + "\n```";
   var navGeo = geo.last;
-  geo.last = { coords: { latitude: 45.4123456, longitude: 25.5212345, accuracy: 12 }, timestamp: Date.now() - 5 * 60000 };
-  await navSay("add a lunch stop at Babele");
+  geo.last = { coords: { latitude: 45.4123456, longitude: 5.5212345, accuracy: 12 }, timestamp: Date.now() - 5 * 60000 };
+  await navSay("add a lunch stop at Saddle Hut");
   await settle(4);
   eq(navSent.length, 2, "the second order is sent");
   eq(navSent[1].session_id, "", "again in a fresh conversation, though the first one had a session");
   var navPast = navSent[1].message.indexOf("What was said before");
   ok(navPast > 0 && navSent[1].message.indexOf("Captain: how long is the climb?") > navPast &&
      navSent[1].message.indexOf("Navigator: It is about 3 hours up") > navPast, "carrying both sides of what was said before");
-  ok(navSent[1].message.split("add a lunch stop at Babele").length === 2, "the new order once, not among the earlier ones");
-  has(navSent[1].message, "45.41235, 25.52123 ±12 m, the device's fix from 5m ago", "where the device is, and how old the fix is");
+  ok(navSent[1].message.split("add a lunch stop at Saddle Hut").length === 2, "the new order once, not among the earlier ones");
+  has(navSent[1].message, "45.41235, 5.52123 ±12 m, the device's fix from 5m ago", "where the device is, and how old the fix is");
   geo.last = navGeo;
   var navNewId = crs.id, navNewRow = st.byId.get(navNewId);
   ok(navNewId !== navOld && navNewRow, "the revision is a new entry (#" + navNewId + ")");
   eq(navNewRow.kind, kindOf("trip"), "of the trip's kind");
-  eq(navNewRow.title, "Omu hike", "and its title");
+  eq(navNewRow.title, "Highcrest hike", "and its title");
   var navNewT = crsParse(navNewRow.content);
-  eq(navNewT.points.map(function (p) { return p.name; }).join(), "Busteni,Babele,Omu", "holding the new plan");
+  eq(navNewT.points.map(function (p) { return p.name; }).join(), "Lowfield,Saddle Hut,Highcrest", "holding the new plan");
   eq(navNewT.prev, navOld, "naming the plan it replaces");
   eq(navNewT.pic && navNewT.pic.path, "pics/course.jpg", "and keeping the trip's picture, which the navigator never saw");
   eq(st.byId.get(navOld).deleted, 1, "the old plan is soft-deleted");
@@ -13232,18 +16621,18 @@ var sayQ = say;
      "kept so in lcars.chats");
   navAfter.points[1].stay = 60;
   navAnswer = "Longer lunch.\n\n```json trip\n" + JSON.stringify(navAfter) + "\n```";
-  // a kept recording: an hour's walk from 08:00, a 20 minute stop at Babele
+  // a kept recording: an hour's walk from 08:00, a 20 minute stop at Saddle Hut
   var navT0 = Math.round(Date.parse("2026-10-12T08:00:00") / 1000), navPts = [];
-  for (var nk = 0; nk <= 40; nk++) navPts.push([45.41 - nk * 0.0001, 25.53 - nk * 0.0016, navT0 + nk * 60]);
-  for (var nk2 = 1; nk2 <= 20; nk2++) navPts.push([45.406, 25.466, navT0 + (40 + nk2) * 60]);
+  for (var nk = 0; nk <= 40; nk++) navPts.push([45.41 - nk * 0.0001, 5.53 - nk * 0.0016, navT0 + nk * 60]);
+  for (var nk2 = 1; nk2 <= 20; nk2++) navPts.push([45.406, 5.466, navT0 + (40 + nk2) * 60]);
   crs.t.tracks = [{ id: 99, path: "media/test-track.gpx", start: navT0, end: navT0 + 60 * 60, km: 5.1, mins: 60, moving: 40 }];
   crsTrackPts.set("media/test-track.gpx", navPts);
   await navSay("make lunch an hour");
   await settle(4);
-  has(navSent[2].message, "Navigator: Added lunch at Babele.", "the earlier answers too");
+  has(navSent[2].message, "Navigator: Added lunch at Saddle Hut.", "the earlier answers too");
   ok(navSent[2].message.indexOf("Navigator: Added lunch") < navSent[2].message.indexOf("[The course as the planner"),
      "before the plan");
-  ok(navSent[2].message.indexOf('"points":[{"name":"Busteni"') === navSent[2].message.lastIndexOf('"points":[{"name":"Busteni"'),
+  ok(navSent[2].message.indexOf('"points":[{"name":"Lowfield"') === navSent[2].message.lastIndexOf('"points":[{"name":"Lowfield"'),
      "an earlier answer's plan folded to a line, not sent again");
   var navRecAt = navSent[2].message.indexOf("The captain's recording");
   ok(navRecAt > 0, "the recording, when there is one");
@@ -13260,7 +16649,7 @@ var sayQ = say;
   has(crsNavPast(Array.from({ length: 40 }, function (_, i) { return { role: "user", text: "x".repeat(2000) + i }; })), "earlier messages left out",
       "and says so");
   eq(navSent[2].session_id, "", "a revision of a revision starts afresh too");
-  has(navSent[2].message, "Babele", "from the plan before it");
+  has(navSent[2].message, "Saddle Hut", "from the plan before it");
   eq(st.byId.get(navNewId).deleted, 1, "which is soft-deleted in turn");
   eq(crsParse(st.byId.get(crs.id).content).prev, navNewId, "and named by the new one");
   // told not to, the agent writes the entry in place: the same revision, the old content put back
@@ -13288,14 +16677,11 @@ var sayQ = say;
   crsTrackPts.delete("media/test-track.gpx");
   crs.id = navWas.id; crs.t = navWas.t; crs.calc = navWas.calc; crs.warn = navWas.warn; crs.saved = navWas.saved;
   chat = navWas.chat;
-  // lcars.nav (0.159 and before) is taken into the threads once
+  // lcars.nav (0.159 and before) is no longer taken in (its import went 2026-11)
   var lsChats2 = localStorage.getItem("lcars.chats"), lsNav = localStorage.getItem("lcars.nav");
   lsSet("lcars.chats", { seq: 1, model: "sonnet", list: [] });
   lsSet("lcars.nav", { "4242": { msgs: [{ role: "user", text: "old order" }] } });
-  var navMig = chatsLoad();
-  ok(navMig.list.some(function (t) { return t.id === "nav-4242" && t.nav === 4242 && t.msgs[0].text === "old order"; }),
-     "a course's navigator messages from before become its thread");
-  ok(navMig.navIn, "once");
+  ok(!chatsRead().list.some(function (t) { return t.id === "nav-4242"; }), "an old lcars.nav makes no thread");
   localStorage.setItem("lcars.chats", lsChats2);
   if (lsNav) localStorage.setItem("lcars.nav", lsNav); else localStorage.removeItem("lcars.nav");
   clearTimeout(crs.saveT); crs.saveT = 0;
@@ -13303,6 +16689,48 @@ var sayQ = say;
   await settle(2);
   fetch = navFetch;
   if (!hadRaf) delete globalThis.requestAnimationFrame;
+
+  /* ---------- the chart in time (docs/design/star-chart-time.md) ----------
+     The warped clock as pure functions: monotone, its inverse, the floor;
+     the readout's text; the keys' help and the spoken orders. The chart
+     itself in time is test/stars3d.py's (Chromium, WebGL). */
+  console.log("-- the chart in time --");
+  (function () {
+    var D = starDayN("2024-02-01");
+    // a sparse year, then a busy week
+    var days = [D, D + 40, D + 200];
+    for (var i = 0; i < 70; i++) days.push(D + 400 + (i % 7));
+    var w = starWarp(days, D + 420);
+    eq(w.d0, D, "the clock starts on the first entry's day");
+    eq(w.d1, D + 420, "and ends on the last day asked for (today)");
+    ok(Math.abs(w.floor - days.length / 421 / 3) < 1e-9, "FLOOR is a third of the average day's entries");
+    var mono = true;
+    for (var k = 0; k < w.len; k++) if (!(w.cum[k + 1] - w.cum[k] >= w.floor - 1e-9)) mono = false;
+    ok(mono, "the table rises by at least FLOOR every day: a quiet day still passes");
+    ok(Math.abs(w.cum[401] - w.cum[400] - (w.floor + 10)) < 1e-9, "a busy day gets FLOOR plus its entries");
+    eq(starWarpDay(w, 0), D, "the clock's start is the first day");
+    eq(starWarpDay(w, STAR_T_PLAY), D + 420, "and its end the last");
+    var inv = true, last = -1;
+    for (var d = D; d <= D + 420; d += 7) {
+      var a = starWarpAt(w, d), e = starWarpEnd(w, d);
+      if (starWarpDay(w, a + 1e-9) !== d || starWarpDay(w, e) !== d || !(a > last)) inv = false;
+      last = a;
+    }
+    ok(inv, "starWarpDay is starWarpAt's inverse, a day's start and end both on it, and the starts increase");
+    ok(starWarpAt(w, D + 400) / STAR_T_PLAY < 0.5, "the busy week does not wait for the play's last seconds (" +
+       (starWarpAt(w, D + 400) / STAR_T_PLAY).toFixed(2) + ")");
+    eq(starUpper(Float32Array.of(1, 2, 2, 3), 2), 3, "starUpper: the first index over the value");
+    eq(starTimeText(starDayN("2024-02-06"), 1493).join("|"), "6 Feb 2024|1,493 stars", "the readout's two facts");
+    eq(starTimeText(starDayN("2026-11-02"), 1).join("|"), "2 Nov 2026|1 star", "one star");
+    eq(starAgeHex(0), "#99ccff", "the age ramp starts at --blue");
+    eq(starAgeHex(1), "#ffcc66", "and ends at --amber");
+  })();
+  ok(KEYS.some(function (k) { return k.label && /^T<span class=fgap> <\/span>space/.test(k.label) && /in time/.test(k.help); }),
+     "the clock's keys are in the ? sheet (KEYS)");
+  ["show me how it grew", "the charts history", "play the chart", "pause", "play", "faster", "slower", "stop the clock", "stars by age"]
+    .forEach(function (t) { ok(VCMDS.some(function (c) { return c.say === t || (c.alias || []).indexOf(t) >= 0; }), "“" + t + "” is in VCMDS"); });
+  ok(!vMatch(vWords("pause"), 0), "a bare “pause” is no order with the chart's clock down");
+  eq(vMatch(vWords("stop the clock"), 0).cmd.say, "stop the clock", "“stop the clock” is one order");
 
   /* ---------- search by meaning ----------
      The list asks the chart's question: the query embedded by the server
@@ -13347,7 +16775,7 @@ var sayQ = say;
   eq(TEST.fetches.filter(function (f) { return f === "POST /embed"; }).length, embN + 1,
      "without asking the server again");
   // the calendar and the statistics scope read the same filter
-  var calRows = st.all.filter(makeRowFilter(true));
+  var calRows = st.all.filter(rowFilter(SKIPS.month));
   eq(calRows.length, st.view.length, "the calendar sees the same rows");
 
   // "~" from Text mode
@@ -13360,7 +16788,7 @@ var sayQ = say;
      "a query asked before is not embedded again");
   input($("#q"), "~ab");
   await settle(2);
-  ok(!st.meanHits && st.view.length === st.all.filter(makeRowFilter(false)).length,
+  ok(!st.meanHits && st.view.length === st.all.filter(rowFilter()).length,
      "two letters are not worth a round trip, and narrow nothing");
 
   // no embedding service: the words answer, and the box says so
@@ -13490,7 +16918,8 @@ var sayQ = say;
   console.log("\n-- a view pad in the deck opens its view here --");
   closeOv();
   ok(window.lcarsDeckView("tasks") === true, "the task board opens at once, the rows being here");
-  eq($("#dlgh").textContent, "Tasks", "and it is the task board");
+  ok(st.lay === "tasks" && $("#tkrows") && !$("#ov").classList.contains("on"), "and it is the task board, drawn in the pane");
+  showAs("list", { quiet: true });
   ok(window.lcarsDeckView("month") === true && /\d{4}/.test($("#dlgh").textContent), "the month");
   ok(window.lcarsDeckView("readings") === true, "the readings");
   eq($("#dlgh").textContent, "Readings", "in the explorer");
@@ -13574,6 +17003,10 @@ var sayQ = say;
   ok(obNew && isLocalId(obNew.id), "a new entry gets a local id");
   ok(st.byId.get(obNew.id) === obNew && st.all[0] === obNew, "and is in the list, on top");
   has($("#edtitle").textContent, "#new", "titled as new, not by its local number");
+  // the list's row too (the shorts' review, short 10: 2000000001 ran under NEW)
+  refresh();
+  var obRowEl = $("#list").querySelector('.item[data-id="' + obNew.id + '"] .nid');
+  ok(obRowEl && obRowEl.textContent === "\u2013", "its row shows a dash for an id, not the local number (" + (obRowEl && obRowEl.textContent) + ")");
   ok(!DB.some(function (r) { return r.title === "made offline"; }), "and is not on the server");
 
   await api("/entries/" + obDelRow.id, { method: "DELETE" });
@@ -13663,6 +17096,9 @@ var sayQ = say;
   eq(engRole({ title: "Chief Miles O'Brien", who: "ops engineer: scripts/engineer.py" }), "ops engineer: scripts/engineer.py",
      "and is whole when it does not");
   var nowS = Math.round(Date.now() / 1000);
+  // the newest deploy, checked under a "today" heading: 100s back, but never
+  // before the day's start (in a day's first 100s it fell on yesterday)
+  var qShipS = Math.max(nowS - 100, Math.ceil(todayStart().getTime() / 1000));
   var crewEngs = [{ name: "reyes-c20", title: "Chief Ana Reyes", status: "idle", who: "Chief Ana Reyes, an engineer", active: nowS - 120, ctx: 167000 },
                   { name: "obrien-c33", title: "Chief Miles O'Brien", status: "queued", who: "ops engineer", active: nowS - 600 },
                   { name: "kim-c32", title: "Lieutenant Harry Kim", status: "blocked", active: nowS - 60, ctx: 250000 },
@@ -13709,15 +17145,37 @@ var sayQ = say;
   ok(engUnread(crewEngs[0]) && /&bull;/.test($("#chrows").querySelector('.chrow[data-eng="reyes-c20"]').innerHTML),
      "one who has said something since their thread was seen is unread");
   ok(chatUnreadTotal() >= 1, "counted with the chats");
-  // the seat is said once, on the Queue row (the old line under the header is gone)
+  // the seat is said once, on the Queue pill (the old line under the header is gone)
   ok(!$("#chseat"), "no seat line under the list's header");
-  var seatRow = $("#chrows").querySelector(".chrow[data-queue]");
-  ok(seatRow, "the seat is shown when the server has one, on the Queue row");
-  has(seatRow.innerHTML, "working: Lieutenant Harry Kim", "who holds it, by name");
+  var seatRow = $("#chrows").querySelector(".chdoors .pill[data-queue]");
+  ok(seatRow, "the seat is shown when the server has one, on the Queue pill");
+  has(seatRow.getAttribute("title"), "working: Lieutenant Harry Kim", "who holds it, by name, in its tooltip");
+  eq(seatRow.textContent, "Crew 2", "the line's length a word beside its label");
   var seatErr = eng.seat; eng.seat = { error: "seat.json unreadable" }; chatListPaint();
-  has($("#chrows").querySelector(".chrow[data-queue]").innerHTML, "seat unknown: seat.json unreadable", "a seat that could not be read says so, not that it is free");
+  has($("#chrows").querySelector(".pill[data-queue]").getAttribute("title"), "seat unknown: seat.json unreadable", "a seat that could not be read says so, not that it is free");
   eng.seat = seatErr; chatListPaint();
-  ok(!$("#chfoot").hidden, "with the key, a box to add an engineer");
+  // the seat on a phone, where a tooltip cannot be read (Uhura's 5c re-score,
+  // item 2): its live fact beside the count under CHATS, count first, each a
+  // span; drawn only when something waits or runs
+  var stSpans = function () { return Array.prototype.map.call($("#chlstat").children, function (x) { return x.textContent; }); };
+  var stN = chatUnreadTotal() + engAnswerCount();
+  ok(stN > 0, "(something waits on this list)");
+  eq(stSpans().join("|"), stN + " waiting|working: Lieutenant Harry Kim", "the count first, then who works");
+  ok(!$("#chlstat").hidden, "and the line is up");
+  eng.deploy = { state: "running", name: "obrien-c33" }; chatListPaint();
+  eq(stSpans().join("|"), stN + " waiting|deploying", "a deploy running says so");
+  eng.deploy = {}; eng.seat = { error: "seat.json unreadable" }; chatListPaint();
+  eq(stSpans().join("|"), stN + " waiting|seat unknown", "a seat that could not be read: seat unknown");
+  eq(chatStatHtml(0), "", "nothing waiting and the seat unread: no line");
+  eng.seat = { holder: null, queue: [] };
+  eq(chatStatHtml(0), "", "nothing waiting and the seat free: no line");
+  eng.seat = { holder: "kim-c32", queue: [] };
+  eq(chatStatHtml(0), "<span>working: Lieutenant Harry Kim</span>", "nothing waiting but one at work: the line, the fact alone");
+  eng.deploy = { state: "queued" };
+  eq(chatStatHtml(0), "<span>deploying</span>", "or a deploy on its way");
+  eng.deploy = {};
+  eng.seat = seatErr; chatListPaint();
+  ok(!$("#chfoot") && !$("#engnew"), "no field at the list's foot: + with the key starts an engineer (ID-4)");
   has($("#bChat").textContent, "Chats", "the Chats button");
   ok(!$("#bEng") && !$("#bCrew") && !$("#hNo1"), "is the only one: Crew, Reports and No.1 asks are gone from the header");
 
@@ -13739,19 +17197,88 @@ var sayQ = say;
       engServed = engPoll1;
       return engJson(po);
     }
+    // the list itself, as the page holds it (the same objects, not a copy): a
+    // run slow past engListFetch's 4 s fetches it again, and an empty answer
+    // took the rows away (11-27's and 11-29's "a crew row gives their context")
+    if (/\/engineer$/.test(u) && !(o && o.method && o.method !== "GET")) {
+      var lst = { engineers: crewEngs, deploy: eng.deploy || {}, seat: eng.seat };
+      return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(lst); },
+        text: function () { return Promise.resolve(JSON.stringify(lst)); }, headers: { get: function () { return "application/json"; } } });
+    }
     return engJson({ ok: true });
   };
-  click($("#chrows").querySelector(".chrow[data-dismiss]") || $("#chrows").querySelector('[data-dismiss="reyes-c20"]'));
+  ok(!$("#chrows").querySelector("[data-dismiss]"), "a Crew row's swipe offers no Dismiss: it is the card's");
+  await crewAct("dismiss", "reyes-c20");
   await settle(3);
   ok(engPosts.some(function (u) { return /^POST \/engineer\/[a-z0-9-]+\/dismiss/.test(u); }), "Dismiss posts /engineer/<name>/dismiss");
   ok(crewEngs.filter(function (x) { return x.dismissed; }).length === 2, "the row is dismissed on the page at once");
   has($("#chrows").innerHTML, "Dismissed (2)", "and folds away with the other");
-  await engDismiss("gone fishing", true);
+  await crewAct("recall", "gone fishing");
   ok(engPosts.some(function (u) { return /^POST \/engineer\/gone-e3f\/recall/.test(u); }), "Bring back posts /engineer/<name>/recall, by a name said aloud too");
   ok(!crewEngs[4].dismissed, "and they are back on the list");
   var disHit = vMatch(vWords("dismiss gone fishing"), 0);
   await disHit.cmd.fn(disHit.arg);
   ok(crewEngs[4].dismissed && $("#ov").classList.contains("on"), "\"dismiss <name>\" dismisses them, the chats left up");
+
+  // pinned (job-queue.md, "Pinned engineers"): the mark at once, put back on a refusal, the orders
+  var pinX = crewEngs.find(function (x) { return x.name === "reyes-c20"; }) || crewEngs[0], pinFetch = fetch, pinGate = null;
+  fetch = function (url) {
+    var m = /\/engineer\/[a-z0-9-]+\/(pin|unpin)$/.exec(String(url));
+    if (!m) return pinFetch.apply(this, arguments);
+    engPosts.push("POST " + String(url).replace(/^.*\/engineer/, "/engineer"));
+    return new Promise(function (ok1, no1) { pinGate = function (bad) {
+      if (bad) { var e = new Error("no"); e.http = 500; no1(e); }
+      else ok1(engJson(m[1] === "pin" ? { ok: true, pinned: 123, remote_name: "Ana Reyes · a task" } : { ok: true, pinned: 0 }));
+    }; }).then(function (r) { return r; });
+  };
+  var pinWas = JSON.stringify(pinX);
+  delete pinX.dismissed; delete pinX.pinned; pinX.status = "off"; pinX.remote_name = "Ana Reyes · a task";
+  chatListPaint();
+  var pinRow = function () { return $("#chrows").querySelector('.chrow[data-eng="' + pinX.name + '"]'); };
+  ok(!/pinned/.test(pinRow().innerHTML), "no mark before the pin");
+  var pinGo = crewAct("pin", pinX.name, { yes: true });
+  await settle(1);
+  has(pinRow().innerHTML, "pinned", "a pin shows on the row before the server answers");
+  ok(!/>off</.test(pinRow().innerHTML), "and takes the place of off");
+  pinGate(true);
+  await pinGo; await settle(1);
+  ok(!/pinned/.test(pinRow().innerHTML), "a refusal puts the row back");
+  has($("#toast").textContent, "could not pin", "and says so");
+  pinGo = crewAct("pin", pinX.name, { yes: true });
+  await settle(1);
+  pinGate(false);
+  await pinGo; await settle(1);
+  eq(pinX.pinned, 123, "the server's answer is kept");
+  has(pinRow().innerHTML, "pinned", "the mark stands");
+  has(pinRow().innerHTML, "Ana Reyes · a task", "its tooltip is the name the Claude app lists");
+  ok(engPosts.some(function (u) { return /^POST \/engineer\/[a-z0-9-]+\/pin$/.test(u); }), "Pin posts /engineer/<name>/pin");
+  has(quickPinned(), "in the Claude app as Ana Reyes · a task", "\"who is pinned\" names them, as the app does");
+  pinX.status = "working"; chatListPaint();
+  ok(pinRow().querySelector(".chpinr") && !pinRow().querySelector(".chbpin"), "at work the dots keep their place, the mark beside them");
+  pinX.status = "idle"; engSeen(pinX.name); chatListPaint();
+  ok(pinRow().querySelector(".chbpin"), "idle, the row's status is pinned");
+  await crewAct("pin", pinX.name, { yes: true });
+  has($("#toast").textContent, "already pinned", "a second pin says so, and asks nothing");
+  pinGo = crewAct("unpin", pinX.name, { yes: true });
+  await settle(1);
+  ok(!/chbpin/.test(pinRow().innerHTML), "an unpin takes the mark off at once");
+  pinGate(false);
+  await pinGo; await settle(1);
+  ok(!pinX.pinned, "and it is gone from the record");
+  eq(quickPinned(), "Nobody is pinned.", "the answer with nobody pinned");
+  await crewAct("pin", NO1, { yes: true });
+  has($("#toast").textContent, "always on duty", "Number One has no pin");
+  fetch = pinFetch;
+  Object.keys(pinX).forEach(function (k) { delete pinX[k]; });
+  Object.assign(pinX, JSON.parse(pinWas));
+  chatListPaint();
+  [["pin this engineer", "pin this engineer"], ["unpin the engineer", "unpin this engineer"], ["pin engineer reyes", "pin engineer {*}"],
+   ["pin reyes", "pin {*}"], ["unpin reyes", "unpin {*}"], ["who is pinned", "who is pinned"], ["whos pinned", "who is pinned"],
+   ["pin this page", "pin this page"], ["pin this", "pin this page"], ["pin it", "pin this page"], ["unpin this", "unpin this page"],
+   ["pin it to the stack", "pin it to the stack"]].forEach(function (c) {
+    var h = vMatch(vWords(c[0]), 0);
+    eq(h && h.cmd.say, c[1], "\u201c" + c[0] + "\u201d is " + c[1]);
+  });
   // QA bug B: any other "dismiss the …" is the dialog's, never a name
   var coWas = closeOv, coN = 0, posts0 = engPosts.length;
   closeOv = function () { coN++; };
@@ -13761,11 +17288,11 @@ var sayQ = say;
   eq(engPosts.length, posts0, "and dismiss nobody");
   crewEngs.forEach(function (x) { if (x.name !== "gone-e3f") delete x.dismissed; });
 
-  // the queue: one row at the top of the Crew section, a view of its own
-  var qRow = $("#chrows").querySelector(".chrow[data-queue]");
+  // the queue: one pill in the strip over the rows, a view of its own
+  var qRow = $("#chrows").querySelector(".chdoors .pill[data-queue]");
   ok(qRow && $("#chrows").innerHTML.indexOf("data-queue") < $("#chrows").innerHTML.indexOf("data-eng="),
-     "the Crew section opens with one row for the queue, above the crew");
-  has(qRow.innerHTML, "working: Lieutenant Harry Kim · 2 queued", "which says who has the seat and how many wait");
+     "the strip's Queue pill, above the crew");
+  has(qRow.getAttribute("title"), "working: Lieutenant Harry Kim, 2 queued", "whose tooltip says who has the seat and how many wait");
   var engQueue1 = {
     seat: { holder: { name: "kim-c32", title: "Lieutenant Harry Kim", task: "a clock in the header", since: nowS - 600, by: "no1", waiting: false,
                       time: { start: nowS - 900, end: nowS, dur: 900, turns: 1, live: true, kinds: [{ k: "think", s: 300 }, { k: "read", s: 600 }] } },
@@ -13774,9 +17301,9 @@ var sayQ = say;
                     { name: "crew:yeoman", title: "", task: "", since: nowS - 200, by: "crew" }],
             waiting: [{ name: "reyes-c20", title: "Chief Ana Reyes", task: "the boiler", since: nowS - 900 }] },
     deploys: [
-      { ts: nowS - 100, name: "kim-c32", title: "Lieutenant Harry Kim", verb: "deploy", outcome: "done", live: true, from: "aaaa1111", to: "bbbb2222",
+      { ts: qShipS, name: "kim-c32", title: "Lieutenant Harry Kim", verb: "deploy", outcome: "done", live: true, from: "aaaa1111", to: "bbbb2222",
         versions: [{ v: "0.179.0", tag: "web", head: "a live clock in the header" }],
-        time: { start: nowS - 100 - 8040, end: nowS - 100, dur: 8040, turns: 3, order: "a clock in the header, please",
+        time: { start: qShipS - 8040, end: qShipS, dur: 8040, turns: 3, order: "a clock in the header, please",
                 kinds: [{ k: "think", s: 1206 }, { k: "write", s: 2010 }, { k: "test", s: 4020 }, { k: "deploy", s: 804 }] } },
       { ts: nowS - 2000, name: "yar-c36", title: "Lieutenant Tasha Yar", verb: "deploy", outcome: "failed",
         msg: "eng/yar-c36 does not rebase cleanly onto deb (conflicts: TODO.md)", versions: [] },
@@ -13798,12 +17325,24 @@ var sayQ = say;
   eq(curRel().split("?")[0], "queue", "at ./queue");
   ok(qGets > 0 && qKey === "k", "read from GET /engineer/queue, with the key");
   var qHtml = $("#qtl").innerHTML;
-  ok(qHtml.indexOf(">Working<") >= 0 && qHtml.indexOf(">Working<") < qHtml.indexOf(">Queued<") &&
-     qHtml.indexOf(">Queued<") < qHtml.indexOf(">Shipped<"), "three bands in one timeline: working, queued, shipped");
-  var qWork = $("#qtl").querySelector(".qb-work").innerHTML;
-  has(qWork, "Lieutenant Harry Kim", "working: who has the seat");
+  ok(qHtml.indexOf(">Crew<") >= 0 && qHtml.indexOf(">Crew<") < qHtml.indexOf(">Queued<") &&
+     qHtml.indexOf(">Queued<") < qHtml.indexOf(">Shipped "), "one timeline: the crew's cards, queued, shipped");
+  ok(!$("#qtl").querySelector(".qb-work"), "the Working band gone: the seat is on its holder's card");
+  var qCards = $("#qtl").querySelectorAll(".qb-crew .qcard");
+  eq([].map.call(qCards, function (c) { return c.dataset.qeng; }).join(), "number-one,kim-c32,reyes-c20,obrien-c33,gone-e3f",
+     "a card per engineer: Number One first, then by activity, the dismissed last");
+  ok($("#qtl").querySelector(".qb-crew details.chold").innerHTML.indexOf('data-qeng="gone-e3f"') >= 0 &&
+     $("#qtl").querySelector('.qb-crew details [data-verb="recall"][data-eng="gone-e3f"]'), "the dismissed in a fold, with Bring back");
+  var qWork = $("#qtl").querySelector('.qb-crew .qcard[data-qeng="kim-c32"]').innerHTML;
+  has(qWork, "Lieutenant Harry Kim", "his card holds the seat");
   has(qWork, "a clock in the header", "on what");
-  has(qWork, "since ", "and since when");
+  has(qWork, "in the seat since ", "and since when");
+  ok($("#qc-kim-c32") && $("#qc-kim-c32").classList.contains("chav"), "the list row's avatar on it");
+  eq([].map.call($("#qtl").querySelectorAll('.qb-crew [data-eng="reyes-c20"][data-verb]'), function (b) { return b.dataset.verb; }).join(),
+     "refresh,pin,code,dismiss", "an engineer's card: Refresh, Pin, Code, Dismiss (Deploy with a branch)");
+  eq([].map.call($("#qtl").querySelectorAll('.qb-crew [data-eng="number-one"][data-verb]'), function (b) { return b.dataset.verb; }).join(),
+     "refresh", "Number One's: Refresh alone");
+  ok($("#qtl").querySelector('.qb-ship .chsec [data-verb="rollback"]'), "Roll back at Shipped's head");
   var qWait = $("#qtl").querySelectorAll(".qb-wait .qitem");
   eq(qWait.length, 4, "queued: the line, and who waits on an answer");
   has(qWait[0].innerHTML, "#1", "in order");
@@ -13828,24 +17367,24 @@ var sayQ = say;
   has($("#qtl").querySelector(".qday").innerHTML, "today", "under a heading per day");
   // each item's time: start, end, how long in words, one bar; the legend once
   eq($("#qtl").querySelectorAll(".qlegend").length, 1, "one legend, at the top of the timeline");
-  ok($("#qtl").innerHTML.indexOf("qlegend") < $("#qtl").innerHTML.indexOf(">Working<"), "above the bands");
+  ok($("#qtl").innerHTML.indexOf("qlegend") < $("#qtl").innerHTML.indexOf(">Crew<"), "above the bands");
   var qLeg = $("#qtl").querySelector(".qlegend").textContent;
   ok(/thinking/.test(qLeg) && /writing code/.test(qLeg) && /testing/.test(qLeg) && /deploying/.test(qLeg) && /reading/.test(qLeg),
      "naming every kind the bars show");
   ok(!/waiting for the seat/.test(qLeg), "and none they do not");
-  var qT = $("#qtl").querySelector('.qb-ship [data-qtime="kim-c32@' + (nowS - 100) + '"]');
+  var qT = $("#qtl").querySelector('.qb-ship [data-qtime="kim-c32@' + qShipS + '"]');
   ok(qT, "a shipped item has its time under it");
   has(qT.innerHTML, "2h 14m", "the end-to-end duration in words");
-  has(qT.innerHTML, queueClock(nowS - 100 - 8040) + " &rarr; " + queueClock(nowS - 100), "from its start to its end, local");
+  has(qT.innerHTML, queueClock(qShipS - 8040) + " &rarr; " + queueClock(qShipS), "from its start to its end, local");
   var qSeg = qT.querySelectorAll(".qbar i");
   eq(qSeg.length, 4, "one bar, a segment per kind");
   ok(qSeg[2].classList.contains("qk-test") && /width:50\.00%/.test(qSeg[2].getAttribute("style")), "each as wide as its share of the time");
   eq(qT.getAttribute("aria-expanded"), "false", "closed at first");
-  var qLive = $("#qtl").querySelector('.qb-work [data-qtime="live:kim-c32"]');
+  var qLive = $("#qtl").querySelector('.qb-crew [data-qtime="live:kim-c32"]');
   ok(qLive && /now/.test(qLive.innerHTML) && /15m/.test(qLive.innerHTML) && /so far/.test(qLive.innerHTML),
      "the work under way: its bar so far, to now");
   // the estimate under the working one's line (engineer.py eta): three states
-  var qEta = function () { return $("#qtl").querySelector(".qb-work .etab"); };
+  var qEta = function () { return $("#qtl").querySelector(".qb-crew .etab"); };
   ok(qEta() && qEta().classList.contains("none") && /no estimate yet/.test(qEta().textContent), "no estimate yet: an empty bar that says so, dim");
   eq(qEta().querySelector(".etat i").getAttribute("style"), "width:0.0%", "and empty");
   ok($("#qtl").innerHTML.indexOf("etab") < $("#qtl").innerHTML.indexOf('data-qtime="live:kim-c32"'), "right under their line");
@@ -13907,7 +17446,7 @@ var sayQ = say;
   eq(queueDur(3600), "1h", "a whole hour without minutes");
   eq(queueDur(93600 + 60), "1d 2h", "days and hours past a day");
   click(qT);
-  qT = $("#qtl").querySelector('.qb-ship [data-qtime="kim-c32@' + (nowS - 100) + '"]');
+  qT = $("#qtl").querySelector('.qb-ship [data-qtime="kim-c32@' + qShipS + '"]');
   eq(qT.getAttribute("aria-expanded"), "true", "a tap opens its breakdown at once");
   var qBrk = qT.nextElementSibling;
   ok(qBrk && qBrk.classList.contains("qbrk"), "under it");
@@ -13920,14 +17459,14 @@ var sayQ = say;
   ok(!qv.data.deploys[0].time.partial && qBrk.textContent.indexOf("partial") < 0, "whole data is not called partial");
   qv.data.deploys[3].time = { start: nowS - 5000, end: nowS - 4000, dur: 1000, turns: 0, partial: true, kinds: [{ k: "deploy", s: 100 }, { k: "answer", s: 900 }] };
   queuePaint();
-  ok($("#qtl").querySelector('[data-qtime="kim-c32@' + (nowS - 100) + '"]').getAttribute("aria-expanded") === "true", "a repaint keeps it open");
+  ok($("#qtl").querySelector('[data-qtime="kim-c32@' + qShipS + '"]').getAttribute("aria-expanded") === "true", "a repaint keeps it open");
   has($("#qtl").querySelector('[data-qtime="yar-c36@' + (nowS - 4000) + '"]').innerHTML, "partial", "an item the transcripts do not cover says partial");
-  click($("#qtl").querySelector('[data-qtime="kim-c32@' + (nowS - 100) + '"]'));
+  click($("#qtl").querySelector('[data-qtime="kim-c32@' + qShipS + '"]'));
   ok(!$("#qtl").querySelector(".qbrk"), "a second tap closes it");
   var qHow = vMatch(vWords("how long did that take"), 0);
   ok(qHow && qHow.cmd.say === "how long did that take", "\"how long did that take\" is an order");
   await qHow.cmd.fn();
-  ok($("#qtl").querySelector('[data-qtime="kim-c32@' + (nowS - 100) + '"]').getAttribute("aria-expanded") === "true",
+  ok($("#qtl").querySelector('[data-qtime="kim-c32@' + qShipS + '"]').getAttribute("aria-expanded") === "true",
      "which opens the newest shipped item's breakdown");
   qv.open.clear();
   has($("#qstat").textContent, "live 0.179.0", "the header says what is live");
@@ -13997,7 +17536,7 @@ var sayQ = say;
   ok(qUp0.disabled && qCtl("obrien-c33").querySelector('[data-qact="first"]').disabled, "the first cannot go up or to the front");
   ok(qCtl("crew:yeoman").querySelector('[data-qact="down"]').disabled, "the last cannot go down");
   ok(!qCtl("crew:yeoman").querySelector('[data-qact="remove"]'), "a scheduled role is not taken out (its timeout does that)");
-  ok(!$("#qtl").querySelector('.qb-work .qctl'), "and the one seated has no controls at all");
+  ok(!$("#qtl").querySelector('.qb-crew .qctl[data-qn]'), "and the one seated has no line controls at all");
   qHold = true;
   click(qCtl("okafor-c30").querySelector('[data-qact="up"]'));
   eq(qNames().join(), "okafor-c30,obrien-c33,crew:yeoman", "Up redraws the line at once, before the server answers");
@@ -14017,15 +17556,17 @@ var sayQ = say;
   await settle(3);
   has($("#toast").textContent, "queue changed", "a 409 says the queue changed");
   eq(qNames().join(), "okafor-c30,obrien-c33", "and the line is read again, as the server has it");
-  // Remove asks in the row, then takes out, with Undo
+  // Remove asks in the one sheet (crewConfirm over the view), then takes out, with Undo
+  var qSh = function () { return $("#qscrim") && !$("#qscrim").hidden ? $("#qscrim .chsheet") : null; };
   click(qCtl("okafor-c30").querySelector('[data-qact="remove"]'));
-  ok($("#qtl").querySelector(".qcf") && /out of the queue\?/.test($("#qtl").querySelector(".qcf").textContent), "Remove asks first, in the row");
+  ok(qSh() && /out of the queue\?/.test(qSh().textContent), "Remove asks first, in the one sheet");
+  eq(qSh().querySelector('[data-act="no"]').textContent, "Keep", "its no is Keep");
   eq(qEdits.filter(function (e) { return /^remove/.test(e); }).length, 0, "and posts nothing yet");
-  click($("#qtl").querySelector(".qcf [data-qno]"));
-  ok(!$("#qtl").querySelector(".qcf") && qCtl("okafor-c30"), "Keep leaves them be");
+  click(qSh().querySelector('[data-act="no"]'));
+  ok(!qSh() && qCtl("okafor-c30"), "Keep leaves them be");
   click(qCtl("okafor-c30").querySelector('[data-qact="remove"]'));
   qHold = true;
-  click($("#qtl").querySelector(".qcf [data-qyes]"));
+  click(qSh().querySelector('[data-act="yes"]'));
   ok(/taking out/.test(qCtl("okafor-c30").textContent), "Remove shows taking out… at once");
   qHold(); qHold = null;
   await settle(3);
@@ -14048,7 +17589,7 @@ var sayQ = say;
      "up and to the front are orders too");
   var qv2 = vMatch(vWords("remove from the queue okafor"), 0);
   await qv2.cmd.fn(qv2.arg);
-  ok($("#qtl").querySelector('.qcf[data-qn="okafor-c30"]'), "\"remove from the queue Okafor\" asks, as the button does");
+  ok(qSh() && /Okafor/.test(qSh().textContent), "\"remove from the queue Okafor\" asks, as the button does");
   await vMatch(vWords("confirm the removal"), 0).cmd.fn(); await settle(3);
   eq(qNames().join(), "obrien-c33", "\"confirm the removal\" takes them out");
   await vMatch(vWords("undo the removal"), 0).cmd.fn(); await settle(3);
@@ -14085,7 +17626,7 @@ var sayQ = say;
   };
   await queueFetch();
   qHtml = $("#qtl").innerHTML;
-  ok(qHtml.indexOf(">Queued<") < qHtml.indexOf(">Jobs<") && qHtml.indexOf(">Jobs<") < qHtml.indexOf(">Shipped<"), "the Jobs block sits under the seat, above Shipped");
+  ok(qHtml.indexOf(">Queued<") < qHtml.indexOf(">Jobs<") && qHtml.indexOf(">Jobs<") < qHtml.indexOf(">Shipped "), "the Jobs block sits under the seat, above Shipped");
   var qJobs = $("#qtl").querySelectorAll(".qb-jobs .qitem");
   eq(qJobs.length, 2, "the running job, then the job line");
   has(qJobs[0].innerHTML, "Chief Ana Reyes", "whose job runs");
@@ -14097,13 +17638,13 @@ var sayQ = say;
   var qjCtl = function (id) { return $("#qtl").querySelector('.qctl[data-qj="' + id + '"]'); };
   ok(qjCtl("reyes-c20-20261021-140200") && qjCtl("okafor-c30-20261021-140500"), "each job has a Cancel");
   click(qjCtl("reyes-c20-20261021-140200").querySelector("[data-qjc]"));
-  ok(/Cancel Chief Ana Reyes's job\?/.test($("#qtl").querySelector(".qcf").textContent), "Cancel asks first, in the row");
+  ok(qSh() && /Cancel Chief Ana Reyes's job\?/.test(qSh().textContent), "Cancel asks first, in the one sheet");
   eq(qjGone.length, 0, "and posts nothing yet");
-  click($("#qtl").querySelector(".qcf [data-qjno]"));
-  ok(!$("#qtl").querySelector(".qcf"), "Keep leaves it running");
+  click(qSh().querySelector('[data-act="no"]'));
+  ok(!qSh(), "Keep leaves it running");
   click(qjCtl("reyes-c20-20261021-140200").querySelector("[data-qjc]"));
   qjHold = true;
-  click($("#qtl").querySelector(".qcf [data-qjyes]"));
+  click(qSh().querySelector('[data-act="yes"]'));
   ok(/cancelling/.test(qjCtl("reyes-c20-20261021-140200").textContent) && $("#qtl").querySelector(".qb-jobs .qitem.qpend"),
      "Cancel the job shows cancelling… at once, before the server answers");
   qjHold(); qjHold = null;
@@ -14114,7 +17655,7 @@ var sayQ = say;
   // a failure said on the row
   qjFail = true;
   click(qjCtl("okafor-c30-20261021-140500").querySelector("[data-qjc]"));
-  click($("#qtl").querySelector(".qcf [data-qjyes]"));
+  click(qSh().querySelector('[data-act="yes"]'));
   await settle(3);
   has(qjCtl("okafor-c30-20261021-140500").textContent, "not cancelled", "a failed cancel says so on its row");
   // by voice
@@ -14122,18 +17663,20 @@ var sayQ = say;
   ok(qj1 && qj1.cmd.say === "cancel {*} job", "\"cancel Okafor's job\" is an order");
   var qjN = qjGone.length;
   await qj1.cmd.fn(qj1.arg);
-  ok(document.activeElement === $("#qtl").querySelector(".qcf [data-qjno]"), "the focus on Keep, as the tap leaves it");
+  ok(document.activeElement === qSh().querySelector('[data-act="no"]'), "the focus on Keep, the sheet's first");
   await settle(3);
-  ok($("#qtl").querySelector('.qcf[data-qj="okafor-c30-20261021-140500"]'), "which asks in their job's row, the 's no part of the name");
+  ok(qSh() && /Lieutenant Daniel Okafor's job/.test(qSh().textContent), "which asks for their job, the 's no part of the name");
   eq(qjGone.length, qjN, "and cancels nothing by voice alone");
-  click($("#qtl").querySelector(".qcf [data-qjyes]"));
+  await vMatch(vWords("confirm the removal"), 0).cmd.fn(); await settle(3);
+  eq(qjGone.length, qjN, "nor by \"confirm the removal\": a job's cancel has no spoken yes");
+  click(qSh().querySelector('[data-act="yes"]'));
   await settle(3);
   eq(qjGone[qjGone.length - 1], "okafor-c30 okafor-c30-20261021-140500", "the tap on Cancel the job cancels it");
   ok(!$("#qtl").querySelector(".qb-jobs .qctl"), "the line empty after it");
   var qj2 = vMatch(vWords("show the jobs"), 0);
   ok(qj2 && qj2.cmd.say === "show the jobs" && vMatch(vWords("what jobs are running"), 0).cmd.say === "show the jobs", "\"show the jobs\" is an order");
   await qj2.cmd.fn(qj2.arg);
-  ok(!qv.wantJobs && $("#qjobs"), "it paints the queue at its Jobs block");
+  ok(!qv.to && $("#qjobs"), "it paints the queue at its Jobs block");
   ok(!$("#qjobs").querySelector(".qcores"), "no chip from a server that sends no limit");
   // two at once (job-queue.md, "More than one"): every one in `runs`, each with its Cancel, the chip
   engQueue1.seat.jobs = {
@@ -14151,11 +17694,11 @@ var sayQ = say;
   eq($("#qjobs").querySelector(".qcores").textContent, "cores 2/2", "the chip: running of how many may");
   ok(!$("#qjobs").querySelector(".qcores.held"), "not marked held");
   click(qjCtl("okafor-c30-20261022-100100").querySelector("[data-qjc]"));
-  ok($("#qtl").querySelector('.qcf[data-qj="okafor-c30-20261022-100100"]'), "the second's Cancel asks in its own row");
-  click($("#qtl").querySelector(".qcf [data-qjno]"));
+  ok(qSh() && /Lieutenant Daniel Okafor's job/.test(qSh().textContent), "the second's Cancel asks for its own");
+  click(qSh().querySelector('[data-act="no"]'));
   var qcSeat = eng.seat;
   eng.seat = Object.assign({}, qcSeat, { jobs: engQueue1.seat.jobs });
-  has(queueRowHtml(), "· jobs: " + esc(engSeatName("reyes-c20")) + ", " + esc(engSeatName("okafor-c30")), "the Queue row's preview names both");
+  has(queueDoorTip(), ", jobs: " + esc(engSeatName("reyes-c20")) + ", " + esc(engSeatName("okafor-c30")), "the Queue pill's tooltip names both");
   eng.seat = qcSeat;
   engQueue1.seat.jobs.runs.pop();
   engQueue1.seat.jobs.limit = { n: 1, max: 2, why: "memory pressure 7%" };
@@ -14164,17 +17707,17 @@ var sayQ = say;
   var qc1 = vMatch(vWords("show the cores"), 0);
   ok(qc1 && qc1.cmd.say === "show the cores" && vMatch(vWords("how many jobs can run"), 0).cmd.say === "show the cores", "\"show the cores\" is an order");
   await qc1.cmd.fn(qc1.arg);
-  has($("#toast").textContent, "held at 1: memory pressure 7% · 1 running", "it says the chip");
+  has($("#toast").textContent, "held at 1: memory pressure 7%, 1 running", "it says the chip");
   engQueue1.seat.jobs = { running: null, queue: [], recent: [], note: "" };
   await queueFetch();
   // the Crew list: a row's badge and the queue row's preview
-  has(engRowHtml({ name: "okafor-c30", title: "Lieutenant Daniel Okafor", status: "off", job: { id: "j", label: "x", state: "queued", place: 2, since: nowS } }),
+  has(convRowHtml(engRow({ name: "okafor-c30", title: "Lieutenant Daniel Okafor", status: "off", job: { id: "j", label: "x", state: "queued", place: 2, since: nowS } })),
       "job #2", "a crew row waiting on a queued job wears its place");
-  has(engRowHtml({ name: "okafor-c30", title: "Lieutenant Daniel Okafor", status: "off", job: { id: "j", label: "x", state: "running", place: 0, since: nowS - 180 } }),
+  has(convRowHtml(engRow({ name: "okafor-c30", title: "Lieutenant Daniel Okafor", status: "off", job: { id: "j", label: "x", state: "running", place: 0, since: nowS - 180 } })),
       "job 3m", "a running one, how long it has run");
   var qjSeat = eng.seat;
   eng.seat = Object.assign({}, qjSeat, { jobs: { running: { id: "j", name: "reyes-c20", label: "x", since: nowS }, queue: [], recent: [] } });
-  has(queueRowHtml(), "· job: ", "the Queue row's preview names whose job runs");
+  has(queueDoorTip(), ", job: ", "the Queue pill's tooltip names whose job runs");
   eng.seat = qjSeat;
   fetch = qjFetch;
   delete engQueue1.seat.jobs;
@@ -14197,14 +17740,9 @@ var sayQ = say;
   engPoll1 = { session: "s1", next: 300, first: 0, status: "idle", task: "the boiler",
                git: { branch: "eng/reyes-c20", ahead: 2, last: "Fix the boiler", base: "deb" },
                events: [{ r: "me", t: "fix the boiler" }, { r: "tool", t: "Read index.html" }, { r: "text", t: "On it: **the valve**." }] };
-  // their context in the row, a share of engineer.py's handover mark
-  var rcR = $("#chrows").querySelector('.chrow[data-eng="reyes-c20"] .chrc'), rcK = $("#chrows").querySelector('.chrow[data-eng="kim-c32"] .chrc');
-  eq(rcR && rcR.textContent, "84%", "a crew row gives their context as a percentage of the handover mark");
-  ok(rcR && !rcR.classList.contains("over") && rcK && rcK.textContent === "125%" && rcK.classList.contains("over"),
-     "amber past the mark");
-  // the reading's chip only: the inbox's "n waiting" is a .chrc too (.chinq)
-  ok(!Array.prototype.some.call($("#chrows").querySelectorAll('.chrow[data-eng="obrien-c33"] .chrc'),
-                                function (c) { return !c.classList.contains("chinq"); }), "and none for one with no reading");
+  // their context is no longer the row's (8b: the Crew card has it, and the thread's CTX)
+  ok(!Array.prototype.some.call($("#chrows").querySelectorAll('.chrow[data-eng] .chrc'), function (c) { return !c.classList.contains("chinq") && !c.classList.contains("chpinr"); }),
+     "no crew row carries a context chip, past the mark or not");
   click($("#chrows").querySelector('.chrow[data-eng="reyes-c20"]'));
   ok(!$(".chth .chgauge").hidden && $(".chth .chgauge").textContent.indexOf("…") >= 0, "the thread's context gauge is there at once, pending");
   await settle(3);
@@ -14216,8 +17754,9 @@ var sayQ = say;
   eq($(".chth .chlog").children.length, 2, "the captain's words a bubble, the rest one answer");
   has($(".chth .chlog").innerHTML, "1 step", "its tool lines folded into a chip");
   has($(".chth .chlog").innerHTML, "<b>the valve</b>", "its words markdown");
-  has($(".chth .chhdr .chstat").textContent, "eng/reyes-c20", "the header says their branch");
-  has($(".chth .chhdr .chstat").textContent, "2 commits to deploy", "and what waits to deploy");
+  ok($(".chth .chhdr .chstat").textContent.indexOf("eng/reyes-c20") < 0, "the header leaves their branch to the card (LA-3)");
+  ok($(".chth .chhdr .chstat").classList.contains("facts") && $(".chth .chhdr .chstat").querySelectorAll("span").length === 2,
+     "its facts apart, a span each (#8): idle, the boiler");
   ok(!$(".chth .chmodel").hidden && $(".chth .chmodel").textContent.indexOf("Opus") >= 0, "an engineer's chip is their session's model (opus when none is said)");
   has($(".chth .chgauge").textContent, "\u2014", "no reading in their poll: the gauge says so");
   engPoll1 = { session: "s1", next: 300, first: 0, status: "idle", ctx: 167000, events: [] };
@@ -14229,24 +17768,20 @@ var sayQ = say;
   await engPoll(rt); await settle(1);
   ok($(".chth .chgauge").textContent.indexOf("125%") >= 0 && $(".chth .chgauge").classList.contains("over"), "past the mark: amber");
   // past the mark the gauge is the refresh's door, asked first; and ⋯ has
-  // Refresh context for an engineer too (engRefresh, one for all)
+  // Refresh context for an engineer too (crewAct's refresh, one for all)
   eq($(".chth .chgauge").getAttribute("role"), "button", "past the mark the gauge is a control");
   click($(".chth .chgauge"));
   ok(!$(".chth .chscrim").hidden && /Refresh .*context\?/.test($(".chth .chsheet").textContent), "a tap asks first");
   engPosts = [];
-  click($(".chth .chsheet").querySelector('.pill[data-act="refresh"]'));
+  click($(".chth .chsheet").querySelector('.pill[data-act="yes"]'));
   has($(".chth .chlog").innerHTML, "Refreshing the context", "Refresh says so in the thread at once");
   await settle(3);
   ok(engPosts.some(function (u) { return u.indexOf("POST /engineer/reyes-c20/refresh") === 0; }), "and posts /engineer/<name>/refresh");
   chatSheet("more");
-  var rfOpt = $(".chth .chsheet").querySelector('[data-act="refresh"]');
-  ok(rfOpt && !rfOpt.disabled && rfOpt.textContent.indexOf("last message") >= 0, "⋯ offers an engineer Refresh context");
+  ok(!$(".chth .chsheet").querySelector('[data-act="refresh"]'), "⋯ no longer offers Refresh context: the card does");
   chatSheet("");
-  rt.eng.st.status = "blocked";
-  chatSheet("more");
-  ok($(".chth .chsheet").querySelector('[data-act="refresh"]').disabled, "greyed while a question waits on their screen");
-  chatSheet("");
-  rt.eng.st.status = "idle";
+  has(crewCardHtml({ name: "reyes-c20", title: "Chief Ana Reyes", status: "blocked" }), 'data-verb="refresh" data-eng="reyes-c20" disabled',
+      "greyed on the card while a question waits on their screen");
   eq(vMatch(vWords("refresh engineer reyes"), 0).cmd.say, "refresh engineer {*}", "an engineer's refresh by voice, by name");
   eq(vMatch(vWords("refresh number one"), 0).cmd.say, "refresh number one", "and Number One's keeps its own");
   engPosts = [];
@@ -14256,11 +17791,43 @@ var sayQ = say;
   engPoll1 = { session: "s1", next: 300, first: 0, status: "idle", ctx: 167000, events: [] };
   await engPoll(rt); await settle(1);
   ok(!$(".chth .chgauge").hasAttribute("role"), "under the mark it is a reading again");
+  // Number One's in Hermes (no1_gauge): a share of the compression point, the
+  // compressions and the age beside it, "handover due" at 2 or 24 h - the
+  // captain's cue, its tap his refresh
+  var since9 = Date.now() / 1000 - 9 * 3600 - 60;
+  engPoll1 = { session: "s1", next: 300, first: 0, status: "idle", ctx: 156000, ctx_mark: 300000, ctx_compressed: 1,
+               ctx_since: since9, ctx_due: "", events: [] };
+  await engPoll(rt); await settle(1);
+  var hg = $(".chth .chgauge");
+  has(hg.textContent, "52%", "Hermes: the share of the 300k compression point, not of 200k");
+  has(hg.querySelector("small").textContent, "1× 9h", "the compressions since the fresh start and its age");
+  ok(!hg.classList.contains("over") && !hg.hasAttribute("role"), "compressed once, under a day: a reading");
+  has(hg.title, "156k of the 300k compression point", "its title says of what");
+  engPoll1 = Object.assign({}, engPoll1, { ctx: 250000, ctx_compressed: 0, ctx_since: Date.now() / 1000 - 600 });
+  await engPoll(rt); await settle(1);
+  ok(!hg.classList.contains("over") && hg.textContent.indexOf("83%") >= 0, "83% of the point is no handover: Hermes compresses there");
+  engPoll1 = Object.assign({}, engPoll1, { ctx: 90000, ctx_compressed: 2, ctx_since: since9, ctx_due: "2 compressions since the fresh start" });
+  await engPoll(rt); await settle(1);
+  ok(hg.classList.contains("over") && hg.querySelector("small").textContent === "handover" && hg.querySelector("b").textContent === "due",
+     "due: amber, \"handover\" over \"due\"");
+  has(hg.title, "90k of the 300k compression point", "the share kept in its title");
+  has(hg.getAttribute("aria-label"), "2 compressions since the fresh start", "its label names why");
+  eq(hg.getAttribute("role"), "button", "and it is the refresh's door");
+  click(hg);
+  ok(!$(".chth .chscrim").hidden && /Refresh .*context\?/.test($(".chth .chsheet").textContent), "a tap asks at once");
+  chatSheet("");
+  has(crewCardHtml({ name: NO1, title: "Number One", ctx: 90000, ctx_mark: 300000, ctx_compressed: 2, ctx_since: since9, ctx_due: "24 h since the fresh start" }),
+      "<span>handover due</span>", "his Crew card says the same, a fact of its own (the list's row no chip: ID-5 moved)");
+  has(crewCardHtml({ name: "reyes-k9", title: "Chief Ana Reyes", ctx: 250000 }), "<span>ctx 125%</span>", "an engineer's card: the share of the 200k mark");
+  ok(crewCardHtml({ name: "reyes-k9", title: "Chief Ana Reyes" }).indexOf("ctx") < 0, "none read: no context fact");
+  engPoll1 = { session: "s1", next: 300, first: 0, status: "idle", ctx: 167000, events: [] };
+  await engPoll(rt); await settle(1);
+  ok(!hg.hasAttribute("role") && hg.querySelector("small").textContent === "ctx", "an engineer's poll: the 200k gauge again");
   // the refresh's lines off again: what follows reads the answer's bubble in place
   rt.eng.done = rt.eng.done.filter(function (m) { return m.role !== "sys"; }); chatDraw();
   engPoll1 = { session: "s1", next: 300, first: 0, status: "idle", ctx: 250000, events: [] };
   await engPoll(rt); await settle(1);
-  ok($(".chth .cheta").hidden && !$(".chth .cheta").querySelector(".etab"), "no estimate bar while they are idle");
+  ok(!$(".chth .etab"), "the thread's header holds no estimate bar: it is their Crew card's");
   ok(JSON.parse(localStorage.getItem("lcars.chats")).list.every(function (t) { return t.id.indexOf("eng-") !== 0; }),
      "and their thread is not saved here: the transcript is the server's");
   var rtFirst = $(".chth .chlog").children[0], rtAns = $(".chth .chlog").children[1];
@@ -14269,16 +17836,9 @@ var sayQ = say;
   ok($(".chth .chlog").children[0] === rtFirst && $(".chth .chlog").children[1] === rtAns, "a poll extends the answer in place");
   has(rtAns.innerHTML, "Built clean.", "with the new words");
   has($(".chth .chlog").innerHTML, "working", "and says they are working");
-  ok(!$(".chth .cheta").hidden && /no estimate yet/.test($(".chth .cheta").textContent), "their estimate's bar at the top while they work: none yet");
-  engPoll1 = { session: "s1", next: 400, first: 0, status: "working", events: [], eta_min: 40, task_started_at: Math.floor(Date.now() / 1000) - 12 * 60 - 5 };
-  await engPoll(rt); await settle(1);
-  has($(".chth .cheta").textContent, "12 of about 40 min", "then elapsed of the estimate");
-  engPoll1 = { session: "s1", next: 400, first: 0, status: "working", events: [], eta_min: 40, task_started_at: Math.floor(Date.now() / 1000) - 48 * 60 - 5 };
-  await engPoll(rt); await settle(1);
-  ok($(".chth .cheta").querySelector(".etab.over") && /8 min over the estimate of 40/.test($(".chth .cheta").textContent), "and past it, amber");
-  engPoll1 = { session: "s1", next: 400, first: 0, status: "working", events: [], eta_min: 40, expected_min: 8, ratio_from: "crew", task_started_at: Math.floor(Date.now() / 1000) - 2 * 60 - 5 };
-  await engPoll(rt); await settle(1);
-  has($(".chth .cheta").textContent, "2 of 8 min (said 40, expected 8)", "calibrated: against the expected, said beside it");
+  ok(!$(".chth .etab"), "nor while they work");
+  has(crewCardHtml({ name: "reyes-k9", title: "Chief Ana Reyes", status: "working", eta_min: 40, task_started_at: Math.floor(Date.now() / 1000) - 12 * 60 - 5 }),
+      "12 of about 40 min", "the card has it, elapsed of the estimate");
   console.log("-- the screen while the voice speaks and works (voice-live-narration.md 4, slice 5) --");
   var s5N = Math.floor(Date.now() / 1000);
   engPoll1 = { session: "s1", next: 410, first: 0, status: "working", now: s5N,
@@ -14395,8 +17955,11 @@ var sayQ = say;
   ok($(".chth .chlog").innerHTML.indexOf("queued") < 0, "in the transcript: the queued mark goes");
   eq(rt.msgs.filter(function (m) { return m.text === "and the dentist"; }).length, 1, "and the message is there once");
 
-  // their inbox: crew_inbox entries not done, titled "<name> ← <from>: …"
-  ok($(".chth .chinbox").hidden, "nothing waiting: no inbox block");
+  // their inbox (crew_inbox entries not done, titled "<name> ← <from>: …"):
+  // each a queued bubble at the end of the log (chat-rebuild.md 5.3, F), no block over the box
+  var ibEl = function (id) { var b = $(".chth .chlog").querySelector('[data-inopen="' + id + '"]'); return b && b.closest(".chm"); };
+  ok(!$(".chth .chlog").querySelector("[data-inopen]"), "nothing waiting: no queued order in the log");
+  ok(!$(".chth .chinbox"), "and no inbox block over the box");
   var ibTop = st.all.reduce(function (m, e) { return Math.max(m, e.id); }, 0);
   var ibMk = function (n, title, content, done, ago) {
     var at = new Date(Date.now() - ago * 60000).toISOString().slice(0, 19).replace("T", " ");
@@ -14404,32 +17967,37 @@ var sayQ = say;
               deleted: 0, done_bool: done, content_length: content.length };
     st.all.unshift(r); st.byId.set(r.id, r); return r;
   };
-  var ib2 = ibMk(2, "reyes-c20 ← ship: [ship] the build broke", "[ship] the build broke\non deb", 0, 3);
+  var ib2 = ibMk(2, "reyes-c20 ← ship: [ship] the build broke", "[ship] the build broke\non deb\nline 3\nline 4\nline 5\nline 6", 0, 3);
   var ib1 = ibMk(1, "reyes-c20 ← No.1 [fresh]: [No.1] fix the valve", "[No.1] fix the valve\nand test it on the phone", 0, 20);
   ibMk(3, "kim-c32 ← No.1: [No.1] not his", "[No.1] not his", 0, 5);
   ibMk(4, "reyes-c20 ← No.1: [No.1] already typed", "[No.1] already typed", 1, 60);
+  var ib5 = ibMk(5, "reyes-c20 ← captain: check the boiler", "check the boiler", 0, 0);
+  // his own, sent from here and queued: its bubble and its row are one
+  rt.eng.pending.push({ role: "user", text: "check the boiler", state: "queued", why: "#2 in line for the seat, after Lieutenant Harry Kim" });
   refresh(); await settle(1);
-  var ibBox = $(".chth .chinbox");
-  ok(!ibBox.hidden, "two waiting: the inbox block over the box");
-  var ibItems = ibBox.querySelectorAll("li[data-inid]");
-  eq(Array.prototype.map.call(ibItems, function (l) { return Number(l.dataset.inid); }).join(","), ib1.id + "," + ib2.id,
-     "theirs only, the delivered left out, oldest first");
-  has(ibBox.innerHTML, "2 waiting", "it says how many");
-  has(ibBox.innerHTML, "seat: Lieutenant Harry Kim", "and who holds the seat, by name");
-  has(ibItems[0].innerHTML, "Number One", "each its sender: Number One");
-  has(ibItems[1].innerHTML, "the ship", "the ship");
-  has(ibItems[0].innerHTML, "queued 20m ago", "when it was queued");
-  has(ibItems[0].innerHTML, "[No.1] fix the valve", "its first line");
-  ok(ibItems[0].innerHTML.indexOf("test it on the phone") < 0, "folded: not the rest");
-  click(ibItems[0].querySelector(".chinx"));
-  has($(".chth .chinbox").querySelector('li[data-inid="' + ib1.id + '"]').innerHTML, "and test it on the phone", "a tap opens the whole order, at once");
-  eq($(".chth .chinbox").querySelector('li[data-inid="' + ib1.id + '"] .chinx').getAttribute("aria-expanded"), "true", "and says it is open");
-  has(engRowHtml(crewEngs[0]), "2 waiting", "their Crew row counts what waits");
-  ok(engRowHtml(crewEngs[1]).indexOf("waiting") < 0, "one with nothing waiting has no count");
+  ok(!$(".chth .chinbox"), "three waiting: still no block over the box");
+  var ibOpens = $(".chth .chlog").querySelectorAll("[data-inopen]");
+  eq(Array.prototype.map.call(ibOpens, function (b) { return Number(b.dataset.inopen); }).join(","), ib1.id + "," + ib2.id + "," + ib5.id,
+     "theirs only, the delivered left out, oldest first, each with Open");
+  var ibKids = $(".chth .chlog").children;
+  ok(ibKids[ibKids.length - 1] === ibEl(ib5.id), "at the end of the log");
+  eq($(".chth .chlog").innerHTML.split("check the boiler").length - 1, 1, "his waiting message drawn once");
+  ok(ibEl(ib5.id).classList.contains("me") && ibEl(ib5.id).querySelector(".chbub"), "his on the right, his bubble");
+  ok(ibEl(ib1.id).querySelector(".chship") && ibEl(ib2.id).querySelector(".chship"), "Number One's and the ship's as ship notices");
+  has(ibEl(ib1.id).innerHTML, "Number One", "each its sender: Number One");
+  has(ibEl(ib1.id).querySelector(".chmark").textContent, "queued, ", "marked queued, in words");
+  has(ibEl(ib1.id).querySelector(".chmark").textContent, "20m ago", "with when it was queued");
+  has(ibEl(ib5.id).querySelector(".chmark").textContent, "just now", "his too");
+  has(ibEl(ib1.id).innerHTML, "fix the valve", "its words");
+  has(ibEl(ib1.id).innerHTML, "and test it on the phone", "a short one whole");
+  ok(ibEl(ib1.id).innerHTML.indexOf("[No.1]") < 0, "its tag a chip, not words");
+  ok(ibEl(ib2.id).querySelector("[data-shipx]") && !ibEl(ib1.id).querySelector("[data-shipx]"), "a long one folded, with more");
+  has(convRowHtml(engRow(crewEngs[0])), "3 waiting", "their Crew row counts what waits");
+  ok(convRowHtml(engRow(crewEngs[1])).indexOf("waiting") < 0, "one with nothing waiting has no count");
   // Open: the entry in the editor
   var ibSel = [], ibSelWas = select, ibCoWas = closeOv;
   select = function (id) { ibSel.push(id); }; closeOv = function () {};
-  click($(".chth .chinbox").querySelector('[data-inopen="' + ib2.id + '"]'));
+  click($(".chth .chlog").querySelector('[data-inopen="' + ib2.id + '"]'));
   eq(ibSel.join(","), String(ib2.id), "Open opens that entry in the editor (select)");
   ibSel = [];
   var ibHit = vMatch(vWords("open the waiting order"), 0);
@@ -14441,19 +18009,38 @@ var sayQ = say;
   select = ibSelWas; closeOv = ibCoWas;
   // delivered: /events brings done 1 and the item goes
   ib1.done_bool = 1; refresh(); await settle(1);
-  eq($(".chth .chinbox").querySelectorAll("li[data-inid]").length, 1, "one delivered: it leaves the block");
-  has($(".chth .chinbox").innerHTML, "1 waiting", "the count follows");
-  has(engRowHtml(crewEngs[0]), "1 waiting", "and so does the row's");
-  ib2.done_bool = 1; refresh(); await settle(1);
-  ok($(".chth .chinbox").hidden && !$(".chth .chinbox").innerHTML, "none waiting: the block goes");
-  ok(engRowHtml(crewEngs[0]).indexOf("waiting") < 0, "and the count");
-  st.all = st.all.filter(function (r) { return !(r.id > ibTop && r.id <= ibTop + 4); });
-  for (var ibI = 1; ibI <= 4; ibI++) st.byId.delete(ibTop + ibI);
+  ok(!ibEl(ib1.id) && ibEl(ib2.id), "one delivered: it leaves the log");
+  eq($(".chth .chlog").querySelectorAll("[data-inopen]").length, 2, "the count follows");
+  has(convRowHtml(engRow(crewEngs[0])), "2 waiting", "and so does the row's");
+  ib2.done_bool = 1; ib5.done_bool = 1;
+  rt.eng.pending = rt.eng.pending.filter(function (x) { return x.text !== "check the boiler"; });
+  refresh(); await settle(1);
+  ok(!$(".chth .chlog").querySelector("[data-inopen]"), "none waiting: no queued order left");
+  ok(convRowHtml(engRow(crewEngs[0])).indexOf("waiting") < 0, "and the count");
+  st.all = st.all.filter(function (r) { return !(r.id > ibTop && r.id <= ibTop + 5); });
+  for (var ibI = 1; ibI <= 5; ibI++) st.byId.delete(ibTop + ibI);
   refresh();
   engSay1 = function () { return Promise.reject(new Error("the seat is stopped")); };
   await chatSend("one more"); await settle(2);
   has($(".chth .chlog").innerHTML, "not sent", "a message that did not go says so on its bubble");
   eq($(".chth .chbox").value, "one more", "and its words are back in the box");
+  engSay1 = { ok: true }; engPosts = [];
+  click($(".chth .chlog").querySelector("[data-retry]")); await settle(2);
+  eq(engPosts.filter(function (u) { return /^POST \/engineer\/reyes-c20\/say .*one more/.test(u); }).length, 1, "Retry on an engineer's: exactly one /say, with its words");
+  // CO-8 for an engineer: a refused /say says so in words, never its status or the server's text
+  $(".chth .chbox").value = "";
+  engSay1 = function () { var t = JSON.stringify({ error: "upstream said 502 Bad Gateway" });
+    return Promise.resolve({ ok: false, status: 502, statusText: "Bad Gateway", json: function () { return Promise.resolve(JSON.parse(t)); },
+      text: function () { return Promise.resolve(t); }, headers: { get: function () { return "application/json"; } } }); };
+  await chatSend("and the gauge"); await settle(2);
+  var erU = rt.eng.pending.find(function (x) { return x.text === "and the gauge"; });
+  var erEl = erU && $(".chth .chlog").children[engMsgs(rt).indexOf(erU)], erMk = erEl && erEl.querySelector(".chmark");
+  eq(erMk ? erMk.textContent : "", "not sent: the server refused the message Retry", "CO-8: an engineer's refused message, in words");
+  ok(erMk && !/\d{3}|Gateway|upstream/.test(erMk.textContent), "no status code, no server text");
+  engSay1 = function () { return Promise.reject(new TypeError("Failed to fetch")); };
+  await chatSend("and the dial"); await settle(2);
+  erU = rt.eng.pending.find(function (x) { return x.text === "and the dial"; });
+  eq(erU && erU.why, "the connection ended", "CO-8: a failed connection: the connection ended");
   $(".chth .chbox").value = ""; rt.eng.pending = []; engSay1 = { ok: true };
 
   // the question on their screen
@@ -14467,22 +18054,251 @@ var sayQ = say;
   has($(".chth .chlog").innerHTML, "Answered: 1. Yes, proceed", "into what was answered");
   await settle(2);
   ok(engPosts.some(function (u) { return /\/reyes-c20\/key .*"1"/.test(u); }), "and the key goes to their screen");
+  // AC-5: a boxed screen (Hermes's approval) is chips too, its borders off,
+  // never "Always allow"; the clarify panel's ▸ marks the selection
+  var hqChips = function (screen) {
+    engPoll1 = { session: "s1", next: 500, first: 0, status: "blocked", events: [], screen: screen };
+    return engPoll(rt).then(function () { return settle(1); }).then(function () {
+      return [].map.call($(".chth .chqcard").querySelectorAll(".chqopt"), function (b) { return b.dataset.k; }).join(",");
+    });
+  };
+  eq(await hqChips(HERMES_ASKS.screens.approval), "1,2,4", "AC-5: the approval's box is chips 1, 2 and 4");
+  ok(!/always allow/i.test($(".chth .chqcard").querySelector(".chqopts").innerHTML), "AC-5: no Always allow chip");
+  ok(!/[║╔]/.test($(".chth .chqcard").innerHTML), "AC-5: no box border in the card");
+  eq(await hqChips(HERMES_ASKS.screens.clarify), "1,2,3", "AC-5: the clarify panel's ▸ choices are chips 1-3");
+  await hqChips("  \n ");
+  ok(/waiting on an answer on their screen/i.test($(".chth .chqcard").innerHTML), "AC-5: an empty screen says what it waits on");
+  eq($(".chth .chqcard").querySelectorAll('.mini[data-k]').length, 4, "AC-5: with the four keys");
+  // AC-2: Number One's question by data (the poll's ask): one at a time, its
+  // choices buttons in its words, the field, the approval's three
+  var hqAsk = function (ask) {
+    engPoll1 = { session: "s1", next: 500, first: 0, status: "blocked", events: [], screen: HERMES_ASKS.screens.clarify, ask: ask };
+    return engPoll(rt).then(function () { return settle(1); }).then(function () { return $(".chth .chqcard"); });
+  };
+  var hqLabels = function (c) { return [].map.call(c.querySelectorAll(".oqc[data-l]"), function (b) { return b.dataset.l; }).join(","); };
+  var hqc = await hqAsk(HERMES_ASKS.asks.clarify);
+  ok(!hqc.hidden, "AC-2: an ask is a card over the box");
+  has(hqc.innerHTML, "1 of 3", "AC-2: one question at a time, 1 of 3");
+  has(hqc.innerHTML, "Which branch takes the fix?", "AC-2: its text whole");
+  eq(hqLabels(hqc), "main,a new branch", "AC-2: a button per choice, in its words alone");
+  ok(!!hqc.querySelector('.oqc[data-k="1"] .oqrec') && !hqc.querySelector(".oqc.rec"),
+     "AC-2, CO-5: the first says recommended, a word in it; no fill of its own");
+  ok(!hqc.querySelector('.oqc[data-k="2"] .oqrec'), "AC-2: and only the first");
+  eq(hqc.querySelector('.oqc[data-k="other"]').textContent, "Other…", "CO-4: Other… the last choice");
+  eq(hqc.querySelectorAll("textarea").length + ":" + hqc.querySelectorAll('[data-k="send"]').length, "0:0", "CO-4: the card has no field and no Send of its own");
+  ok(!hqc.querySelector(".oqc[aria-pressed]"), "CO-6: a single-select's choices no box");
+  ok(!/[║╔╚═─▸❯]|↑\/↓|quick pick|Enter lock/.test(hqc.innerHTML), "AC-2: no box character or key-hint line in the card");
+  rt.eng.asked = {}; rt.eng.asked[HERMES_ASKS.asks.clarify.id + ":q0"] = { a: "main", s: "sending" }; engCard(rt);
+  has(hqc.innerHTML, "2 of 3", "AC-2: an answer sending: the next question at once");
+  eq(hqc.querySelectorAll('.oqc[aria-pressed="false"]').length, 3, "AC-2, CO-6: a multi-select's choices each a box, unticked");
+  rt.eng.asked = {};
+  var hqDone = JSON.parse(JSON.stringify(HERMES_ASKS.asks.clarify)); hqDone.questions[0].done = hqDone.questions[1].done = true;
+  hqc = await hqAsk(hqDone);
+  has(hqc.innerHTML, "3 of 3", "AC-2: the answered passed over");
+  eq(hqc.querySelectorAll(".oqc").length + ":" + hqc.querySelector(".oqc").textContent, "1:Answer…", "AC-2, CO-4: an open question's only chip is Answer…");
+  hqc = await hqAsk(HERMES_ASKS.asks.approval);
+  eq(hqc.querySelector("code").textContent, "make check", "AC-2: the approval's command whole, in a code block");
+  eq(hqc.querySelectorAll("button").length, 3, "AC-2: exactly three buttons");
+  eq(hqLabels(hqc), "Allow once,Allow for this session,Deny", "AC-2: allow once, for this session, deny");
+  ok(!/always/i.test(hqc.innerHTML), "AC-2: never always");
+  ok(!hqc.querySelector(".rec") && !hqc.querySelector(".on") && !hqc.querySelector(".oqrec"), "AC-2: none pre-selected or recommended");
+  // AC-3, AC-4: an answer by data folds at once and goes to /answer as
+  // replies.json's `sent` has it (never a key, never the outbox); a failure's
+  // line and Retry; 409 folds; the orders
+  var hqWas = fetch, hqGate = [], hqBodies = [], hqEnt = 0, hqKeys = engPosts.length;
+  fetch = function (url, o) {
+    if (/\/entries/.test(String(url)) && o && /POST|PUT|PATCH/.test(o.method || "")) hqEnt++;
+    if (!/\/answer$/.test(String(url))) return hqWas.apply(this, arguments);
+    hqBodies.push(o.body);
+    return new Promise(function (y) { hqGate.push(y); });
+  };
+  var hqEnd = function (status, err) {
+    hqGate.shift()(status === 200 ? engJson({ ok: true, status: "ok" }) : { ok: false, status: status, statusText: "x",
+      text: function () { return Promise.resolve(JSON.stringify({ error: err })); } });
+    return settle(2);
+  };
+  var hqSay = function (s) { var h = vMatch(vWords(s), 0); h.cmd.fn(h.arg); return settle(1); };
+  var hqLog = function () { return $(".chth .chlog").innerHTML; };
+  var hqCl = HERMES_ASKS.asks.clarify, hqB = function (qid, a) { return JSON.stringify({ kind: "clarify", id: hqCl.id, qid: qid, answer: a }); };
+  rt.eng.asked = {};
+  hqc = await hqAsk(hqCl);
+  await hqSay("answer 2");
+  has(hqLog(), "Answered: a new branch<span class=\"cwait\">", "AC-3: the fold at once, marked sending");
+  has(hqc.innerHTML, "2 of 3", "AC-3: and the next question, before the POST settles");
+  eq(hqBodies[0], hqB("q0", "a new branch"), "AC-3: \"answer 2\" posts replies.json's first lock");
+  await hqEnd(500, "the gateway is down");
+  has(hqLog(), "not sent: the gateway is down", "AC-3: a failure says so on its line");
+  has(hqc.innerHTML, "1 of 3", "AC-3: the question back");
+  ok(hqc.querySelector('.oqc[data-k="2"]').classList.contains("on") && !!hqc.querySelector(".oqst.bad"), "AC-3: its pick kept, the reason red");
+  click(hqc.querySelector('[data-k="retry"]')); await settle(1);
+  eq(hqBodies.length + ":" + hqBodies[1], "2:" + hqB("q0", "a new branch"), "AC-3: Retry posts once more");
+  var hqBox = chatFm().box;
+  click(hqc.querySelector('.oqc[data-k="1"]')); await settle(1);
+  eq(chatFm().send.textContent + ":" + hqBox.placeholder, "Done:Your answer for Chief Ana Reyes", "CO-4: a multi's choice arms the composer: Done");
+  ok(chatFm().send.classList.contains("lit") && !chatFm().send.disabled, "CO-2: a pick lights Done");
+  input(hqBox, "and lint"); hqBox.focus();
+  await hqEnd(200);
+  eq(hqc.querySelector('.oqc[data-k="1"]').getAttribute("aria-pressed") + ":" + hqBox.value, "true:and lint",
+     "AC-3: a multi's choice toggles, the typed text kept, across the answer before it settling");
+  eq(document.activeElement, hqBox, "AC-3: and the box keeps its focus");
+  input(hqBox, "");
+  await hqSay("answer perf"); await hqSay("send the answer");
+  eq(hqBodies[2], hqB("q1", ["make check", "perf"]), "AC-4: \"answer perf\" and \"send the answer\" post the picks");
+  await hqEnd(200);
+  eq(chatFm().send.textContent + ":" + hqBox.placeholder, "Send:Message Chief Ana Reyes", "CO-4: Done sent: the composer a message again");
+  // CO-4 on the open question: a draft set aside, one field and one Send at each step, the draft back
+  var hqOne = function () {
+    var th = $(".chth");
+    return [].filter.call(th.querySelectorAll("textarea"), function (x) { return !x.hidden && !x.closest("[hidden]"); }).length + ":" +
+      (th.querySelectorAll('.chsend').length + th.querySelectorAll('.chqcard [data-k="send"]').length);
+  };
+  input(hqBox, "a draft of mine");
+  eq(hqOne(), "1:1", "CO-4: one field and one Send, the question up");
+  click(hqc.querySelector('[data-k="other"]')); await settle(1);
+  eq(hqBox.value + "|" + hqBox.placeholder + "|" + chatFm().send.textContent, "|Your answer for Chief Ana Reyes|Answer",
+     "CO-4: Answer… arms the box: the draft set aside, its placeholder, Send reads Answer");
+  eq(document.activeElement, hqBox, "CO-4: and focuses it");
+  eq(hqOne(), "1:1", "CO-4: still one field and one Send, armed");
+  input(hqBox, "Fix the frobnicator");
+  // keepKbTaps holds the armed Send too: a touch keeps the keyboard, presses once
+  hqBox.focus();
+  var hqPd = dispatch(chatFm().send, "pointerdown", { pointerType: "touch", clientX: 5, clientY: 5 });
+  dispatch(chatFm().send, "pointerup", { pointerType: "touch", clientX: 5, clientY: 5 });
+  dispatch(chatFm().send, "click", { isTrusted: true });
+  await settle(1);
+  ok(hqPd.defaultPrevented, "keepKbTaps: the armed Send's touch keeps the keyboard up");
+  eq(hqBodies[3], hqB("q2", "Fix the frobnicator"), "AC-3: Send posts the typed answer");
+  eq(hqBox.value + "|" + hqBox.placeholder, "a draft of mine|Message Chief Ana Reyes", "CO-4: the answer sent: the draft back, a message again");
+  input(hqBox, "");
+  await hqEnd(409, "already answered");
+  ok(hqc.hidden && /Fix the frobnicator: already answered/.test(hqLog()), "AC-3: a 409 folds the question, said");
+  var hqYes = JSON.parse(JSON.stringify(hqCl));
+  hqYes.id = "srq-yes"; hqYes.questions = [{ qid: "q0", text: "Ship it?", choices: ["Revert (safer)", "Yes, ship it"], rec: false, multi: false, done: false }];
+  hqc = await hqAsk(hqYes);
+  await hqSay("answer yes ship it.");
+  eq(hqBodies[4], JSON.stringify({ kind: "clarify", id: "srq-yes", qid: "q0", answer: "Yes, ship it" }), "AC-4: a choice's words matched past its comma and a full stop");
+  await hqEnd(200);
+  hqc = await hqAsk(HERMES_ASKS.asks.approval);
+  await hqSay("answer always allow");
+  has($("#toast").textContent, "Allow once, Allow for this session, Deny", "AC-4: a word on no choice names the three");
+  varPressSaid("up"); await settle(1);
+  eq(hqBodies.length, 5, "AC-4: and nothing is sent");
+  click(hqc.querySelector('[data-k="3"]')); await settle(1);
+  eq(hqBodies[5], JSON.stringify({ kind: "approval", id: HERMES_ASKS.asks.approval.id, gen: 1, choice: "deny" }), "AC-3: Deny posts deny");
+  await hqEnd(200);
+  // BUG-2: a double tap on a choice - two presses in one moment - answers its
+  // question once, never the next one drawn under the same finger; a moment
+  // later that one takes its tap
+  var hqTwo = JSON.parse(JSON.stringify(hqCl));
+  hqTwo.id = "srq-two"; hqTwo.questions[1] = { qid: "q1", text: "Which day?", choices: ["today", "tomorrow"], rec: false, multi: false, done: false };
+  hqc = await hqAsk(hqTwo);
+  click(hqc.querySelector('.oqc[data-k="1"]')); click(hqc.querySelector('.oqc[data-k="1"]'));
+  eq(hqBodies.length + ":" + hqBodies[6], "7:" + JSON.stringify({ kind: "clarify", id: "srq-two", qid: "q0", answer: "main" }),
+     "BUG-2: two presses in one moment send once");
+  await settle(1);
+  click(hqc.querySelector('.oqc[data-k="2"]')); await settle(1);
+  eq(hqBodies[7], JSON.stringify({ kind: "clarify", id: "srq-two", qid: "q1", answer: "tomorrow" }), "BUG-2: the next question's tap a moment later sends");
+  await hqEnd(200); await hqEnd(200);
+  // the bodies by the request log (chat-rebuild.md 5.4, 5: they hold across
+  // the card's rewrite): a multi's picks with words as one answer, and the
+  // approval's other two
+  rt.eng.asked = {};
+  var hqMw = JSON.parse(JSON.stringify(hqCl)); hqMw.id = "srq-mw"; hqMw.questions[0].done = true;
+  hqc = await hqAsk(hqMw);
+  has(hqc.innerHTML, "2 of 3", "(the multi up)");
+  await hqSay("answer perf");
+  input(chatFm().box, "and lint");
+  await hqSay("send the answer");
+  eq(hqBodies[8], JSON.stringify({ kind: "clarify", id: "srq-mw", qid: "q1", answer: ["perf", "and lint"] }), "a multi's picks and the typed words: one answer");
+  await hqEnd(200);
+  rt.eng.asked = {};
+  hqc = await hqAsk(HERMES_ASKS.asks.approval);
+  click(hqc.querySelector('[data-k="1"]')); await settle(1);
+  eq(hqBodies[9], JSON.stringify({ kind: "approval", id: HERMES_ASKS.asks.approval.id, gen: 1, choice: "once" }), "Allow once posts once");
+  await hqEnd(200);
+  rt.eng.asked = {};
+  hqc = await hqAsk(HERMES_ASKS.asks.approval);
+  click(hqc.querySelector('[data-k="2"]')); await settle(1);
+  eq(hqBodies[10], JSON.stringify({ kind: "approval", id: HERMES_ASKS.asks.approval.id, gen: 1, choice: "session" }), "Allow for this session posts session");
+  await hqEnd(200);
+  eq(hqBodies.length, 11, "one request per answer, none else");
+  // chat-rebuild 5.4, 8: the card never loses a question or answers the
+  // wrong one. Read on the request log, not the card's markup: the words go
+  // where the page takes them (the card's field before 4b, the composer
+  // armed by Other… after) and are sent by that Send
+  var hqUrls = [], hqIn = fetch;
+  fetch = function (url) { hqUrls.push(String(url).replace(/^https?:\/\/[^\/]*/, "")); return hqIn.apply(this, arguments); };
+  var hqWords = function (s) {
+    var c = $(".chth .chqcard"), f = c.querySelector("textarea.oqa");
+    if (!f) { var cs = c.querySelectorAll(".oqc"); click(cs[cs.length - 1]); f = chatFm().box; }
+    input(f, s);
+  };
+  var hqGo = function () { var s = $(".chth .chqcard").querySelector('.oqacts [data-k="send"]'); click(s || chatFm().send); return settle(1); };
+  var hqSent = function (re) { return hqUrls.filter(function (u) { return re.test(u); }).length; };
+  rt.eng.asked = {}; hqUrls.length = 0;
+  hqc = await hqAsk(hqCl);
+  hqWords("a release branch"); await hqGo();
+  eq(hqBodies.length + ":" + hqBodies[11], "12:" + hqB("q0", "a release branch"), "5.4, 8: the question's own words: one /answer, to the question they were typed for");
+  eq(hqSent(/\/say$|\/quick$|\/chat$/), 0, "5.4, 8: an answer is never a message: no /say, no /quick, no /chat");
+  await hqEnd(200);
+  rt.eng.asked = {}; hqUrls.length = 0;
+  hqc = await hqAsk(hqCl);
+  input(chatFm().box, "a note for later"); click(chatFm().send); await settle(2);
+  eq(hqBodies.length + ":" + hqSent(/\/say$/), "12:1", "5.4, 8: with a question up, the box's own Send is a message: one /say, no /answer");
+  rt.eng.pending = []; chatFm().box.value = ""; chatChrome();
+  // the words typed for q0, and q0 answered elsewhere (its screen, a 409)
+  // before Send: in that moment nothing is posted, q1 is not answered
+  var hqGone = JSON.parse(JSON.stringify(hqCl)); hqGone.questions[0].done = true;
+  rt.eng.asked = {};
+  hqc = await hqAsk(hqCl);
+  hqWords("for the first question");
+  rt.eng.st.ask = hqGone;       // the poll's word, before its repaint
+  await hqGo();
+  eq(hqBodies.length, 12, "5.4, 8: armed on q0, q0 gone before Send: nothing posted, q1 not answered");
+  ok(chatFm().box.value.indexOf("for the first question") === 0 && !chatFm().ans, "5.4, 8: the composer disarmed, the words kept in the box");
+  chatFm().box.value = "";
+  while (hqGate.length) await hqEnd(200);
+  // and the poll's repaint: the words back in the box, nothing posted
+  rt.eng.asked = {}; var hqN = hqBodies.length;
+  hqc = await hqAsk(hqCl);
+  hqWords("for the first question");
+  await hqAsk(hqGone);
+  ok(chatFm().box.value.indexOf("for the first question") >= 0, "5.4, 8: a question gone while armed: the words kept, in the box");
+  has($("#toast").textContent, "that question was answered", "5.4, 8: and said");
+  // Escape gives the box back: the words typed and the draft
+  hqc = await hqAsk(hqCl);
+  chatFm().box.value = "the draft";
+  hqWords("half an answer");
+  ok(chatEscape(), "CO-4: Escape is taken by the armed box");
+  eq(chatFm().box.value + "|" + !!chatFm().ans, "half an answer\n\nthe draft|false", "CO-4: Escape: disarmed, nothing lost");
+  eq(hqBodies.length, hqN, "5.4, 8: a question gone: nothing posted for it");
+  chatFm().box.value = ""; chatChrome();
+  fetch = hqIn;
+  ok(!engPosts.slice(hqKeys).some(function (u) { return /\/key/.test(u); }) && !hqEnt, "AC-3: with an ask, no key and no entry written");
+  fetch = hqWas; rt.eng.asked = {};
+  engPoll1 = { session: "s1", next: 500, first: 0, status: "blocked", events: [], screen: HERMES_ASKS.screens.approval };
+  rt.eng.answered = false; await engPoll(rt); await settle(1);
+  await hqSay("answer up"); await settle(2);
+  ok(engPosts.slice(hqKeys).some(function (u) { return /\/key .*"up"/.test(u); }), "AC-4: the fallback's \"answer up\" a key as before");
 
-  // deploy: asked in the sheet, then followed in the thread
+  // deploy: asked on their Crew card (chat-rebuild 5.8), then followed in the thread
   engPoll1 = { session: "s1", next: 500, first: 0, status: "idle", events: [],
                git: { branch: "eng/reyes-c20", ahead: 2, last: "Fix the boiler", base: "deb" }, deploy: { state: "done", verb: "deploy" } };
   await engPoll(rt); await settle(1);
   click($(".chth .chmore"));
-  var depOpt = $(".chth .chsheet").querySelector('[data-act="deploy"]');
-  ok(depOpt && !depOpt.disabled, "⋯ has Deploy, with commits to deploy");
-  click(depOpt);
-  has($(".chth .chsheet").innerHTML, "Deploy Chief Ana Reyes", "which asks first");
-  has($(".chth .chsheet").innerHTML, "Fix the boiler", "naming what goes");
-  click($(".chth .chsheet").querySelector('.pill[data-act="deploy"]'));
-  ok($(".chth .chscrim").hidden, "yes closes the sheet");
-  has($(".chth .chlog").innerHTML, "Deploy asked for", "and the thread says so at once");
+  ok(!$(".chth .chsheet").querySelector('[data-act="deploy"]') && $(".chth .chsheet").querySelector('[data-act="card"]'),
+     "⋯ has no Deploy: Crew card › in its place");
+  chatSheet("");
+  await vMatch(vWords("deploy this"), 0).cmd.fn(); await settle(2);
+  ok($("#qtl") && !$("#qscrim").hidden, "\"deploy this\": the Crew view at their card, asking first");
+  has($("#qscrim .chsheet").innerHTML, "Deploy Chief Ana Reyes", "which asks first");
+  has($("#qscrim .chsheet").innerHTML, "Fix the boiler", "naming what goes");
+  click($("#qscrim .chsheet").querySelector('.pill[data-act="yes"]'));
+  ok($("#qscrim").hidden, "yes closes the sheet");
   await settle(2);
   ok(engPosts.some(function (u) { return u.indexOf("POST /engineer/reyes-c20/deploy") === 0; }), "the deploy is posted");
+  chatsOpen(rt.id); await settle(1);
+  has($(".chth .chlog").innerHTML, "Deploy asked for", "and their thread says so");
   ok(!rt.eng.deploy || rt.eng.deploy.line.text === "Deploy asked for", "an old deploy's state does not end the new one");
   engPoll1.deploy = { state: "running", verb: "deploy" }; await engPoll(rt); await settle(1);
   has($(".chth .chlog").innerHTML, "deploy running", "the line follows it");
@@ -14492,9 +18308,9 @@ var sayQ = say;
   // a deploy of their work started elsewhere (Number One) is told as it goes
   engPoll1.deploy = { started: 77, state: "running", verb: "deploy", name: "reyes-c20" }; await engPoll(rt); await settle(1);
   engPoll1.deploy = { started: 77, state: "done", verb: "deploy", name: "reyes-c20", msg: "0.161.0" }; await engPoll(rt); await settle(1);
-  has($(".chth .chlog").innerHTML, "Deploy · ✓ 0.161.0", "a deploy started elsewhere is told in the thread too");
+  has($(".chth .chlog").innerHTML, "Deploy: ✓ 0.161.0", "a deploy started elsewhere is told in the thread too");
   engPoll1.deploy = { started: 78, state: "running", verb: "deploy", name: "kim-c32" }; await engPoll(rt); await settle(1);
-  ok($(".chth .chlog").innerHTML.indexOf("kim") < 0 && rt.eng.done.filter(function (m) { return /^Deploy · /.test(m.text || ""); }).length === 2,
+  ok($(".chth .chlog").innerHTML.indexOf("kim") < 0 && rt.eng.done.filter(function (m) { return /^Deploy: /.test(m.text || ""); }).length === 2,
      "but not someone else's");
 
   // their model: the chip at once, pending until their poll says it took
@@ -14528,6 +18344,23 @@ var sayQ = say;
   ok($(".chth .chmodel").disabled, "and the chip is off for this login");
   localStorage.removeItem("lcars.eng.modelno");
   cfg.user = userWas2;
+
+  // the reasoning level in the chip, two spans and no dot (ui-rules.md); a
+  // limit's fallback names who answered, with no arrow, the pick on the status line
+  var pollWas = engPoll1;
+  engPoll1 = Object.assign({}, pollWas, { status: "idle", model: "haiku", effort: "xhigh", efforts: ["low", "high", "xhigh"] });
+  await engPoll(rt); await settle(1);
+  eq($(".chth .chmodel").textContent, "Haiku x high \u25be", "the chip says the model and the level, in the captain's word");
+  engPoll1 = Object.assign({}, pollWas, { status: "idle", harness: "hermes", model: "opus", model_asked: "fable", model_fallback: "opus",
+    model_why: "You've reached your Fable limit", effort: "high", efforts: ["low", "high"] });
+  await engPoll(rt); await settle(1);
+  eq($(".chth .chmodel").textContent, "Opus high \u25be", "a fallback's chip names who answered, not pending");
+  has($(".chth .chstat").textContent, "Fable asked, Opus answered", "and the status line says the pick");
+  engPoll1 = Object.assign({}, engPoll1, { model_fallback: "", model_why: "" });
+  await engPoll(rt); await settle(1);
+  eq($(".chth .chmodel").textContent, "Fable high \u22ef", "a switch waiting is the pick, pending");
+  engPoll1 = pollWas;
+  await engPoll(rt); await settle(1);
 
   // their earlier conversations: one kept by a clear, listed by task and
   // date, opened read-only in the same thread, the current one back after
@@ -14638,6 +18471,44 @@ var sayQ = say;
   fetch = scrollFetch;
   delete sLog.scrollHeight;
   sLog.clientHeight = sLogH;
+
+  // Number One's in Hermes: session ids `local-<hex>`, and a compaction
+  // (the session rotated, the part before it kept with `compaction`) read
+  // as one conversation with the part after it, never as a clear
+  var hP1 = "local-" + "a1".repeat(32), hP2 = "local-" + "b2".repeat(32);
+  var atC = Math.floor(new Date(2026, 10, 3, 13, 29).getTime() / 1000), atD = Math.floor(new Date(2026, 10, 3, 21, 7).getTime() / 1000);
+  engPoll1 = Object.assign({}, engPoll1, { status: "idle", first: 0, task: "chat stage 8", events: [{ r: "me", t: "after the refresh" }],
+    past: [{ name: "before a compaction", session: hP1, at: atC, compaction: true }, { name: "handover", session: hP2, at: atD }] });
+  rt.eng.off = -1; rt.eng.olds = [];
+  await engPoll(rt); await settle(1);
+  Object.defineProperty(sLog, "scrollHeight", { get: function () { return sLog.children.length * 50; }, configurable: true });
+  sLog.clientHeight = 20;
+  fetch = function (url) {
+    var u = String(url), m = /past=(local-\w+)/.exec(u);
+    if (!m) return scrollFetch.apply(this, arguments);
+    engPosts.push("GET " + u.replace(/^.*\/engineer/, "/engineer"));
+    var pg = m[1] === hP2 ? { first: 0, events: [{ r: "me", t: "the second half" }, { r: "text", t: "After the summary." }] }
+                          : { first: 0, events: [{ r: "me", t: "the first half" }, { r: "text", t: "Before the summary." }] };
+    return engJson(Object.assign({}, engPoll1, pg, { viewing: m[1], next: 0 }));
+  };
+  engPosts = [];
+  sLog.scrollTop = 0;
+  await engEarlier(rt); await settle(1);
+  ok(engPosts.some(function (u) { return u.indexOf("before=-1&past=" + hP2) >= 0; }), "a Hermes session id is asked for whole");
+  has(sLog.innerHTML, "earlier in this conversation, before its compaction", "the top line: the part before a compaction, no name of its own");
+  sLog.scrollTop = 0;
+  await engEarlier(rt); await settle(1);
+  var h4 = sLog.innerHTML, order4 = ["Before the summary.", "\u25b2 compacted " + engPastWhen({ at: atC }),
+    "\u25bc the same conversation: \u201chandover\u201d \u00b7 cleared " + engPastWhen({ at: atD }), "After the summary.",
+    "\u25b2 \u201chandover\u201d \u00b7 cleared " + engPastWhen({ at: atD }), "after the refresh"].map(function (x) { return h4.indexOf(x); });
+  ok(order4.every(function (x, i) { return x >= 0 && (!i || x > order4[i - 1]); }),
+     "the compaction's two parts as one conversation, its divider no clear (" + order4.join(",") + ")");
+  ok(h4.indexOf("\u201cbefore a compaction\u201d") < 0, "the part before it is never named as a conversation");
+  ok(engUp(rt.eng) === null, "and nothing more to load");
+  fetch = scrollFetch;
+  delete sLog.scrollHeight;
+  sLog.clientHeight = sLogH;
+  rt.eng.olds = [];
   engPoll1 = Object.assign({}, engPoll1, { past: [], events: [] });
 
   // Number One, and his questions
@@ -14647,8 +18518,74 @@ var sayQ = say;
   ok(!engPosts.some(function (u) { return /number-one\/start/.test(u); }), "not started again when on duty");
   ok(engPosts.some(function (u) { return /number-one\/say .*status report/.test(u); }), "with the words said to him");
 
-  // his threads (no1-threads.md, section 13): labels on one conversation;
-  // the chips filter it, and the one picked tags what is sent
+  // his researchers (hermes-harness.md, slice 4): the delegate_task call's
+  // card, one row per child, a tap reading that child read-only through
+  // &past=, polled while it runs; "show the researchers" back to the card
+  var rsFetch = fetch, rsKid = "20261104_163742_adcfbb", rsState = "running", rsPolls = [], rsNow = Date.now() / 1000;
+  var rsDeleg = function () {
+    return { id: "deleg_28e07cf6", state: rsState, at: 1, nth: 0, model: "sonnet", tasks: [
+      { i: 0, goal: "Inventory the first half of TODO.md", state: rsState, sid: rsKid, start: rsNow - 125,
+        end: rsState === "running" ? 0 : rsNow - 5, model: "claude-sonnet-5-5[1m]", file: "/srv/x/notes/A1-todo.md" },
+      { i: 1, goal: "Inventory the design notes", state: "failed", sid: "", start: 0, end: 0, model: "sonnet", file: "" }] };
+  };
+  fetch = function (url) {
+    var u = String(url);
+    if (u.indexOf("/engineer/number-one?") < 0) return rsFetch.apply(this, arguments);
+    rsPolls.push(u.replace(/^.*\/engineer/, "/engineer"));
+    if (u.indexOf("past=" + rsKid) >= 0) {
+      return engJson({ session: "s-main", next: 20, first: 0, status: "idle", viewing: rsKid, now: rsNow,
+        researcher: Object.assign(rsDeleg().tasks[0], { deleg: "deleg_28e07cf6", dstate: rsState }),
+        events: /off=-1/.test(u) ? [{ r: "me", t: "Inventory the first half of TODO.md" }, { r: "tool", t: "Read: TODO.md", n: "Read" },
+                                    { r: "them", t: "Eighty items so far." }] : [] });
+    }
+    return engJson({ session: "s-main", next: 10, first: 0, status: "idle", delegs: [rsDeleg()], now: rsNow,
+      events: /off=-1/.test(u) ? [{ r: "me", t: "the inventory" }, { r: "them", t: "Sending two researchers." },
+                                  { r: "tool", t: "Agent", n: "Agent", d: "deleg_28e07cf6" }] : [] });
+  };
+  var rsT = chat;
+  rsT.eng.off = -1; await engPoll(rsT); await settle(1);
+  var rsCard = $(".chth .chlog .chrsrs");
+  ok(rsCard, "a card where Number One sent its researchers");
+  has(rsCard.textContent, "Researchers (2)", "named with how many");
+  has(rsCard.querySelector(".chshipt").textContent, "running", "and running while one is");
+  var rsRows = rsCard.querySelectorAll(".chrsr");
+  eq(rsRows.length, 2, "one row per child");
+  ["Inventory the first half of TODO.md", "running", "2 min", "Sonnet", "A1-todo.md"].forEach(function (w) {
+    has(rsRows[0].textContent, w, "a row: its goal, state, time, model and file");
+  });
+  ok(rsRows[1].disabled && rsRows[1].textContent.indexOf("failed") >= 0, "one with no session found: its state, not a door");
+  ok(rsCard.textContent.indexOf("\u00b7") < 0, "its facts apart, never dotted");
+  ok($(".chth .chlog .chtools") && !$(".chth .chlog .chtools").classList.contains("open"), "the steps stay folded beside it");
+  rsPolls = [];
+  click(rsRows[0]);
+  has($(".chth .chlog").innerHTML, "Opening the researcher", "a tap: the log says what is coming, at once");
+  await settle(3);
+  ok(rsPolls.some(function (u) { return u.indexOf("/engineer/number-one?off=-1&past=" + rsKid) === 0; }), "the child read with &past=<its session>");
+  var rsLog = $(".chth .chlog").innerHTML;
+  has(rsLog, "Eighty items so far.", "its words in the thread");
+  ok(rsLog.indexOf("Sending two researchers.") < 0, "and not Number One's");
+  has($(".chth .chlog .chship").textContent, "brief", "its first message is Number One's brief, not the captain's");
+  has(rsLog, "read-only", "marked read-only");
+  has($(".chth .chhdr .chstat").textContent, "Number One's researcher, running", "the header says whose and how it goes");
+  ok($(".chth .chbox").disabled, "nothing here steers it: the box is off");
+  ok(engViewLive(rsT.eng) && rsT.eng.timer, "polled while it runs");
+  rsState = "done";
+  await engPoll(rsT); await settle(1);
+  ok(!engViewLive(rsT.eng), "done: read once more, then not polled");
+  has($(".chth .chhdr .chstat").textContent, "researcher, done", "and the header says done");
+  eq(vMatch(vWords("show the researchers"), 0).cmd.say, "show the researchers", "the order");
+  eq(vMatch(vWords("show the helpers"), 0).cmd.say, "show the researchers", "by another name");
+  await vMatch(vWords("show the researchers"), 0).cmd.fn(); await settle(3);
+  ok(!rsT.eng.view && $(".chth .chlog .chrsrs"), "said: back in Number One's conversation, at the card");
+  has($(".chth .chlog .chrsrs .chshipt").textContent, "done", "the card done now too");
+  click($(".chth .chlog .chrsrs .chrsr"));
+  await settle(3);
+  ok(rsT.eng.view && rsT.eng.view.session === rsKid && !engViewLive(rsT.eng), "a done one opens read once");
+  engPast("", rsT); await settle(3);
+  fetch = rsFetch;
+
+  // his conversation with events of several rooms: one log, every room's
+  // messages in it (the thread chips went with no1-threads.md; rooms.md)
   var thrFetch = fetch, thrOps = [], thrSays = [], thrSayEnd = null, thrSayAns = { ok: true };
   var thrList = [{ id: "main", name: "Main" }, { id: "deck", name: "Deck redesign" }];
   fetch = function (url, o) {
@@ -14677,77 +18614,15 @@ var sayQ = say;
   var n1 = chat;
   n1.eng.off = -1;
   await engPoll(n1); await settle(2);
-  var thr = $(".chth .chthr"), chips = thr.querySelectorAll("[data-thr]");
-  ok(!thr.hidden && chips.length === 3 && thr.querySelector("[data-thrplus]"), "All, each thread, and +: chips under the header");
-  ok(chips[0].dataset.thr === "" && chips[0].getAttribute("aria-selected") === "true", "All first, and shown");
-  ok(thr.innerHTML.indexOf("chbadge") < 0, "no unread counts");
-  has($(".chth .chlog").innerHTML, "about the chairs", "All: every thread's messages");
+  has($(".chth .chlog").innerHTML, "about the chairs", "every room's messages, in one conversation");
   has($(".chth .chlog").innerHTML, "All quiet.", "main's too");
-  eq(n1.eng.done.filter(function (m) { return m.role === "asst"; }).length, 3, "an answer turning to another thread is a message of its own");
-  engPosts = [];
-  click(chips[2]);
-  eq(thr.querySelector('[aria-selected="true"]').dataset.thr, "deck", "a tap lights its chip at once");
-  ok($(".chth .chlog").innerHTML.indexOf("All quiet.") < 0 && $(".chth .chlog").innerHTML.indexOf("And main is fine.") < 0, "only deck's shown");
-  has($(".chth .chlog").innerHTML, "Chairs done.", "deck's answer shown");
-  ok(!engPosts.some(function (u) { return /^POST |thread=/.test(u); }), "a filter: nothing posted, nothing fetched by thread");
-  has($(".chth .chbox").placeholder, "in Deck redesign", "the box says which thread it goes to (never \"to <someone>\": iOS AutoFill Contact)");
-  has($(".chth .chhdr .chstat").textContent, "thread Deck redesign", "the header says which thread");
-  $(".chth .chbox").value = "how are the chairs"; $(".chth .chbox").oninput();
-  var thrSend = chatSend();
-  await settle(1);
-  has($(".chth .chlog").innerHTML, "sending", "the bubble at once, sending");
-  eq(thrSays[0] && thrSays[0].thread, "deck", "the say carries the thread");
-  thrSayEnd(); await thrSend; await settle(2);
-  eq(n1.eng.pending[n1.eng.pending.length - 1].state, "delivered", "delivered");
-  click(thr.querySelector("[data-thr=main]")); await settle(1);
-  ok($(".chth .chlog").innerHTML.indexOf("how are the chairs") < 0, "deck's bubble is not main's");
-  $(".chth .chbox").value = "and main"; $(".chth .chbox").oninput();
-  thrSend = chatSend(); await settle(1);
-  ok(!("thread" in thrSays[1]), "to main: no thread on the say");
-  thrSayEnd(); await thrSend; await settle(2);
-  click(thr.querySelector("[data-thr='']")); await settle(1);
-  has($(".chth .chlog").innerHTML, "how are the chairs", "All again: everything");
-  // a long press: rename and close
-  engThreadSheet("main");
-  ok($("#chthren") && $(".chth .chsheet [data-act=thr-close]").disabled, "main's sheet: Close is off");
-  chatSheet("");
-  engThreadSheet("deck");
-  ok(!$(".chth .chsheet [data-act=thr-close]").disabled, "another's: Close is on");
-  $("#chthren").value = "The bridge";
-  click($(".chth .chsheet [data-act=thr-ren]")); await settle(2);
-  eq(JSON.stringify(thrOps[thrOps.length - 1]), '{"op":"rename","id":"deck","name":"The bridge"}', "Rename posts op rename");
-  // +: the Rooms page's New room (rooms.md 6.1); the sheet stays (U, the voice)
-  click($(".chth .chthr [data-thrplus]")); await settle(3);
-  ok($("#rmnewhead") && !$("#rmnew").hidden, "+ opens the Rooms page at New room");
-  rmStop(); rm.newOpen = false;
-  chatsOpen(n1.id); await settle(2);
-  engThreadsSheet(); await settle(1);
-  ok($("#chthhead") && $("#chthseed"), "the sheet: a name and the opening message");
-  ok(!$(".chth .chsheet [data-act=thr-fork]"), "no Branch");
-  $("#chthhead").value = "Web app"; $("#chthseed").value = "Look at the console's header.";
-  click($(".chth .chsheet [data-act=thr-new]"));
-  ok($(".chth .chthr [data-thr=web-app]") && $(".chth .chthr [data-thr=web-app]").classList.contains("pend"), "its chip at once, pending");
-  eq(n1.eng.thread, "web-app", "and picked");
-  await settle(3);
-  eq(JSON.stringify(thrOps[thrOps.length - 1]), '{"op":"new","id":"web-app","name":"Web app"}', "New posts op new, the id from the name");
-  eq(thrSays[2] && thrSays[2].thread, "web-app", "the opening message: a say into it");
-  has(thrSays[2] && thrSays[2].message, "Look at the console's header.", "with its words");
-  thrSayEnd(); await settle(2);
-  // the voice orders and the key
-  [["number one threads", "number one threads"], ["switch to deck thread", "switch to {*} thread"], ["all threads", "all threads"],
-   ["new thread web", "new thread {*}"], ["close the deck thread", "close the {*} thread"]].forEach(function (c) {
-    var h = vMatch(vWords(c[0]), 0);
-    eq(h && h.cmd.say, c[1], "\"" + c[0] + "\" is an order");
+  eq(n1.eng.done.filter(function (m) { return m.role === "asst"; }).length, 3, "an answer turning to another room is a message of its own");
+  ok(!$(".chth .chthr"), "no thread chips: the rooms are the Rooms page's (rooms.md)");
+  ["number one threads", "switch to deck thread", "all threads", "new thread web", "close the deck thread"].forEach(function (w) {
+    var h = vMatch(vWords(w), 0);
+    ok(!h || !/thread/.test(h.cmd.say), "\"" + w + "\" is no longer an order");
   });
-  var sw = vMatch(vWords("switch to main thread"), 0);
-  engPosts = [];
-  await sw.cmd.fn(sw.arg); await settle(1);
-  eq(n1.eng.thread, "main", "said: main picked, by the name said");
-  ok(!engPosts.some(function (u) { return /^POST /.test(u); }), "nothing posted: a filter");
-  sw = vMatch(vWords("all threads"), 0);
-  await sw.cmd.fn(sw.arg); await settle(1);
-  eq(n1.eng.thread, "", "all threads: the filter off");
-  ok(KEYS.some(function (k) { return k.key === "U"; }), "U opens the threads sheet");
+  ok(!KEYS.some(function (k) { return k.key === "U"; }), "no U key");
   // earlier conversations: one list
   n1.eng.st.past = [{ name: "old main", session: "p1", at: 1 }, { name: "old deck", session: "p2", at: 2, thread: "deck" }];
   chatSheet("past");
@@ -14778,7 +18653,7 @@ var sayQ = say;
   has(quickPage(n1, "is the deploy done"), "failed, started 1 hour ago: perf over budget", "a failed deploy, and why");
   var qkD = new Date();
   has(quickPage(n1, "What time is it?"), "It is " + pad2(qkD.getHours()) + ":", "the time, the browser's clock");
-  has(quickPage(n1, "what's the date?"), QUICK_MONTHS[qkD.getMonth()] + " " + qkD.getFullYear(), "the date");
+  has(quickPage(n1, "what's the date?"), MOFULL_VAR[qkD.getMonth()] + " " + qkD.getFullYear(), "the date");
   ok(/^(Today: |Nothing is on the calendar today\.)/.test(quickPage(n1, "what's on today?")), "what's on today: the calendar's rows");
   eq(quickPage(n1, "what's the weather like?"), "", "anything else: Number One's");
   eq(quickPage(n1, "what are you doing about the tests"), "", "a row answers only the whole question");
@@ -14865,7 +18740,7 @@ var sayQ = say;
    ["Computer, is Reyes done", true], ["has the deploy finished yet", true],
    ["can you deploy it?", false], ["could you please fix the tests", false], ["please ship it", false], ["would you tell Reyes to stop?", false],
    ["the build is broken", false], [qk21 + "?", false], [qk21.split(" ").slice(0, 20).join(" ") + "?", true],
-   ["is it done in the deck thread?", false], ["switch to main, what is up?", false], ["", false]].forEach(function (c) {
+   ["is it done in the deck thread?", true], ["switch to main, what is up?", true], ["", false]].forEach(function (c) {
     eq(quickQuestion(c[0]), c[1], "the gate: \"" + c[0].slice(0, 40) + "\" " + (c[1] ? "asked" : "not asked"));
   });
   ok(quickWanted(n1, true, "how long on the deploy?"), "Number One's thread, in a conversation, a question: asked");
@@ -15094,6 +18969,12 @@ var sayQ = say;
   eq(crewAuthor({ kind: "crew_inbox", title: "kim-c32 ← No.1: [No.1] deflake" }).name, "kim-c32",
      "a message in the crew inbox is its engineer's");
   eq(crewAuthor({ kind: "no1_log", title: "x" }).name, "number-one", "Number One's log is his");
+  // 8c: steward.py's record of a data fix is its who:: engineer's, never a role called "Fix"
+  eq((crewAuthor({ kind: "crew_fix", title: "Fix · title #12 A made-up entry · kim-c32", content: "who:: kim-c32\nop:: title\nentry:: #12" }) || {}).name,
+     "kim-c32", "a data fix is the engineer's who made it (8c, roles read as names)");
+  eq(crewChatLabel({ kind: "crew_fix", title: "Fix · title #12 · kim-c32", content: "who:: kim-c32" }), "Chat with kim-c32", "its Chat names them, by name where the list has no title");
+  has(chatFilesHtml({ files: [{ name: "s.png", mime: "image/png", state: "done", path: "media/chat/2026/11/s.png", url: "/media/chat/2026/11/s.png", w: 120, h: 90 }] }, 0),
+      "--h:90px", "a small picture known: its box at its own height, never upscaled past it (8c)");
   eq(crewAuthor({ kind: "crew_seat" }), null, "the seat's entry is nobody's in particular");
   var yeo = crewAuthor({ kind: "crew_yeoman" });
   eq(yeo.role, "crew_yeoman", "a scheduled role's report is the role's");
@@ -15174,11 +19055,67 @@ var sayQ = say;
      "a role's reports are newest first");
   eq(crewBy.size, CREW_ROLES.length + 1, "every known role is there, and a new crew_* kind too");
   eq(crewName("crew_cartography"), "cartography", "a kind the table does not know is named from itself");
+  // the weekly review: neighbours by when written, a failed run passed over
+  var rvRows = [crewMk(11, "crew_review", 86400 * 15, "Week of 2020-01-06 to 2020-01-12", "x"),
+    crewMk(12, "crew_review", 86400 * 8, "Review, the week · 2020-01-19 · failed", "x"),
+    crewMk(13, "crew_review", 86400, "Week of 2020-01-20 to 2020-01-26", "x")];
+  rvRows.forEach(function (r) { st.all.unshift(r); st.byId.set(r.id, r); });
+  eq(reviewRows().map(function (e) { return e.id; }).join(","), (crewTop + 13) + "," + (crewTop + 11), "reviews are newest first, no failed run");
+  eq(reviewNear(rvRows[2]).prev.id, crewTop + 11, "the review before, past the failed run");
+  eq(reviewNear(rvRows[0]).next.id, crewTop + 13, "and the one after");
+  ok(!reviewNear(rvRows[2]).next && !reviewNear(rvRows[0]).prev && !reviewNear(rvRows[1]).prev, "the ends have one link, a failed run none");
+  ["show the weekly review", "last week's review", "the weekly review"].forEach(function (w) {
+    eq(vMatch(vWords(w), 0).cmd.say, "show the weekly review", "\u201c" + w + "\u201d is an order");
+  });
+  eq(vMatch(vWords("previous review"), 0).cmd.say, "previous review", "\u201cprevious review\u201d is its order");
+  eq(vMatch(vWords("next review"), 0).cmd.say, "next review", "\u201cnext review\u201d is its order");
+  rvRows.forEach(function (r) { st.all.splice(st.all.indexOf(r), 1); st.byId.delete(r.id); });
+  // standing instructions: what is said, and whom; the kind is no report
+  var isd = instrSaid("the counselor to stop mentioning sleep");
+  eq(isd.member + "|" + isd.line, "counselor|Stop mentioning sleep", "said: the member and the line");
+  eq(instrSaid("the crew not to use tables.").line, "Do not use tables", "\u201cnot to\u201d is kept, the stop off");
+  eq(instrSaid("ops to go to bed early").line, "Go to bed early", "the first \u201cto\u201d divides it");
+  ok(!instrSaid("me to do something") && !instrSaid("o'brien to rebase") && !instrSaid("the counselor"), "no one, or no words, is no instruction");
+  eq(vMatch(vWords("tell the counselor to stop"), 0).cmd.say, "tell the {*}", "\u201ctell the\u201d is its order");
+  eq(vMatch(vWords("tell counselor to stop"), 0).cmd.say, "tell {*}", "without \u201cthe\u201d it shares the engineers' order");
+  eq(instrMember("the counselor's"), "counselor", "a member said in the possessive");
+  eq(instrMember("ship's health"), "ship", "and by the name on the row");
+  eq(instrMember("qa"), "", "a role with no model hears nothing");
+  eq(instrTyped("Computer, tell the crew to keep it short").member, "crew", "typed as it is said");
+  ok(!instrTyped("what did the counselor tell me to do"), "a question stays a question");
+  eq(instrLines({ content: "- one\n\n  * two  \nthree" }).join("|"), "one|two|three", "a line each, a bullet off");
+  var inRows = [crewMk(21, "crew_instruction", 86400 * 3, "@ops", "old"), crewMk(22, "crew_instruction", 86400, "@ops", "new"),
+    crewMk(23, "crew_ops", 3600, "@ops", "a report")];
+  inRows.forEach(function (r) { st.all.unshift(r); st.byId.set(r.id, r); });
+  eq(instrEntry("ops").id, crewTop + 22, "the newest of the kind counts, and only the kind");
+  ok(!crewReports().has("crew_instruction"), "an instruction is no report");
+  ok(crewAuthor(inRows[0]) === null, "and has no one to chat with");
+  inRows.forEach(function (r) { st.all.splice(st.all.indexOf(r), 1); st.byId.delete(r.id); });
   eq(crewFind("ops"), "crew_ops", "a role is found by a word of its name");
   eq(crewFind("ship's health"), "crew_ship", "by its whole name, apostrophe and all");
   eq(crewFind("health"), "crew_ship", "or by any word of it");
   eq(crewFind("crew_qa"), "crew_qa", "or by its kind, from the url");
   eq(crewFind("no such role"), "", "and nothing matches what is not a role");
+  // a kind or a tag said (vHeardIn, heard-baseline.md): exact on the words
+  // joined by _, the list's own spelling winning; the same picks on main
+  var hk = ["log", "Personal_Log", "zz-gym session", ""];
+  eq(vHeardIn(hk, "log").hit, "log", "a kind said as it is");
+  eq(vHeardIn(hk, "personal log").hit, "Personal_Log", "two words are the kind joined by _, its own spelling kept");
+  eq(vHeardIn(hk, "PERSONAL Log!").hit, "Personal_Log", "case and punctuation folded, the words joined by _");
+  eq(vHeardIn(hk, "personal-log").hit, null, "one word said is one word: a - inside it is dropped, not a _");
+  eq(vHeardIn(hk, "zz gym session").hit, "zz-gym session", "the list's - and spaces fold to _ too");
+  var hm = vHeardIn(hk, "log personal");
+  ok(hm.hit === null && hm.want === "log_personal", "a misheard order is no kind, the words kept as said");
+  hm = vHeardIn(hk, "personal");
+  ok(hm.hit === null && hm.want === "personal", "a part of a kind is no kind");
+  hm = vHeardIn(hk, "  ");
+  ok(hm.hit === null && hm.want === "", "nothing said, nothing heard");
+  var k0 = kindRows().kinds.filter(Boolean)[0], t0 = tagRows().tags[0];
+  if (k0) eq(vKindHeard(k0.replace(/_/g, " ")).hit, k0, "a kind the journal has, said in words");
+  if (t0) eq(vTagHeard(t0.replace(/_/g, " ")).hit, t0, "a tag the journal has, said in words");
+  eq(vKindHeard("zzqx nothing kind").hit, null, "a kind the journal lacks is refused");
+  eq(vKindHeard("zzqx nothing kind").want, "zzqx_nothing_kind", "and written as said");
+  eq(vTagHeard("zzqx nothing tag").hit, null, "a tag the journal lacks too");
 
   chatsList(); await settle(2);
   var repRows = function () { return Array.prototype.slice.call($("#chrows").querySelectorAll(".chrow[data-report]")); };
@@ -15425,7 +19362,7 @@ var sayQ = say;
     click(nrow); await settle(3);
     ok(st.sel && st.sel.id === ntE.id && $("#rd_notes .ntcard"), "a row opens the entry with the note's thread open");
     chatsList(); await settle(2);
-    ok($("#chrows").querySelector("[data-notes]"), "the Chats list has a Crew notes row");
+    ok($("#chrows").querySelector("[data-notes]"), "the Chats list has a door to the crew notes");
     closeOv();
     ntState.open.clear(); ntState.pend.clear();
     unplant(ntT); unplant(ntE);
@@ -15787,6 +19724,164 @@ var sayQ = say;
     [rep, a, b, c, d, moved].forEach(unplant);
   })();
 
+  console.log("-- the yeoman's title on write: by the title, Apply, Undo, Dismiss, the voice --");
+  await (async function () {
+    closeOv();
+    var words = "We walked the long way round the lake this morning, the dog chasing ducks the whole time, and stopped at the kiosk for coffee before the rain.";
+    var e = await plant({ kind: "personal_log", title: "", content: words });
+    var rep = await plant({ kind: "crew_yeoman", title: "Title for #" + e.id,
+      content: "#" + e.id + " (personal_log) has no title of its own.\n\ntitle " + e.id + " to 2026-11-05 - lake walk\n\n---\n*the yeoman, on write*\n" });
+    eq(e.title, "HTTP Entry", "an entry posted untitled wears the placeholder");
+    select(e.id); setRead(true); await settle(3);
+    var box = $("#rd_yt");
+    ok(box && !box.hidden, "the reader of an untitled entry with a proposal shows it");
+    has(box.textContent, "Yeoman suggests", "by the title, in the yeoman's name");
+    has(box.innerHTML, "lake walk", "the title proposed");
+    eq(box.innerHTML.indexOf("2026-11-05"), -1, "alone: a line's day is not shown");
+    ok(box.querySelector("[data-yt=apply]") && box.querySelector("[data-yt=dismiss]"), "Apply and Dismiss");
+    var f = ytFind(e.id);
+    eq(f && f.rep.id, rep.id, "found in its report");
+    // Apply: the guarded save
+    var mark = DBLOG.length;
+    click(box.querySelector("[data-yt=apply]"));
+    has(box.innerHTML, "applying", "Apply says it is working in the tap's frame");
+    await settle(6);
+    eq(st.byId.get(e.id).title, "lake walk", "Apply sets the title alone, without the line's day");
+    ok(DBLOG.slice(mark).some(function (l) { return new RegExp("^PATCH /entries/" + e.id + " .*if_modified").test(l); }), "through a guarded PATCH");
+    var led = yeoLedger(st.byId.get(rep.id).content).get("title " + e.id + " to 2026-11-05 - lake walk");
+    ok(led && led.applied && led.old && led.old.title === "HTTP Entry", "the report's ledger says applied, the placeholder kept for Undo");
+    eq(led && led.set, "lake walk", "and what was set, which is what Undo looks for");
+    ok(box.hidden, "a titled entry shows no suggestion");
+    eq($("#rd_title").textContent, "lake walk", "the reader's title follows");
+    has($("#toast").textContent, "titled: lake walk", "the toast says it");
+    click($("#toast .tact")); await settle(6);
+    eq(st.byId.get(e.id).title, "HTTP Entry", "its Undo puts the placeholder back");
+    ok($("#rd_title").textContent.indexOf("lake walk") < 0, "and the reader's title with it, nothing redrawn by hand");
+    eq($("#e_head").value, "", "the heading is empty again");
+    has($("#toast").textContent, "undone: the title “lake walk”", "its toast says the title, not the report's line");
+    ok(!box.hidden && box.querySelector("[data-yt=apply]"), "and the suggestion is offered again");
+    // refused: a write lands between Apply's read and its PATCH: a real 412
+    var realApi = api, moved = false;
+    api = async function (path, opts) {
+      var r = await realApi(path, opts);
+      if (!moved && path === "/entries/" + e.id && !opts) { moved = true; dbFind(e.id).last_modified_at_utc = "2099-03-03 00:00:00"; }
+      return r;
+    };
+    mark = DBLOG.length;
+    click(box.querySelector("[data-yt=apply]")); await settle(6);
+    api = realApi;
+    ok(moved, "the row moved under Apply");
+    eq(dbFind(e.id).title, "HTTP Entry", "a 412: nothing written");
+    has(box.innerHTML, "changed since it was read, apply again", "the strip says so, where the buttons were, and what to do");
+    ok(box.querySelector("[data-yt=apply]"), "and Apply is there to try again");
+    var led2 = yeoLedger(st.byId.get(rep.id).content).get("title " + e.id + " to 2026-11-05 - lake walk");
+    ok(!led2 || !led2.applied || led2.undone, "the ledger does not say applied");
+    await refetchInto(st.byId.get(e.id)); yt.err.clear();
+    // refused: he titled it elsewhere meanwhile
+    var row = dbFind(e.id); row.title = "Lake, with the dog"; row.last_modified_at_utc = "2099-02-02 00:00:00";
+    click(box.querySelector("[data-yt=apply]")); await settle(6);
+    eq(dbFind(e.id).title, "Lake, with the dog", "not applied over a title of his own: his title stands");
+    eq(st.byId.get(e.id).title, "Lake, with the dog", "and the row Apply read is landed here");
+    has($("#toast").textContent, "title of its own", "the toast says why");
+    eq($("#rd_title").textContent, "Lake, with the dog", "the row is read: his title on screen");
+    ok(box.hidden, "and it hides the suggestion");
+    // the title lands but the report's ledger does not: said as that, with Retry
+    var e6 = await plant({ kind: "personal_log", title: "", content: words + " Sixth." });
+    var rep6 = await plant({ kind: "crew_yeoman", title: "Title for #" + e6.id, content: "x\n\ntitle " + e6.id + " to ducks\n" });
+    select(e6.id); setRead(true); await settle(3);
+    var realWrite = yeoWrite;
+    yeoWrite = function () { return Promise.reject(new Error("no")); };
+    click(box.querySelector("[data-yt=apply]")); await settle(6);
+    yeoWrite = realWrite;
+    eq(dbFind(e6.id).title, "ducks", "the title landed");
+    has($("#toast").textContent, "titled: ducks, but the yeoman's record", "the toast says so, never “could not apply”");
+    click($("#toast .tact")); await settle(6);
+    ok((yeoLedger(st.byId.get(rep6.id).content).get("title " + e6.id + " to ducks") || {}).applied, "its Retry writes the record");
+    has($("#toast").textContent, "titled: ducks", "and offers the Undo");
+    // Dismiss
+    var e2 = await plant({ kind: "personal_log", title: "", content: words + " Again." });
+    var rep2 = await plant({ kind: "crew_yeoman", title: "Title for #" + e2.id, content: "x\n\ntitle " + e2.id + " to rain\n" });
+    select(e2.id); setRead(true); await settle(3);
+    click(box.querySelector("[data-yt=dismiss]"));
+    has(box.innerHTML, "dismissing", "Dismiss shows in the tap's frame");
+    await settle(6);
+    ok(yeoLedger(st.byId.get(rep2.id).content).get("title " + e2.id + " to rain").dismissed, "Dismiss is kept in the report's ledger");
+    ok(box.hidden, "and the suggestion is gone");
+    has($("#toast").textContent, "dismissed: the title “rain”", "its toast in words");
+    select(e2.id); setRead(true); await settle(3);
+    ok(box.hidden, "never shown again for that entry");
+    // the editor: by the heading, and his typing hides it
+    var e3 = await plant({ kind: "personal_log", title: "", content: words + " Third." });
+    var rep3 = await plant({ kind: "crew_yeoman", title: "Title for #" + e3.id, content: "x\n\ntitle " + e3.id + " to kiosk coffee\n" });
+    select(e3.id); setRead(false); await settle(3);
+    var ed = $("#ed_yt");
+    ok(!ed.hidden && ed.innerHTML.indexOf("kiosk coffee") >= 0, "the editor shows it by the heading");
+    sg.title = "neighbours' title"; sg.kind = ""; sg.dismissed = false; sugPaint();
+    eq($("#esug").innerHTML.indexOf("neighbours"), -1, "one title offered: the neighbours' gives way to the yeoman's");
+    sg.title = ""; sugPaint();
+    ok($("#rd_yt").hidden, "the reader's copy is not painted under it");
+    $("#e_head").value = "coffee"; $("#e_head").dispatchEvent(new Event("input"));
+    ok(ed.hidden, "a heading typed hides it at once");
+    $("#e_head").value = ""; $("#e_head").dispatchEvent(new Event("input"));
+    ok(!ed.hidden, "cleared, it is back");
+    setClean();
+    // never for a Secret entry, an app kind, or one titled
+    ok(!ytShows(Object.assign({}, e3, { classification: 2 })), "a Secret entry never shows one");
+    ok(!ytShows(Object.assign({}, e3, { kind: "crew_note" })), "nor the crew's own kinds");
+    ok(!ytShows(Object.assign({}, e3, { title: "Coffee" })), "nor a titled entry");
+    // the voice
+    eq(vMatch(vWords("suggest a title"), 0).cmd.say, "suggest a title", "“suggest a title” is its order");
+    eq(vMatch(vWords("apply the title"), 0).cmd.say, "apply the title", "“apply the title” is its order");
+    eq(vMatch(vWords("dismiss the title"), 0).cmd.say, "dismiss the title", "“dismiss the title” is its order");
+    setRead(true); await settle(2);
+    ytSaid("dismiss"); await settle(6);
+    ok(yeoLedger(st.byId.get(rep3.id).content).get("title " + e3.id + " to kiosk coffee").dismissed, "said aloud, it dismisses");
+    // asked now, under the threshold: POST /titler/<id>
+    var e4 = await plant({ kind: "personal_log", title: "", content: "coffee at the kiosk" });
+    var asked = [];
+    TITLER = function (id) {
+      asked.push(id);
+      var max = 0; DB.forEach(function (r) { if (r.id > max) max = r.id; });
+      DB.push({ id: max + 1, kind: "crew_yeoman", title: "Title for #" + id, content: "x\n\ntitle " + id + " to kiosk\n",
+        value_int: 0, value_float: 0, done_bool: 0, deleted: 0, created_at_utc: fmtUtc(new Date()), last_modified_at_utc: fmtUtc(new Date()),
+        start_date: "", end_date: "", tags: [] });
+      return { code: 201, data: { id: id, report: max + 1, title: "kiosk" } };
+    };
+    select(e4.id); setRead(true); await settle(3);
+    ok($("#rd_yt").hidden, "under the threshold, nothing until asked");
+    ytAsk();
+    has($("#rd_yt").innerHTML, "reading the entry", "asked, the strip says the yeoman is reading, in the same frame");
+    await settle(6);
+    eq(asked.join(), String(e4.id), "one POST /titler/<id> for the open entry");
+    has($("#rd_yt").innerHTML, "kiosk", "its title shown by the entry's");
+    var e5 = await plant({ kind: "personal_log", title: "", content: "test" });
+    TITLER = function (id) { return { code: 200, data: { id: id, title: null } }; };
+    select(e5.id); setRead(true); await settle(3);
+    ytAsk(); await settle(6);
+    has($("#rd_yt").innerHTML, "write more and ask again", "a model that names nothing says so in the strip, and what to do");
+    // a failed ask: words, and Ask again where the buttons would be
+    TITLER = function () { return { code: 502, data: { error: "claude failed" } }; };
+    var realNet = apiNet, askWait = 0;
+    apiNet = function (path, o) { if (/^\/titler\//.test(path)) askWait = o.timeout || 0; return realNet(path, o); };
+    click($("#rd_yt [data-yt=ask]"));
+    has($("#rd_yt").innerHTML, "reading the entry", "Ask again shows in the tap's frame");
+    await settle(6);
+    has($("#rd_yt").innerHTML, "the yeoman did not answer, ask again", "a server's failure in words, not its status");
+    apiNet = realNet;
+    ok(askWait > 20000, "the page waits out the server's 20 s for a run");
+    TITLER = function (id) { return { code: 429, data: { error: "the hour's titles are spent" } }; };
+    click($("#rd_yt [data-yt=ask]")); await settle(6);
+    has($("#rd_yt").innerHTML, "the hour's titles are spent", "a refusal in the server's own");
+    setRead(false); await settle(2);
+    $("#content").value = "test and more"; $("#content").dispatchEvent(new Event("input"));
+    ok($("#ed_yt").hidden, "more words clear it");
+    setClean(); setRead(true); await settle(2);
+    TITLER = null;
+    ys.err.clear(); yt.err.clear();
+    [rep, e, rep2, e2, rep3, e3, e4, e5, rep6, e6].forEach(unplant);
+    DB.filter(function (r) { return r.kind === "crew_yeoman" && /^Title for #/.test(r.title); }).forEach(function (r) { var x = st.byId.get(r.id); if (x) unplant(x); else DB = DB.filter(function (y) { return y.id !== r.id; }); });
+  })();
+
   console.log("-- a scheduled report's one write: Undo, as the notes card has --");
   await (async function () {
     closeOv();
@@ -15902,7 +19997,7 @@ var sayQ = say;
       eq(tidyDiffHtml("Porsche now playing on the basketball field", "Porsche is now playing on the basketball field."),
          "Porsche <ins>is </ins>now playing on the basketball field<ins>.</ins>", "the diff: what comes in green, the shared parts plain");
       eq(tidyDiffHtml("with ana jurses", "with Ana's courses"),
-         "with <del>ana</del><ins>Ana's</ins> <del>jurses</del><ins>courses</ins>", "a word replaced: struck in red, then the new one");
+         "with <del>ana</del><ins>Ana&#39;s</ins> <del>jurses</del><ins>courses</ins>", "a word replaced: struck in red, then the new one");
       eq(tidyDiffHtml("a <b>", "a <b>"), "a &lt;b&gt;", "the text is escaped");
 
       // the tap: working, with Cancel, in the same frame
@@ -16039,7 +20134,7 @@ var sayQ = say;
       upd.at = 0;
       await updCheck(false); await settle(2);
       ok($("#appVer").classList.contains("upd"), "a newer version marks the header's version");
-      eq($("#appVer").textContent, APP_VERSION + " · live " + served, "the header says this page's version and the live one");
+      eq($("#appVer").textContent, APP_VERSION + ", live " + served, "the header says this page's version and the live one");
       eq($("#appVer").getAttribute("role"), "button", "and makes it a button");
       has($("#toast").textContent, "v" + served + " is on the server", "told once, in a toast");
       eq($("#toast").querySelector(".tact") && $("#toast").querySelector(".tact").textContent, "Update",
@@ -16057,7 +20152,7 @@ var sayQ = say;
       openCfg(); await settle(1);
       var row = function () { return $("#c_upd").textContent; };
       var btn = function (a) { return $("#c_upd").querySelector('[data-act="' + a + '"]'); };
-      has(row(), "v" + APP_VERSION + " · server v" + served, "the settings' row says both versions");
+      has(row(), "v" + APP_VERSION + "server v" + served, "the settings' row says both versions");
       eq(btn("update").textContent, "Update to v" + served, "Update to the server's version");
       ok(btn("check") && btn("reload") && btn("later") && btn("news"), "with Check now, Reload, Later and What's new");
 
@@ -16134,7 +20229,7 @@ var sayQ = say;
       eq(releaseFor(vAt(2)), rlNew2, "an entry is found by its version");
 
       // the list's preview: the version and the first words, never the marker
-      eq(snippet(rlNew1).indexOf(vAt(1) + " · web The first newer one, LCARS UI"), 0, "a release's preview is its version and first words");
+      eq(snippet(rlNew1).indexOf(vAt(1) + ": web The first newer one, LCARS UI"), 0, "a release's preview is its version and first words");
       ok(snippet(rlNew1).indexOf("release::") < 0 && snippet(rlNew1).indexOf("**") < 0, "never the marker line or the source");
 
       // the reader: the version and date as the head, the bullets as markdown
@@ -16155,7 +20250,12 @@ var sayQ = say;
       eq(wn.length, releaseEntries().filter(function (e) { return verCmp(releaseVer(e), APP_VERSION) > 0; }).length,
          "every release newer than this page, and only those");
       var wnIds = [].map.call(wn, function (r) { return +r.dataset.relid; });
-      eq(wnIds[0], rlNew2.id, "newest first");
+      // the newest by version: on a live copy a release deployed after this
+      // branch was cut is newer than the planted ones
+      var wnTop = releaseEntries().filter(function (e) { return verCmp(releaseVer(e), APP_VERSION) > 0; })
+        .sort(function (a, b) { return verCmp(releaseVer(b), releaseVer(a)); })[0];
+      eq(wnIds[0], wnTop && wnTop.id, "newest first");
+      ok(wnIds.indexOf(rlNew2.id) >= 0 && wnIds.indexOf(rlNew2.id) < wnIds.indexOf(rlNew1.id), "the planted newer before the older");
       ok(wnIds.indexOf(rlNew1.id) > 0, "then the one before");
       var wn1 = $("#wnrows").querySelector('[data-relid="' + rlNew1.id + '"]');
       ok(!$("#wnrows").querySelector('[data-relid="' + rlOld.id + '"]'), "not this page's own");
@@ -16421,12 +20521,32 @@ var sayQ = say;
       ok(h1.indexOf("data-shipx") < 0 && h1.indexOf(">deployed<") > 0 && h1.indexOf("chbub") < 0, "a short one: no more, never his bubble");
       ok(h2.indexOf("data-via=\"ask:812\"") > 0 && h2.indexOf("chbub") > 0 && h2.indexOf("[captain]") < 0, "a ticked question: his bubble, linked to the question");
       var k0 = chatMsgKey(sh[0]), tapped = 0, fakeBox = { classList: { on: null, toggle: function (c, v) { this.on = v; } } };
-      chatLogTap({ target: { closest: function (q) { return q === "[data-shipx]" ? { dataset: { shipx: "0" }, closest: function () { return fakeBox; } } : null; } } },
-                 sh, function () { tapped++; });
+      var shDraw = chatMountDraw; chatMountDraw = function () { tapped++; };
+      LOG_TAPS.find(function (r) { return r[0] === "[data-shipx]"; })[1]({ dataset: { shipx: "0" }, closest: function () { return fakeBox; } }, {}, { drawn: sh });
+      chatMountDraw = shDraw;
       ok(SHIP_OPEN.has("s:1:0") && fakeBox.classList.on === true && tapped === 1 && chatMsgKey(sh[0]) !== k0, "more: open at once, and in the key");
       engFold(et.eng, [{ r: "me", t: sh[0].text, k: "s:1:0", from: "ship", tag: "crew", who: "okafor-c30" }]);
       ok(chatMsgHtml(et.eng.done[et.eng.done.length - 1], 0).indexOf("chship long open") > 0, "a refold keeps it open (by its key)");
       SHIP_OPEN.clear();
+      // A room's lines in a conversation (chat-rebuild.md 5.6, point 2), drawn
+      // as on 0.431.3, before G gave chatMsgHtml a sender line: a turn whose
+      // words begin room:: or [thread x], an order of his, a reply to:: no1,
+      // the inbox's "(held since ...)". In Number One's thread and an engineer's,
+      // the same. (A header line folded here is drawn: engineer.py's events
+      // take it off before the poll sends a line, so none reaches a thread.)
+      var snapEv = [{ r: "me", t: "room:: deck\n[No.1] Build the chairs" }, { r: "me", t: "[thread deck]\nHow are the chairs?" },
+                    { r: "a", t: "to:: no1\nReport: done, the chairs are in." },
+                    { r: "me", t: "(held since 2026-10-22 03:10 UTC, while you were off duty) [No.1] Check the lift" },
+                    { r: "me", t: "room:: deck\n[crew] bashir-c2 (Dr. Bashir) finished a turn." }];
+      var snapOf = function (name) {
+        var e = { done: [], pending: [], view: null, qk: null };
+        engFold(e, snapEv, name);
+        return e.done.map(function (m, i) { return chatMsgHtml(m, i); }).join("\n");
+      };
+      var RM_SNAP_NO1 = "<div class=\"chship\" style=\"--hue:var(--purple)\"><div class=\"chshiph\"><span class=\"chshipn\">Number One</span><span class=\"chshipt\">order</span></div><div class=\"chshipx md\"><p>Build the chairs</p></div></div>\n<div class=\"chbub\">[thread deck]\nHow are the chairs?</div>\n<div class=\"chbub\"><div class=\"md\"><div class=\"mdprop\"><b>to</b>no1</div><p>Report: done, the chairs are in.</p></div></div>\n<div class=\"chship\" style=\"--hue:var(--purple)\"><div class=\"chshiph\"><span class=\"chshipn\">Number One</span><span class=\"chshipt\">order</span></div><div class=\"chshipx md\"><p>(held since 2026-10-22 03:10 UTC, while you were off duty) Check the lift</p></div></div>\n<div class=\"chship\" style=\"--hue:var(--sky)\"><div class=\"chshiph\"><span class=\"chshipn\">bashir-c2</span><span class=\"chshipt\">crew</span></div><div class=\"chshipx md\"><p>finished a turn.</p></div></div>", RM_SNAP_ENG = RM_SNAP_NO1;
+      var snapNo1 = snapOf(NO1), snapEng = snapOf("ftest");
+      eq(snapNo1, RM_SNAP_NO1, "a room's lines in Number One's thread: drawn as before stage 6");
+      eq(snapEng, RM_SNAP_ENG, "and in an engineer's");
       eq(shipHue("okafor-c30", "ship"), shipHue("okafor-c30", "ship"), "a name's colour is its own every time");
       eq(shipHue("", "no1") + "|" + shipHue("", "ship"), "--purple|--dim", "Number One's purple; the ship's own lines dim");
       chats.list.splice(chats.list.indexOf(et), 1);
@@ -16481,7 +20601,7 @@ var sayQ = say;
       eq(am.parts[2].key + "|" + am.parts[2].eng + "|" + am.parts[2].w, "s:3:0|itest|400", "keyed, with its engineer and size");
       eq(chatMsgText(am), "Taking a look.\n\nThe bar is cut off.", "a picture has no words: nothing of it said or quoted");
       var ah = chatMsgHtml(am, 0);
-      ok(ah.indexOf("Taking a look.") < ah.indexOf("data-eimg=\"s:3:0\"") && ah.indexOf("data-eimg=\"s:3:0\"") < ah.indexOf("The bar is cut off."),
+      ok(ah.indexOf("Taking a look.") < ah.indexOf("data-key=\"s:3:0\"") && ah.indexOf("data-key=\"s:3:0\"") < ah.indexOf("The bar is cut off."),
          "drawn in order: the words, the picture, the words after it");
       ok(ah.indexOf("--r:2.0000") > 0 && ah.indexOf("chimload") > 0, "its box at its own aspect at once, loading");
       ok(ah.indexOf("/engineer/") < 0 && ah.indexOf("shot.png\"") < 0, "no URL or path in the markup: a key");
@@ -16492,36 +20612,49 @@ var sayQ = say;
       await settle(4);
       eq(asked.length, 2, "both fetched (no IntersectionObserver here: at once)");
       ok(/\/engineer\/itest\/image\?k=s%3A3%3A0$/.test(asked[0].url) && asked[0].key === "k".repeat(24), "by key, with the engineer key");
-      var b0 = ilog.querySelector("[data-eimg=\"s:3:0\"]"), b1 = ilog.querySelector("[data-eimg=\"s:9:0\"]");
+      var b0 = ilog.querySelector("[data-key=\"s:3:0\"]"), b1 = ilog.querySelector("[data-key=\"s:9:0\"]");
       ok(b0.classList.contains("ready") && /^blob:/.test(b0.querySelector("img").src || b0.querySelector("img").getAttribute("src")), "the picture in its box, from an object URL");
       ok(b1.classList.contains("bad") && b1.textContent.indexOf("no longer in the transcript") >= 0, "one the server has not: says so in its box");
       ok(chatMsgHtml(am, 0).indexOf("<img src=\"blob:") > 0, "a redraw has it at once (still held: it is on screen)");
-      engImgOpen(b0, ilog);
-      ok(b0.classList.contains("pressing"), "a tap shows at once");
+      // an engineer's message with a fetched picture and a drawn markdown one:
+      // the lightbox steps through both, the fetched first (No.1's review of 5.7)
+      var bm = { role: "asst", parts: [{ t: "text", s: "The plot:\n\n![plot](media/2026/11/plot.png)" },
+                                       { t: "img", eng: "itest", key: "s:3:0", w: 400, h: 200 }] };
+      var blog = document.createElement("div");
+      blog.className = "chlog";
+      document.body.appendChild(blog);
+      chatLogPaint(blog, [bm], "");
+      await settle(4);
+      var bl = chatMsgImgs(bm, blog.children[0]);
+      eq(bl.length + "|" + /^blob:/.test(bl[0]) + "|" + /plot\.png/.test(bl[1] || ""), "2|true|true", "an engineer's fetched picture, then the markdown one drawn beside it");
+      blog.remove();
+      chatLightTap(b0, { drawn: [am], log: ilog });
+      ok(media.light, "a tap on one fetched: the lightbox at once");
       await settle(2);
       ok(media.light && media.light.querySelector(".mlclose"), "and opens it full screen, with a close");
       click(media.light.querySelector(".mlclose"));
       ok(!media.light, "close closes");
       var nAsked = asked.length;
-      engImgOpen(b1, ilog);
+      chatLightTap(b1, { drawn: [am], log: ilog });
+      ok(b1.classList.contains("pressing") && b1.querySelector(".chimload"), "a tap on one not in: pressed and loading at once, asked again");
       await settle(2);
       eq(asked.length, nAsked + 1, "a tap on one that failed asks again");
       ok(paletteRows().some(function (r) { return r.label === "chat · show the last picture" && r.run === chatShowPicture; }), "a palette row: show the last picture");
       ok(VCMDS.some(function (c) { return c.say === "show the picture" && c.alias.indexOf("show the image") >= 0; }), "and the voice order: show the image");
       // the object URLs do not grow a long session (the captain's phone):
       // one on screen kept, a thread left lets go of its pictures, the
-      // cache an LRU of ENG_IMG_MAX
+      // cache an LRU of CHAT_IMG_MAX
       var rURL = globalThis.URL, live = {}, nLive = function () { return Object.keys(live).length; }, nu = 0;
       globalThis.URL = { createObjectURL: function () { var u = "blob:lru/" + (++nu); live[u] = 1; return u; },
               revokeObjectURL: function (u) { delete live[u]; } };
-      engImgTrim(0);
-      ok(b0.classList.contains("ready") && ENG_IMG.has("itest/s:3:0"), "a picture on screen is not let go");
+      chatImgTrim(0);
+      ok(b0.classList.contains("ready") && CHAT_IMG.has("itest/s:3:0"), "a picture on screen is not let go");
       ilog.remove();
-      var tBefore = engImgTrimT;
+      var tBefore = chatImgTrimT;
       engStop(it);
-      ok(engImgTrimT && engImgTrimT !== tBefore, "a thread left or stopped (engStop) asks for its pictures to be let go");
-      engImgTrim(0);
-      eq(ENG_IMG.size, 0, "a thread off screen: every picture let go");
+      ok(chatImgTrimT && chatImgTrimT !== tBefore, "a thread left or stopped (engStop) asks for its pictures to be let go");
+      chatImgTrim(0);
+      eq(CHAT_IMG.size, 0, "a thread off screen: every picture let go");
       var pics = [];
       for (var pi = 0; pi < 6; pi++) pics.push({ r: "img", t: "", m: "image/png", w: 4, h: 3, k: "s:" + (20 + pi) + ":0", img: "s:" + (20 + pi) + ":0" });
       var peaks = [];
@@ -16536,24 +20669,128 @@ var sayQ = say;
         await settle(4);
         peaks.push(nLive());
         plog.remove();
-        engImgTrim(0);
+        chatImgTrim(0);
         peaks.push(nLive());
       }
       eq(peaks.join(","), "6,0,6,0,6,0", "a thread with six pictures opened and closed three times: six held while open, none after");
-      for (var li = 0; li < ENG_IMG_MAX + 8; li++) engImgGet("itest", "s:" + (100 + li) + ":0");
+      for (var li = 0; li < CHAT_IMG_MAX + 8; li++) chatImgFetch("itest", "s:" + (100 + li) + ":0");
       await settle(4);
-      eq(ENG_IMG.size + "|" + nLive(), ENG_IMG_MAX + "|" + ENG_IMG_MAX, "never more than ENG_IMG_MAX held: the oldest let go");
-      ok(!ENG_IMG.has("itest/s:100:0") && ENG_IMG.has("itest/s:" + (100 + ENG_IMG_MAX + 7) + ":0"), "the oldest went, the newest stayed");
-      engImgTrim(0);
+      eq(CHAT_IMG.size + "|" + nLive(), CHAT_IMG_MAX + "|" + CHAT_IMG_MAX, "never more than CHAT_IMG_MAX held: the oldest let go");
+      ok(!CHAT_IMG.has("itest/s:100:0") && CHAT_IMG.has("itest/s:" + (100 + CHAT_IMG_MAX + 7) + ":0"), "the oldest went, the newest stayed");
+      chatImgTrim(0);
+      // the pins of chat-rebuild 5.7, 2: the authenticated fetch's request
+      // and its words, the trim's keeps, the uploads' one XHR
+      var hdrs = [], fMode = "ok", fWait = null, uSave = cfg.user, pSave = cfg.pass;
+      fetch = function (url, init) {
+        if (String(url).indexOf("/engineer/") < 0) return realF(url, init);
+        hdrs.push({ url: String(url), h: (init && init.headers) || {} });
+        if (fMode === "net") return Promise.reject(new TypeError("Failed to fetch"));
+        if (fMode === "wait") return new Promise(function (r) { fWait = r; });
+        var st = fMode === "413" ? 413 : fMode === "404" ? 404 : 200;
+        return Promise.resolve({ ok: st === 200, status: st, blob: function () { return Promise.resolve({ type: "image/png", size: 3 }); } });
+      };
+      cfg.user = ""; cfg.pass = "";
+      await chatImgFetch("itest", "s:50:0");
+      ok(/\/engineer\/itest\/image\?k=s%3A50%3A0$/.test(hdrs[0].url), "the fetch: the route by its key");
+      eq(hdrs[0].h["X-LCARS-Engineer-Key"] + "|" + hdrs[0].h["X-LCARS-Client"] + "|" + ("Authorization" in hdrs[0].h), "k".repeat(24) + "|web|false",
+         "with the engineer key, and no Authorization without a login");
+      cfg.user = "u"; cfg.pass = "p";
+      await chatImgFetch("itest", "s:51:0");
+      eq(hdrs[1].h.Authorization, "Basic " + b64("u:p"), "and the Basic login when one is set");
+      cfg.user = uSave; cfg.pass = pSave;
+      var badOf = function (key, mode) {
+        fMode = mode;
+        return chatImgFetch("itest", key).then(function () { fMode = "ok"; return (CHAT_IMG.get("itest/" + key) || {}).bad; });
+      };
+      eq(await badOf("s:52:0", "413"), "too big to show", "a 413 in the box's words");
+      eq(await badOf("s:53:0", "404"), "no longer in the transcript", "a 404 in the box's words");
+      ok(!!(await badOf("s:54:0", "net")), "no answer at all: a word in the box, never a blank");
+      // the trim keeps the lightbox's picture and one still being fetched
+      chatImgTrim(0);
+      var lbUrl = await chatImgFetch("itest", "s:55:0");
+      mediaLight(lbUrl, [lbUrl], 0);
+      fMode = "wait";
+      var pend = chatImgFetch("itest", "s:56:0");
+      chatImgTrim(0);
+      ok(CHAT_IMG.has("itest/s:55:0"), "a picture in the lightbox is never let go");
+      ok(CHAT_IMG.has("itest/s:56:0"), "nor one still being fetched");
+      fWait({ ok: true, status: 200, blob: function () { return Promise.resolve({ type: "image/png", size: 3 }); } });
+      fMode = "ok";
+      await pend;
+      mediaUnlight();
+      chatImgTrim(0);
+      eq(CHAT_IMG.size, 0, "the lightbox shut, the fetch done: both let go");
+      // a let-go picture is fetched again when its box is drawn
+      var rlog = document.createElement("div");
+      rlog.className = "chlog";
+      document.body.appendChild(rlog);
+      var nH = hdrs.length;
+      chatLogPaint(rlog, [am], "");
+      await settle(4);
+      ok(hdrs.length > nH && hdrs.slice(nH).some(function (x) { return /s%3A3%3A0$/.test(x.url); }), "a let-go picture: fetched again when its box is drawn");
+      rlog.remove();
+      chatImgTrim(0);
+      // #10: his words, files and quote in one bubble, the tile's icons drawn
+      var hm = { role: "user", text: "> the quoted line\n\nCan you read this?", state: "delivered",
+                 files: [{ name: "shot.png", mime: "image/png", state: "done", url: "/media/x/shot.png", bytes: 9 },
+                         { name: "notes.pdf", mime: "application/pdf", state: "done", url: "/media/x/notes.pdf", bytes: 2e6 }] };
+      var hd = document.createElement("div");
+      hd.innerHTML = chatMsgHtml(hm, 0);
+      var hb = hd.querySelectorAll(".chbub");
+      eq(hb.length, 1, "his message is one bubble");
+      ok(hb[0].querySelector(".chfls .chimgs .chimg") && hb[0].querySelector(".chfls .chftile") && hb[0].querySelector(".chbt .chquote"),
+         "the picture and the tile at its top, the quote and his words under them");
+      ok(hb[0].querySelector(".chftile .chfic svg.ic") && hb[0].querySelector(".chftile a[download] svg.ic"), "the tile's document and download drawn");
+      ok(!/[\u2193\u25AF]|[\uD83C-\uD83E][\uDC00-\uDFFF]/.test(hb[0].innerHTML), "no emoji, no ▯, no text arrow");
+      // the uploads, against a stand-in XHR: each caller's URL and query,
+      // the headers, the progress, a refusal's .http, no answer's .net, abort
+      var rX = globalThis.XMLHttpRequest, xs = [];
+      globalThis.XMLHttpRequest = function () { this.upload = {}; this.h = {}; xs.push(this); };
+      XMLHttpRequest.prototype.open = function (mth, u) { this.method = mth; this.url = u; };
+      XMLHttpRequest.prototype.setRequestHeader = function (k, v) { this.h[k] = v; };
+      XMLHttpRequest.prototype.send = function (b) { this.body = b; };
+      XMLHttpRequest.prototype.abort = function () { if (this.onabort) this.onabort(); };
+      var answer = function (x, st, d) { x.status = st; x.statusText = "S"; x.responseText = JSON.stringify(d); x.onload(); };
+      var why = function (pr) { return pr.then(function () { return "resolved"; }, function (e) { return (e.http ? "http" + e.http : "") + (e.net ? "net" : "") + (e.abort ? "abort" : "") + ":" + e.message; }); };
+      cfg.user = "u"; cfg.pass = "p";
+      var prog = [], blob = { type: "image/png", size: 9 };
+      var cp = realSend(blob, "a b.png", function (pc) { prog.push(Math.round(pc)); });
+      var cx = xs[xs.length - 1];
+      eq(cx.method + " " + cx.url.replace(mediaBase(), ""), "POST /chat/media?name=a%20b.png", "the chat's upload: its route and the name");
+      eq(cx.h["X-LCARS-Client"] + "|" + cx.h.Authorization + "|" + cx.h["Content-Type"] + "|" + (cx.body === blob), "web|Basic " + b64("u:p") + "|image/png|true",
+         "the headers: the client, the login, the type; the file as the body");
+      cx.upload.onprogress({ lengthComputable: true, loaded: 3, total: 4 });
+      eq(prog.join(","), "75", "its progress");
+      answer(cx, 200, { path: "media/x.png", name: "a b.png" });
+      eq((await cp).path, "media/x.png", "a good answer: its path");
+      var c2 = realSend(blob, "x"); answer(xs[xs.length - 1], 413, { error: "too large" });
+      eq(await why(c2), "http413:too large", "a refusal: its status in .http, the server's words");
+      var c3 = realSend(blob, "x", function () {}); xs[xs.length - 1].onerror();
+      eq(await why(c3), "net:network error", "no answer: .net");
+      var c4 = realSend(blob, "x", function () {}); c4.abort();
+      eq(await why(c4), "abort:dropped", "abort() drops it");
+      var job = { pct: 0 }, ef = { name: "d.m4a", type: "audio/mp4", size: 5, cutMs: 1200.4 };
+      var ep = mediaUploadSend(42, ef, job, null), ex = xs[xs.length - 1];
+      eq(ex.method + " " + ex.url.replace(mediaBase(), ""), "POST /entries/42/media?name=d.m4a&cut=1200", "an entry's upload: its route, the name and the cut");
+      eq(ex.h["X-LCARS-Client"] + "|" + ex.h.Authorization + "|" + ex.h["Content-Type"] + "|" + (ex.body === ef), "web|Basic " + b64("u:p") + "|audio/mp4|true",
+         "the same headers; the file as the body");
+      ex.upload.onprogress({ lengthComputable: true, loaded: 1, total: 4 });
+      eq(Math.round(job.pct), 25, "its progress on the job's bar");
+      answer(ex, 201, { id: 7, path: "media/d.m4a" });
+      eq((await ep).id, 7, "a good answer: the stored row");
+      var tp = mediaUploadSend(42, { name: "t.m4a", type: "audio/mp4" }, { pct: 0 }, "tok1"), tx = xs[xs.length - 1];
+      ok(/&tape=tok1$/.test(tx.url) && tx.body == null, "a staged tape: by its token, no body");
+      answer(tx, 404, { error: "No staged tape" });
+      eq(await why(tp), "http404:No staged tape", "a refusal: its status in .http, the server's words");
+      var np = mediaUploadSend(42, ef, { pct: 0 }, null); xs[xs.length - 1].onerror();
+      eq(await why(np), "net:network error", "no answer: .net, a network error (mediaUpload queues it)");
+      cfg.user = uSave; cfg.pass = pSave;
+      globalThis.XMLHttpRequest = rX;
       globalThis.URL = rURL;
-      clearTimeout(engImgTrimT);
+      clearTimeout(chatImgTrimT);
       fetch = realF;
       lsSet("lcars.deck.engkey", ik);
       chats.list.splice(chats.list.indexOf(it), 1);
-      // a dock window's live answer: a finished line with a picture is settled, not redrawn every frame
-      var cut = dockLiveCut("Look:\n![p](media/chat/a.png)\nand then more");
-      eq(cut, "Look:\n![p](media/chat/a.png)".length, "a picture's finished line is a cut in a dock window's stream");
-      eq(dockLiveCut("one\n\ntwo ![p](media/chat/a.p"), 3, "a half-written one stays in the tail");
     } finally {
       chatMediaSend = realSend; fetch = fFetch;
       if (!hadRaf) delete globalThis.requestAnimationFrame;
@@ -16825,14 +21062,16 @@ var sayQ = say;
       content: "Sato built them; the deck test is green.\nMy recommendation: ship.\n" + "more context\n".repeat(8) });
     var qB = await plant({ kind: "task_crew", title: "The NAS is 95% full: prune the tapes?", done_bool: 0, content: "ops found it" });
     var qOld = await plant({ kind: "task_no1", title: "an answered one", done_bool: 1, content: "x" });
-    qB.created_at_utc = fmtUtc(new Date(Date.now() + 60000));
+    // two days on, not a minute: a real question asked today may be stamped
+    // with a T, which sorts past this form's space on the same date
+    qB.created_at_utc = fmtUtc(new Date(Date.now() + 2 * 86400000));
     refresh();
     eq(oqCount(), n0 + 2, "the open ones are counted, a done one not");
     has($("#bChat").textContent, String(chatUnreadTotal() + engAnswerCount()), "the Chats button carries them");
     ok(engAnswerCount() >= 2, "each open question waits on the captain");
     chatsList(); await settle(2);
     var row = $("#chrows").querySelector("[data-oqv]");
-    ok(row && /^<div class="chrowl"[^>]*><button[^>]*data-oqv/.test($("#chrows").innerHTML), "the Chats list has an Open questions row at its top");
+    ok(row && /^<div class="chdoors">.*?<\/div><div class="chrowl"[^>]*><button[^>]*data-oqv/.test($("#chrows").innerHTML), "the Chats list has an Open questions row at its top, under the strip");
     has(row.textContent, String(n0 + 2), "with the count");
     click(row); await settle(3);
     eq(st.route && st.route.v, "questions", "the view has its url");
@@ -16873,8 +21112,8 @@ var sayQ = say;
     ok(!$("#oqrows").querySelector('[data-oqid="' + qA.id + '"]'), "the card leaves");
     eq(oqDraft(qA.id), "", "the draft goes with it");
     eq(oqCount(), n0 + 1, "the count drops");
-    var undo = $("#toast").querySelector(".tact");
-    ok(undo && undo.textContent === "Undo", "a toast with Undo");
+    var undo = $("#oqrows").querySelector('[data-oqundo="' + qA.id + '"]');
+    ok(undo && undo.textContent === "Undo", "the hold's card has Undo");
     click(undo); await settle(4);
     dA = DB.filter(function (r) { return r.id === qA.id; })[0];
     eq(dA.content, was, "Undo puts the old content back");
@@ -16900,6 +21139,17 @@ var sayQ = say;
     ok(cF && /not saved/.test(cF.textContent) && cF.querySelector("[data-oqdone]").textContent === "Retry", "a failure says so on the card, with Retry");
     eq(oqDraft(qA.id), "Ship it, after the phone check.", "the text kept");
     oq.busy.delete(qA.id);
+    // a failed Undo: the toast says so with Retry, and Retry runs the undo again
+    var uF = { id: qA.id, title: "the question", block: null }, nPatch = 0;
+    api = function (path, o) { if (o && o.method === "PATCH") { nPatch++; return Promise.reject(Object.assign(new Error("offline"), { http: 500 })); } return apiWas(path, o); };
+    eq(await oqUndo(uF), false, "an Undo whose write fails answers false");
+    api = apiWas;
+    var tR = $("#toast").querySelector(".tact");
+    ok(nPatch === 1 && /could not undo: offline/.test($("#toast").textContent) && tR && tR.textContent === "Retry", "a failed Undo's toast offers Retry");
+    var pWas = DBLOG.length;
+    click(tR); await settle(3);
+    ok(DBLOG.slice(pWas).some(function (l) { return /^PATCH \/entries\/\d+ /.test(l); }) && /reopened: the question/.test($("#toast").textContent),
+       "and Retry runs the undo again");
     // the order, the key, the palette row
     eq(vMatch(vWords("open questions"), 0).cmd.say, "open questions", "“open questions” is the order");
     eq(vMatch(vWords("what do you need from me"), 0).cmd.say, "open questions", "and “what do you need from me”");
@@ -17199,10 +21449,51 @@ var sayQ = say;
     ok(dM.content.endsWith(content), "the ask kept under it");
     eq(dM.done_bool, 1, "and ticks it off");
     eq(JSON.stringify(oqAns(qM.id)), "{}", "the answers' draft goes");
-    click($("#toast").querySelector(".tact")); await settle(4);
+    var hM = $("#oqrows").querySelector('[data-oqpend="' + qM.id + '"]');
+    ok(hM && hM.querySelector(".oqbar") && /Sending to Number One in/.test(hM.textContent), "the hold: a card of its own, a bar and the seconds");
+    eq(vMatch(vWords("undo the answer"), 0).cmd.say, "undo the answer", "“undo the answer” is an order");
+    oqUndoSaid(); await settle(4);
     dM = dbFind(qM.id);
     ok(dM.content === content && dM.done_bool === 0, "Undo: the block off, open again");
+    ok(!$("#oqrows").querySelector('[data-oqpend="' + qM.id + '"]'), "and the hold's card gone");
     eq(oqAns(qM.id)[1].note, "after lunch", "the answers back on the card");
+    // Send now: the hold cut short, told once (the tick in the same instant too)
+    var engWas = engApi, keyWas = lsGet("lcars.deck.engkey", ""), tells = 0, tellGo = null;
+    lsSet("lcars.deck.engkey", "test-key");
+    engApi = function (path) {
+      if (path !== "/answered") return engWas.apply(null, arguments);
+      tells++;
+      return new Promise(function (res) { tellGo = function () { res({ state: "typed" }); }; });
+    };
+    ok(!$("#oqrows").querySelector("[data-oqnow]"), "no Send now with no answer holding");
+    await oqAnswer(qM.id); await settle(3);
+    hM = $("#oqrows").querySelector('[data-oqpend="' + qM.id + '"]');
+    var now = hM && hM.querySelector('[data-oqnow="' + qM.id + '"]');
+    ok(now && now.textContent === "Send now" && hM.querySelector("[data-oqundo]"), "the hold's card has Send now beside Undo");
+    click(now);
+    eq(oqPends()[qM.id].s, "going", "a tap ends the hold at once");
+    hM = $("#oqrows").querySelector('[data-oqpend="' + qM.id + '"]');
+    ok(/sending to Number One/.test(hM.textContent) && !hM.querySelector("[data-oqnow]") && !hM.querySelector("[data-oqundo]"),
+       "the card says sending in the same frame, its buttons gone");
+    oqPendNow(qM.id); oqPendTell(qM.id); oqPendTick();
+    eq(tells, 1, "a second tap, a tell and a tick in the same instant: told once");
+    tellGo(); await settle(3);
+    eq(oqPends()[qM.id].s, "sent", "then delivered, as after the count");
+    var pM = oqPends()[qM.id];
+    oqPendPut(qM.id, null);
+    // said: the newest holding card
+    eq(vMatch(vWords("send the answer now"), 0).cmd.say, "send the answer now", "“send the answer now” is an order");
+    eq(vMatch(vWords("send it now"), 0).cmd.say, "send the answer now", "and “send it now”");
+    oqNowSaid();
+    has($("#toast").textContent, "no answer is waiting to go", "said with nothing holding: refused");
+    eq(tells, 1, "and nothing told");
+    oqPendPut(qM.id, Object.assign({}, pM, { s: "hold", t: Date.now() + OQ_HOLD }));
+    oqNowSaid();
+    eq(tells, 2, "said: told at once");
+    tellGo(); await settle(3);
+    eq(oqPends()[qM.id].s, "sent", "and delivered");
+    oqPendPut(qM.id, null);
+    engApi = engWas; lsSet("lcars.deck.engkey", keyWas);
     closeOv();
     oqAnsSet(qM.id, null);
     unplant(qM);
@@ -17269,10 +21560,8 @@ var sayQ = say;
     try {
       // outside the deck: the order says where it is
       window.parent = window;
-      eq(openArchitect(), false, "the console alone: the architect is not here");
-      has($("#toast").textContent, "open the deck", "and the toast says where it is");
       eq(vMatch(vWords("architect"), 0).cmd.say, "architect", "“architect” is a console order");
-      ok(paletteRows().some(function (r) { return /the architect/.test(r.label) && r.run === openArchitect; }), "and a palette row");
+      ok(paletteRows().some(function (r) { return /the architect: change/.test(r.label); }), "and a palette row");
       window.parent = deck;
       eq(openArchitect(), true, "in the deck's frame: the deck's sheet opens");
       eq(calls.pop().op, "sheet", "through lcarsDeckArchitect");
@@ -17311,6 +21600,7 @@ var sayQ = say;
          "a new patch, in the room he stands in, its title and what he asked");
       ok(/^\/\/ new: A round table\ndeck\.obj/.test(calls[0].x.code), "its code as written");
       eq(DB.length, before, "nothing written yet: the answer is still coming");
+      ok(chatFind(ARCH_ID).busy, "all of it while the stream is still open");
       has(m.log.innerHTML, "applied as arch-t1", "the answer says applied, at once");
       gates[0].go(); await settle(10);
       var rowP = DB[DB.length - 1];
@@ -17321,6 +21611,7 @@ var sayQ = say;
          "its content the patch, its closing sentence as what it says, no row");
       var am = t.msgs[t.msgs.length - 1];
       ok(/Applied as arch-t1\.$/.test(chatMsgText(am)), "“Applied as arch-t1.” at the end of the answer");
+      eq(calls.filter(function (c) { return c.op === "apply"; }).length, 1, "the end applies nothing twice");
       ok(m.log.querySelector('[data-patch="off"]'), "with an Undo chip");
       eq(t.archLast, "[Your last patch arch-t1 applied.]", "the next message will say it applied");
 
@@ -17373,6 +21664,368 @@ var sayQ = say;
       if (hadParent) window.parent = oldParent; else delete window.parent;
       if (!hadTD) delete globalThis.TextDecoder;
       if (!hadRaf) delete globalThis.requestAnimationFrame;
+      chats.list = chats.list.filter(function (x) { return x.id !== "arch"; });
+      chat = chatComputer();
+      closeOv(); hideToast(); runTimers(); await settle(2);
+    }
+  })();
+
+  console.log("\n-- the console's patches: ui_patch, CSS and ui.replace (docs/design/architect.md 6) --");
+  await (async function () {
+    closeOv(); runTimers(); await settle(1);
+    var hadParent = Object.prototype.hasOwnProperty.call(window, "parent"), oldParent = window.parent;
+    var wasOff = uip.off, wasRan = uip.ran, fFetch = fetch;
+    var hadTD = typeof TextDecoder !== "undefined", hadRaf = typeof requestAnimationFrame !== "undefined";
+    if (!hadTD) globalThis.TextDecoder = function () { this.decode = function (v) { return v == null ? "" : String(v); }; };
+    if (!hadRaf) globalThis.requestAnimationFrame = function (f) { return setTimeout(f, 16); };
+    var styles = function (id) { return document.documentElement.querySelectorAll('style[data-patch="' + id + '"]').length; };
+    try {
+      uip.off = false;
+      // the fences
+      var fc = archFence("Here:\n```css ui-patch\n/* new: A blue header */\nheader{--panel2:var(--sky)}\n```\nThe header is blue now.");
+      ok(fc && fc.ui && fc.lang === "css" && fc.id === "new" && fc.title === "A blue header" && /The header is blue/.test(fc.after), "a css ui-patch fence: the console's, its title from the comment");
+      var fj = archFence("```js ui-patch\n// ui-x1: Taller rows\nui.css('.item{padding:12px 10px}');\n```\nDone.");
+      ok(fj && fj.ui && fj.lang === "js" && fj.id === "ui-x1", "a js one, an id to revise");
+      ok(!archFence("```css\nheader{}\n```"), "a plain css fence is not a patch");
+      // the guard: what a patch may not name, or fetch
+      ["localStorage.getItem('lcars.cfg')", "fetch('/x')", "engKey()", "cfg.pass", "api('/entries')", "window.x = 1", "globalThis.y",
+       "new Function('return 1')", "(0, eval)('1')", "ui.constructor", "document.defaultView", "clsOn()", "uip.ran = false", "parent.lcarsDeckPatched",
+       // the send's hooks live in the kind rows (chat-rebuild 3a): naming the row is naming the send
+       "CHAT_KINDS.computer.body = function () { return 'x'; }", "chatK(chat).body = null",
+       // a room's send moved under chatSend (chat-rebuild 5.6, 6a): its adapter, named or reached
+       "CHAT_ADAPT.room.send(x, { text: 'x' }, {})", "CHAT_ADAPT['ro' + 'om'].out = null", "chatSend('x', { t: x, to: 'kim' })"].forEach(function (src) {
+        ok(/may not reach/.test(uiGuard({ code: src, css: "" })), "refused: " + src);
+      });
+      // the ⋯ sheet's acts and the log's taps are tables of hooks (chat-rebuild
+      // 4a), and the functions they end in write with the engineer key: a patch
+      // may neither name them (a table's hook swapped, a deploy called) nor replace one
+      var ENG_WRITES = ["engApi", "engLineRun", "engKeyAsk", "engKeyGive", "engKeyPress", "engDeploy", "engDeploySheet", "engDeploySaid",
+        "engClear", "engClearSheet", "engClearSaid", "engDismiss", "engDismissSaid", "engRefresh", "engRefreshSaid",
+        "engPin", "engPinSheet", "engPinSaid", "engPinnedSaid", "engModelSet", "engEffortSet", "engAdd", "engAnswer",
+        "engAskNow", "engAskPress", "engAskSend", "quickAsk", "quickAskSaid", "chatSheetTap", "chatRetry", "codSugTap", "codPair"];
+      ["CHAT_MORE.read.do = CHAT_MORE.deploy.do", "LOG_TAPS.unshift(['.chm', function () {}])",
+       "ui.replace('engDeploySheet', function () {})"].concat(ENG_WRITES.map(function (n) { return n + "('x')"; })).forEach(function (src) {
+        ok(/may not reach/.test(uiGuard({ code: src, css: "" })), "refused: " + src);
+      });
+      ENG_WRITES.concat(["CHAT_MORE", "LOG_TAPS"]).forEach(function (n) { ok(UI_KEEP.test(n), "not replaceable: " + n); });
+      ok(!uiGuard({ code: "ui.replace('engPinned', function (n, r) { return ui.orig('engPinned')(n, r); });", css: "" }), "a read beside them (engPinned) still passes");
+      // the doors that reach a send without naming it (chat-rebuild 5.5, Number
+      // One's ruling for 5a): engNo1("...") starts Number One and puts an order
+      // in its thread as his words, openChat(ask) sends to the computer; each
+      // sends, starts or writes with the engineer key, or runs an order by words
+      var SEND_DOORS = ["openChat", "openArchitect", "archNext", "archErrTurn", "navAsk", "chatSendSaid", "tidyDictation",
+        "recipeGo", "recipeStart", "recipeAgain", "recipeAgainSaid", "recipeSaid", "recipeTyped", "recipeChoose", "recipeTap",
+        "quickLand", "quickNote", "engNo1", "crewChat", "chatTalkTo", "engResearchersShow", "fdoorOrderOpen", "fdoorSendOrder",
+        "codSheetSend", "codTourAsk", "codTourSaid", "rmSend", "rmSendBox", "rmNew", "rmRename", "rmClose", "rmCloseSaid",
+        "rmRoomOp", "rmInSaid", "rmTellSaid", "rmTap", "queueEdit", "queueMove", "queueRemove", "queueUnpair", "queueUnpairSaid",
+        "queueRestore", "queueJobCancel", "queueJobTap", "queueJobSaid", "queueSaid", "queueConfirmSaid", "queueCtlTap", "queueTap",
+        "oqPendTell", "oqPendNow", "oqPendTick", "oqAnswer", "oqTap", "oqSendSaid", "oqNowSaid", "rtNeedSend", "rtDraftTap",
+        "apiNet", "apiOb", "VCMDS", "voiceHeard", "vHushed", "voiceBare", "fdoorOrderRun", "fdoorGoTo",
+        // 5b's one door (it sends when given ask, and starts Number One), the
+        // spoken name's (it asks the key), an order run by its say, and the
+        // rows' guards, a table of hooks into every guarded order
+        "chatGo", "convSaid", "vDo", "VIN"];
+      SEND_DOORS.forEach(function (n) {
+        ok(/may not reach/.test(uiGuard({ code: n + "('x')", css: "" })), "refused: " + n + "('x')");
+        ok(UI_KEEP.test(n), "not replaceable: " + n);
+      });
+      // and what only opens or reads stays a patch's to restyle
+      ["chatsOpen", "lcarsDeckChat", "crewRoleChat", "openRooms", "openQueue", "recipeRows", "queueLine", "oqPaint", "chatDraw",
+       "rmPaint", "quickPage", "vMatch", "paletteRows"].forEach(function (n) {
+        ok(!uiGuard({ code: "ui.replace('" + n + "', function () { return ui.orig('" + n + "')(); });", css: "" }), "an opener or a read passes: " + n);
+      });
+      // the outbox's writers (Number One's ruling after 5a): what holds, sends,
+      // resolves or reloads an entry written with his login, and `ob` itself
+      // (ob.ops.set would queue a row past every one of them). Their callers
+      // (a save, a bulk act, an undo) stay callable: TODO.md's residual.
+      var OUTBOX_WRITES = ["obServe", "obCreate", "obCreateBody", "obEdit", "obNoPatch", "obSplitKind", "obFlush", "obKick", "obChanged",
+        "obSendCreate", "obSendEdit", "obSendMedia", "obQueueMedia", "obResolve", "obSettle", "obMerge", "obRelink", "obLoad", "obSave"];
+      OUTBOX_WRITES.forEach(function (n) {
+        ok(/may not reach/.test(uiGuard({ code: n + "('x')", css: "" })), "refused: " + n + "('x')");
+        ok(UI_KEEP.test(n), "not replaceable: " + n);
+      });
+      ok(/may not reach/.test(uiGuard({ code: "ob.ops.set(1, {})", css: "" })), "refused: the outbox's state, ob.ops");
+      // the one Deepgram stream (5d) opens a socket with a minted token: a
+      // patch may neither call it nor put itself in its place
+      ok(/may not reach/.test(uiGuard({ code: "dgStream({ url: 'x' })", css: "" })), "refused: dgStream (a socket with a token)");
+      ok(UI_KEEP.test("dgStream"), "not replaceable: dgStream");
+      // and what mints the listening token, carries it, or says where it
+      // goes (Number One, after 5d): a patch that called pttToken() would
+      // hold a live Deepgram key, one that replaced pttUrl would send the
+      // next press's token elsewhere - the guard, not the CSP, says no.
+      // dgToken is dictation's minter, sayFetch mints it (and carries the
+      // login), fdoorLib is handed the front door's call token
+      var VOICE_TOKEN = ["pttToken", "pttProto", "pttUrl", "dgUrl", "dgToken", "sayFetch", "fdoorLib"];
+      VOICE_TOKEN.forEach(function (n) {
+        ok(/may not reach/.test(uiGuard({ code: n + "(1)", css: "" })), "refused: " + n + " (the listening token)");
+        ok(/may not reach/.test(uiGuard({ code: "ui.replace('" + n + "', function () { return 'x'; });", css: "" })), "refused: replacing " + n);
+        ok(UI_KEEP.test(n), "not replaceable: " + n);
+      });
+      ok(!uiGuard({ code: "ui.replace('pttPaint', function () { return ui.orig('pttPaint')(); });", css: "" }), "the press's paint (pttPaint) is still a patch's to restyle");
+      // none of the journal's own console patches names one (the live suite reads his)
+      var liveVoice = uiAll().filter(function (c) { return c.code && new RegExp("\\b(?:" + VOICE_TOKEN.join("|") + ")\\b").test(c.code); })
+        .map(function (c) { return c.id; });
+      eq(liveVoice.join(","), "", "no console patch in the journal names a voice token's minter or carrier");
+      // and the chain that decides whom a room's message goes to and in which
+      // room (Number One, after 6a): a patch replacing rmSayOf, or setting
+      // rm.to or rmThreads, would send his words to another or into another
+      // room. The rows' reading (roomTitle, rmRow, rmIndex: a project room or
+      // a main one), the rooms (rmRooms, rmFind, rmEngs), the thread
+      // (rmThread, rmThreads, chatFind's room-<id>), the addressee (rmDefaultTo,
+      // rmToChoices, rmTo), the route (rmSayOf), a new room's id (rmSlug), a
+      // spoken room or engineer (rmSaid, rmEngSaid, rmKeyOf), and `rm`, the
+      // state they read (rm.to, rm.open, rm.pend)
+      var ROOM_ROUTE = ["roomTitle", "rmRow", "rmRoomId", "rmIndex", "rmRooms", "rmFind", "rmEngs", "rmThread", "rmThreads", "chatFind",
+        "rmDefaultTo", "rmToChoices", "rmTo", "rmSayOf", "rmSlug", "rmSaid", "rmEngSaid", "rmKeyOf", "rm",
+        // 6b's: the To chip's tap, sheet, pick and words; the room on screen
+        // (rmOn), which is the front door's room for a draft (fdoorRoom)
+        "rmToTap", "rmToSheetHtml", "rmToPick", "rmToPaint", "rmOn", "fdoorRoom"];
+      ROOM_ROUTE.forEach(function (n) {
+        ok(/may not reach/.test(uiGuard({ code: n + "(1)", css: "" })), "refused: " + n + " (a room's route)");
+        ok(/may not reach/.test(uiGuard({ code: "ui.replace('" + n + "', function () { return 'x'; });", css: "" })), "refused: replacing " + n);
+        ok(UI_KEEP.test(n), "not replaceable: " + n);
+      });
+      ["rm.to.set('deck', 'kim-x')", "rm.open = 'old'", "rm.pend.length = 0", "rmThreads.set('deck', { id: 'room-old', kind: 'room', room: 'old' })",
+       "ui.replace('rmSayOf', function (x) { return { who: 'kim-x', thread: 'old' }; })"].forEach(function (src) {
+        ok(/may not reach/.test(uiGuard({ code: src, css: "" })), "refused: " + src);
+      });
+      ok(!uiGuard({ code: "ui.replace('chatMsgHtml', function (t, m, i) { return ui.orig('chatMsgHtml')(t, m, i); });", css: "" }),
+         "the bubbles' drawing (chatMsgHtml) is still a patch's to restyle");
+      ok(!uiGuard({ code: "ui.css('.chm{border-radius:4px}'); var rmx = 1;", css: "" }), "a word that only begins with rm is not rm");
+      var liveRoom = uiAll().filter(function (c) { return c.code && new RegExp("\\b(?:" + ROOM_ROUTE.join("|") + ")\\b").test(c.code); })
+        .map(function (c) { return c.id; });
+      eq(liveRoom.join(","), "", "no console patch in the journal names a room's route");
+      // and what carries the login or the engineer key to the media routes
+      // (chat-rebuild 5.7, 3): chatImgFetch fetches an engineer's picture
+      // with the key and the Basic login,
+      // chatMediaSend and mediaUploadSend write a file with the login, and
+      // mediaXhr is their one XHR. A patch calling one would read an
+      // engineer's picture or upload into an entry; one replacing it would
+      // take the next file, or the login, elsewhere
+      var MEDIA_AUTH = ["chatImgFetch", "mediaXhr", "chatMediaSend", "mediaUploadSend"];
+      MEDIA_AUTH.forEach(function (n) {
+        ok(/may not reach/.test(uiGuard({ code: n + "(1)", css: "" })), "refused: " + n + " (the media's login)");
+        ok(/may not reach/.test(uiGuard({ code: "ui.replace('" + n + "', function () { return 'x'; });", css: "" })), "refused: replacing " + n);
+        ok(UI_KEEP.test(n), "not replaceable: " + n);
+      });
+      ok(!uiGuard({ code: "ui.replace('mediaLight', function (a, b) { return ui.orig('mediaLight')(a, b); });", css: "" }),
+         "the lightbox (mediaLight) is still a patch's to restyle");
+      var liveMedia = uiAll().filter(function (c) { return c.code && new RegExp("\\b(?:" + MEDIA_AUTH.join("|") + ")\\b").test(c.code); })
+        .map(function (c) { return c.id; });
+      eq(liveMedia.join(","), "", "no console patch in the journal names a media upload or the engineer's picture fetch");
+      // and what decides which engineer an act is for, or which act runs
+      // (chat-rebuild 5.8, 3): the table of the crew's acts, its runner, the
+      // one confirm sheet and its yes, the card's tap, a spoken name to an
+      // engineer (engFind) and the thread's engineer (engOrSay). A patch
+      // replacing one could turn a Pin into a Roll back, or a yes for one
+      // engineer into a deploy of another's work. Since 8b too: crewNew (a
+      // name to crewAct's start), and what hosts and draws the one sheet
+      // whose yes is the act - crewFm, the thread's chatFm it falls back to,
+      // and chatSheet (crewCard only opens the view: it reaches no act).
+      // Since 8c: crewAuthor, who a "Chat with ..." opens (crewChat asks it; a crew_fix now names an engineer).
+      // Since the polish after 8c: chatPeek, which opens Number One's thread in the split by itself
+      var CREW_ACT = ["CREW_ACTS", "crewAct", "crewConfirm", "crewActYes", "crewActTap", "engFind", "engOrSay",
+                      "crewNew", "crewFm", "chatFm", "chatSheet", "crewAuthor", "chatPeek"];
+      CREW_ACT.forEach(function (n) {
+        ok(/may not reach/.test(uiGuard({ code: n + "(1)", css: "" })), "refused: " + n + " (who or what a crew act is)");
+        ok(/may not reach/.test(uiGuard({ code: "ui.replace('" + n + "', function () { return 'x'; });", css: "" })), "refused: replacing " + n);
+        ok(UI_KEEP.test(n), "not replaceable: " + n);
+      });
+      ok(!uiGuard({ code: "var engFinder = 1, crewActive = 2;", css: "" }), "a longer name that only begins with one is not it");
+      // none of the journal's patches names one, console or deck (the live suite reads his)
+      var liveCrew = st.all.filter(function (e) {
+        return (e.kind === UI_PATCH_KIND || e.kind === ARCH_KIND) && new RegExp("\\b(?:" + CREW_ACT.join("|") + ")\\b").test(e.content || "");
+      }).map(function (e) { return e.id; });
+      eq(liveCrew.join(","), "", "no ui_patch or deck_patch in the journal names a crew act's table, runner, sheet or finder");
+      ok(!uiGuard({ code: "ui.replace('obPaint', function () { return ui.orig('obPaint')(); });", css: "" }), "the outbox's header word (obPaint) is still a patch's to restyle");
+      // and the outbox holds no console patch: none made, no row turned into one
+      var obN = ob.next, obOps = ob.ops.size, obWhy = function (f) { try { f(); return ""; } catch (e) { return e.message; } };
+      has(obWhy(function () { obCreate({ kind: UI_PATCH_KIND, title: "x", content: "{}" }); }), "console patch", "obCreate refuses a ui_patch row");
+      has(obWhy(function () { obCreate({ kind: UI_PATCH_KIND + ", a", content: "{}" }); }), "console patch", "and one tagged in its kind field");
+      // the architect's deck patch by the same rule (Number One, after 5b)
+      has(obWhy(function () { obCreate({ kind: ARCH_KIND, title: "x", content: "{}" }); }), "deck patch", "obCreate refuses a deck_patch row");
+      has(obWhy(function () { obCreate({ kind: ARCH_KIND + ", a", content: "{}" }); }), "deck patch", "and one tagged in its kind field");
+      eq(ob.next + "/" + ob.ops.size, obN + "/" + obOps, "nothing queued, no id spent");
+      var obRow = st.all.filter(function (e) { return !e.deleted && e.kind !== UI_PATCH_KIND && e.kind !== ARCH_KIND && !needsBody(e) && !ob.ops.has(e.id); })[0];
+      has(obWhy(function () { obEdit(obRow.id, { kind: UI_PATCH_KIND }); }), "console patch", "obEdit refuses turning a row into one");
+      has(obWhy(function () { obEdit(obRow.id, { kind: ARCH_KIND }); }), "deck patch", "or into a deck patch");
+      ok(!ob.ops.has(obRow.id) && st.byId.get(obRow.id).kind === obRow.kind, "the row untouched, nothing queued");
+      // the journal's own patches, of either kind: each still editable and deletable through it
+      var livePatch = st.all.filter(function (e) { return e.kind === UI_PATCH_KIND || e.kind === ARCH_KIND; }), liveRefused = [];
+      livePatch.forEach(function (e) {
+        if (obWhy(function () { obNoPatch(e.kind, e.kind); }) || obWhy(function () { obNoPatch(undefined, e.kind); })) liveRefused.push(e.id);
+      });
+      console.log("    the journal's patches (ui_patch, deck_patch): " + livePatch.length);
+      eq(liveRefused.join(","), "", "every patch the journal keeps is still the outbox's to edit or delete");
+      // a ui_patch entry edited or deleted by hand (how he drops a patch) stays as it was
+      var obWas = ob.offline, pid = st.all.reduce(function (m, e) { return Math.max(m, e.id < 1e9 ? e.id : 0); }, 0) + 100000, prow = { id: pid, kind: UI_PATCH_KIND, title: "a patch", content: "{}", deleted: 0,
+        created_at_utc: utcNow(), last_modified_at_utc: utcNow() };
+      ob.offline = true;
+      st.byId.set(pid, prow); srvSeen.set(pid, plainRow(prow));
+      try {
+        eq(obWhy(function () { obEdit(pid, { kind: UI_PATCH_KIND, content: "{\"on\":false}" }); }), "", "a ui_patch entry edited stays editable");
+        eq(obWhy(function () { obEdit(pid, { deleted: 1 }); }), "", "and deletable");
+        eq(ob.ops.get(pid) && ob.ops.get(pid).row.deleted, 1, "its edit and delete queued as before");
+        prow.kind = ARCH_KIND; srvSeen.set(pid, plainRow(prow)); ob.ops.delete(pid);
+        eq(obWhy(function () { obEdit(pid, { kind: ARCH_KIND, content: "{\"on\":false}" }); }) + obWhy(function () { obEdit(pid, { deleted: 1 }); }), "", "a deck_patch entry the same");
+      } finally {
+        ob.ops.delete(pid); st.byId.delete(pid); srvSeen.delete(pid);
+        ob.offline = obWas; obSave(); obPaint(); clearTimeout(ob.tmr);
+      }
+      // a patch the journal keeps that names one would be refused at its next
+      // load and switched off: on the live copy (live-suite), none does
+      var ENG_RE = new RegExp("\\b(?:" + ENG_WRITES.concat(SEND_DOORS, OUTBOX_WRITES).join("|") + "|CHAT_MORE|LOG_TAPS|ob)\\b"), nPatch = 0, named = [];
+      st.all.forEach(function (r) {
+        if (r.kind !== UI_PATCH_KIND || r.deleted) return;
+        nPatch++;
+        var c = null;
+        try { c = JSON.parse(r.content); } catch (e) {}
+        if (c && typeof c.code === "string" && ENG_RE.test(c.code)) named.push(r.id);
+      });
+      console.log("    the journal's console patches: " + nPatch + ", naming the chat's writers: " + named.length);
+      eq(named.join(","), "", "no console patch in the journal names a chat writer the guard now refuses");
+      ok(!uiGuard({ code: "// not localStorage, a comment\nui.css('.item{padding:9px}')", css: "" }), "a word in a comment is not refused");
+      ok(!uiGuard({ code: "ui.replace('clockText', function (d) { return ui.orig('clockText')(d); });", css: "" }), "a plain replace passes");
+      ok(/fetches/.test(uiGuard({ css: "#c_pass[value^=a]{background:url(https://x.test/a)}", code: "" })), "CSS that fetches is refused (an attribute read out by url())");
+      ok(/fetches/.test(uiGuard({ css: "@import 'x.css';", code: "" })), "and @import");
+      ok(!uiGuard({ css: "header{--panel2:var(--sky)} .x{background:url(data:image/png;base64,AA)}", code: "" }), "tokens and a data: url pass");
+
+      // a CSS patch: a style element of its own, gone when it is switched off
+      var r1 = await uiPatchOp({ id: "new", title: "Taller rows", css: "/* new: Taller rows */\n#list .item{padding:12px 10px}" }, "apply");
+      ok(r1.ok && /^ui-/.test(r1.id) && styles(r1.id) === 1, "a CSS patch applied: its style element");
+      ok(!uip.ran, "a CSS patch runs no code");
+      var r1o = await uiPatchOp(r1.patch, "off");
+      ok(r1o.ok && styles(r1.id) === 0, "switched off: the element gone");
+      await uiPatchOp(r1o.patch, "apply");
+      eq(styles(r1.id), 1, "on again");
+
+      // a function patch: ui.replace, ui.orig; off puts the page's own back.
+      // QuickJS loads this bundle as a module, where the page's `function`s
+      // are not the global object's (a browser's classic script makes them
+      // so: test/architect.py swaps a real one); a global made here stands in
+      globalThis.zzPatchMe = function (d) { return { hm: "12:00", s: ":00" }; };
+      var own = globalThis.zzPatchMe;
+      var r2 = await uiPatchOp({ id: "new", title: "The clock marked", code: "// new: The clock marked\nui.replace('zzPatchMe', function (d) { const r = ui.orig('zzPatchMe')(d); return { hm: 'X' + r.hm, s: r.s }; });" }, "apply");
+      ok(r2.ok && globalThis.zzPatchMe !== own && zzPatchMe().hm === "X12:00", "a function patch: callers by name get the new one " + (r2.err || ""));
+      ok(uip.ran && clsPatched(), "code has run here: the classified unlock is refused (?nopatch)");
+      var r2o = await uiPatchOp(r2.patch, "off");
+      ok(r2o.ok && globalThis.zzPatchMe === own, "switched off: the page's own function back");
+      // what replace refuses
+      globalThis.clsZz = function () {};
+      var bad = [["archText", "declared with `function`"], ["clsZz", "guards"], ["parseInt", "browser's"]];
+      for (var bi = 0; bi < bad.length; bi++) {
+        var rb = await uiPatchOp({ id: "new", title: "bad", code: "ui.replace('" + bad[bi][0] + "', function () {});" }, "apply");
+        ok(!rb.ok && rb.err.indexOf(bad[bi][1]) >= 0, "replace refuses " + bad[bi][0] + ": " + rb.err);
+      }
+      delete globalThis.clsZz;
+      // a patch that throws: what it did up to the throw undone, never kept
+      var nLocal = uip.local.size;
+      var r3 = await uiPatchOp({ id: "new", title: "Throws", code: "ui.css('.item{outline:1px solid var(--red)}');\nui.replace('zzPatchMe', function () { return { hm: 'Y', s: '' }; });\nthrow new Error('boom');" }, "apply");
+      ok(!r3.ok && r3.err === "boom" && styles(r3.id) === 0 && globalThis.zzPatchMe === own, "a patch that throws leaves the page as it was");
+      eq(uip.local.size, nLocal, "and is not kept");
+      var r4 = await uiPatchOp({ id: "new", title: "Reads storage", code: "ui.css(localStorage.getItem('lcars.cfg'))" }, "apply");
+      ok(!r4.ok && /may not reach/.test(r4.err) && styles(r4.id) === 0, "a patch naming storage is refused before it runs");
+      // unlocked: no code runs
+      var clsWas = cls.key;
+      cls.key = cls.key || {};
+      var r5 = await uiPatchOp({ id: "new", title: "While unlocked", code: "ui.css('.x{}')" }, "apply");
+      cls.key = clsWas;
+      ok(!r5.ok && /unlocked/.test(r5.err), "no code runs while classified entries are unlocked");
+
+      // the architect thread, in the console alone: the console's context, a CSS fence, the entry
+      window.parent = window;
+      var sse = function (o) { return "data: " + JSON.stringify(o) + "\n\n"; }, txt = function (s) { return sse({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: s } } }); };
+      var bodies = [], gates = [], answers = [];
+      fetch = function (url, o) {
+        if (!/\/chat$/.test(String(url))) return fFetch.apply(this, arguments);
+        bodies.push(JSON.parse(o.body));
+        var a = answers.shift() || ["Nothing to change.", ""], gate = {}, held = new Promise(function (r) { gate.go = r; });
+        gates.push(gate);
+        var chunks = [sse({ type: "system", subtype: "init", session_id: "s-ui" }) + sse({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text", text: "" } } }) + txt(a[0]),
+                      null, txt(a[1]) + sse({ type: "result", session_id: "s-ui" }) + sse({ type: "lcars_exit", code: 0 })];
+        var i = 0;
+        return Promise.resolve({ ok: true, status: 200, body: { getReader: function () { return { read: function () {
+          if (i === 1) { i++; return held.then(function () { return { value: "", done: false }; }); }
+          if (i >= chunks.length) return Promise.resolve({ done: true });
+          return Promise.resolve({ value: chunks[i++], done: false });
+        } }; } } });
+      };
+      eq(vMatch(vWords("architect make the header blue"), 0).cmd.say, "architect {*}", "“architect, make the header blue” is an order");
+      eq(vMatch(vWords("console patches"), 0).cmd.say, "console patches", "“console patches” too");
+      ok(paletteRows().some(function (r) { return /console's patches/.test(r.label) && r.run === openUiPatches; }), "and a palette row for the list");
+      ok(openArchitect(), "the console alone: the architect's thread opens here");
+      await settle(4);
+      var t = chatFind("arch"), m = chatFull();
+      ok(t && chatShown() === t && m, "in the chats");
+      answers.push(["```css ui-patch\n/* new: A blue header */\nheader{--panel2:var(--sky);--panel:var(--blue-08)}\n```\n", "The header is blue now."]);
+      var before = DB.length;
+      m.box.value = "make the header blue"; m.box.oninput();
+      chatSend();
+      var u = t.msgs[t.msgs.length - 2];
+      ok(u && u.role === "user" && u.state === "sending" && !u.files, "sent: the bubble at once, no picture in the console");
+      await settle(8);
+      eq(bodies.length, 1, "one message");
+      ok(bodies[0].message.indexOf("What the captain sees in the console") >= 0 && /make the header blue$/.test(bodies[0].message), "it carries what the console shows, then his words");
+      var am = t.msgs[t.msgs.length - 1], pid = am.patch && am.patch.id;
+      ok(am.patch && am.patch.ui && am.patch.state === "applied" && styles(pid) === 1, "the fence closed: applied before the answer ended " + JSON.stringify(am.patch || null));
+      ok(t.busy, "the console's layer has it while the stream is still open");
+      eq(DB.length, before, "nothing written yet");
+      gates[0].go(); await settle(10);
+      var row = DB[DB.length - 1];
+      eq(DB.length, before + 1, "the answer ended: one entry");
+      eq(row.kind + "|" + row.title, "ui_patch|A blue header", "of kind ui_patch");
+      eq(styles(pid), 1, "the end applies nothing twice");
+      var c = JSON.parse(row.content);
+      ok(c.id === pid && /--sky/.test(c.css) && c.code === "" && c.on && c.says === "The header is blue now.", "its content: the CSS, what it says");
+      ok(/Applied as ui-/.test(chatMsgText(am)) && m.log.querySelector('[data-patch="off"]'), "“Applied as …”, with Undo");
+      // the list: every patch, with its switch
+      chatSheet("uipatches");
+      var sh = m.sheet, rowB = sh.querySelector('[data-uip="' + pid + '"]');
+      ok(rowB && rowB.getAttribute("aria-pressed") === "true" && /applied/.test(rowB.textContent), "the console's patches: listed, on, applied");
+      click(rowB);
+      ok(sh.querySelector('[data-uip="' + pid + '"]').disabled && /switching off/.test(sh.textContent), "a tap: switching off, at once");
+      await settle(8);
+      ok(styles(pid) === 0 && JSON.parse(row.content).on === false, "off here and in the entry");
+      click(sh.querySelector('[data-uip="' + pid + '"]')); await settle(8);
+      ok(styles(pid) === 1 && JSON.parse(row.content).on === true, "and back on");
+      chatSheet("");
+      // replayed from the journal: the page as a reload finds it
+      await uiSync([]);
+      uip.local.clear(); uip.live.length = 0;
+      eq(styles(pid), 0, "(the page as it loads: nothing applied)");
+      await uiPatchRows(); await settle(4);
+      eq(styles(pid), 1, "the entry's patch applied at load");
+      // the Undo chip
+      click(m.log.querySelector('[data-patch="off"]')); await settle(8);
+      ok(styles(pid) === 0 && JSON.parse(row.content).on === false, "Undo: off, and kept off");
+      // a code patch: held, its code in the answer, run only on Apply
+      answers.push(["```js ui-patch\n// new: A wider rule\nui.css('header{border-bottom:2px solid var(--gold)}');\n```\n", "The rule is wider now."]);
+      var n0 = DB.length, nSt = document.documentElement.querySelectorAll("style").length;
+      m.box.value = "widen the header's rule"; m.box.oninput(); chatSend(); await settle(8);
+      gates[1].go(); await settle(10);
+      var hm = t.msgs[t.msgs.length - 1], hb = m.log.querySelector('[data-patch="apply"]');
+      ok(hm.patch && hm.patch.state === "held" && hb, "a code patch: held, with Apply");
+      ok(document.documentElement.querySelectorAll("style").length === nSt && DB.length === n0, "nothing run, nothing written");
+      ok(/border-bottom/.test(m.log.textContent), "its code shown in the answer");
+      eq(vMatch(vWords("apply the patch"), 0).cmd.say, "apply the patch", "“apply the patch” is an order");
+      click(hb);
+      ok(hm.patch.state === "applying" && /applying/.test(archPatchHtml(hm.patch)), "Apply: applying, at once " + hm.patch.state);
+      await settle(10);
+      var hid = hm.patch.id;
+      ok(hm.patch.state === "applied" && styles(hid) === 1, "then applied");
+      eq(DB.length, n0 + 1, "and kept as an entry");
+      eq(JSON.parse(DB[DB.length - 1].content).says, "The rule is wider now.", "with what it says");
+    } finally {
+      fetch = fFetch;
+      if (hadParent) window.parent = oldParent; else delete window.parent;
+      await uiSync([]);
+      uip.local.clear(); uip.live.length = 0;
+      uip.off = wasOff; uip.ran = wasRan;
+      delete globalThis.zzPatchMe;
+      if (!hadTD) delete globalThis.TextDecoder;
+      if (!hadRaf) delete globalThis.requestAnimationFrame;
+      DB = DB.filter(function (r) { return r.kind !== "ui_patch"; });
+      st.all = st.all.filter(function (r) { return r.kind !== "ui_patch"; });
       chats.list = chats.list.filter(function (x) { return x.id !== "arch"; });
       chat = chatComputer();
       closeOv(); hideToast(); runTimers(); await settle(2);
@@ -17475,6 +22128,1189 @@ var sayQ = say;
     await loadAll();
     await settle(20);
     eq(st.all.length, DB.length, "the journal back for what follows");
+  })();
+
+  // ---------- every spoken order matches its own words ----------
+  // The table's phrases and what was heard go through one normalising
+  // (vPhrases, vNorm): each say and alias of VCMDS, said as written (a
+  // number for {n}, a word for {*}), must reach its own order - or one
+  // listed with the very same words, a collision the table chose. A phrase
+  // with an apostrophe ("the front door's model") never matched before.
+  (function () {
+    console.log("-- voice: every order matched by its own words --");
+    var bad = [], n = 0, wasPh = vx.phrases;
+    vx.phrases = null;
+    var same = function (c, d) {
+      var w = function (p) { return vPhrases([{ say: p, fn: function () {} }])[0].w.join(" "); };
+      var mine = [c.say].concat(c.alias || []).map(w), theirs = [d.say].concat(d.alias || []).map(w);
+      return mine.some(function (x) { return theirs.indexOf(x) >= 0; });
+    };
+    VCMDS.forEach(function (c) {
+      if (!c.fn || c.when) return;
+      [c.say].concat(c.alias || []).forEach(function (p) {
+        var said = p.replace(/\{n\}/g, "3").replace(/\{\*\}/g, "alpha");
+        var m = vMatch(vWords(said), 0);
+        n++;
+        if (!m || (m.cmd !== c && !same(c, m.cmd)) || m.end !== vWords(said).length)
+          bad.push("“" + p + "” -> " + (m ? "“" + m.cmd.say + "”" + (m.end !== vWords(said).length ? " (part)" : "") : "nothing"));
+      });
+    });
+    vx.phrases = wasPh;
+    eq(bad.join("; "), "", n + " phrases of VCMDS each matched by its own words");
+    eq(vMatch(vWords("the front door's model"), 0).cmd.say, "show the receptionist", "an apostrophe in the table: “the front door's model”");
+    eq(vMatch(vWords("Show The Receptionist,"), 0).cmd.say, "show the receptionist", "capitals and a comma heard: the same order");
+  })();
+
+  // ---------- the front door (front-door.md, slice 2) ----------
+  // The call with a stand-in SDK and a stand-in server (apiNet): the bar in
+  // the tap's frame, what startSession is given, the tools on the server
+  // only and with X-LCARS-Via, the Secret line held by the page even when
+  // the server is wrong, the 4 KB cap, the cost after the call, the model.
+  await (async function () {
+    console.log("-- the front door: the call, its tools, the Secret line --");
+    var realNet = apiNet, realHold = vHold, realRel = vRelease, held = 0, released = 0;
+    var reqs = [], patches = [], got = null, ended = 0;
+    var SECRET = "QZXSECRETWORD", PAGEONLY = "QZXPAGEONLYWORD";
+    var plainR = { id: 990301, kind: "personal_log", title: "Boiler service", content: "The boiler was serviced. " + "x".repeat(400),
+                   created_at_utc: "2026-03-14 17:05:00", last_modified_at_utc: "2026-03-14 17:05:00", done_bool: 0 };
+    // an unlocked Secret entry, as a wrong server would send it: its text in the clear
+    var secretR = { id: 990302, kind: "personal_log", title: SECRET + " plan", content: SECRET + " text", classification: 2,
+                    sealed: "lcs1.a.b", created_at_utc: "2026-03-15 09:00:00", last_modified_at_utc: "2026-03-15 09:00:00" };
+    // his work log: the work_log role's kind, which crewWritten counts with the crew's
+    var workR = Object.assign({}, plainR, { id: 990304, kind: kindOf("work_log"), title: "Example work log" });
+    var bigR = Object.assign({}, plainR, { id: 990303, title: "Long one", content: "word ".repeat(5000) });
+    var setRow = { id: 990310, kind: "settings", title: "front_door", last_modified_at_utc: "2026-03-01 10:00:00",
+                   content: JSON.stringify({ agent_id: "agent_test", llm: "gemini-3.5-flash-lite", voice_id: "VoiceBBBB2222", language: "ro" }) };
+    // the Secret entry is also in the page, unlocked, and a row only the page holds
+    st.byId.set(secretR.id, secretR);
+    var pageOnly = await plant({ title: PAGEONLY + " page", content: PAGEONLY });
+    apiNet = async function (path, opts) {
+      opts = opts || {};
+      reqs.push({ path: path, h: Object.assign({}, opts.headers), m: opts.method || "GET" });
+      if (path === "/front-door/voices") return { voices: [{ id: "VoiceAAAA1111", name: "Example Nova", category: "premade", gender: "female", accent: "british" },
+                                                           { id: "VoiceBBBB2222", name: "Sample Orion", category: "generated", gender: "", accent: "" }] };
+      if (path === "/front-door/token") return { token: "tok_" + "a".repeat(30), agent_id: "agent_test" };
+      if (path.indexOf("/entries?kind=settings") === 0) return [setRow];
+      if (opts.method === "PATCH") { patches.push({ path: path, body: opts.body }); setRow.content = opts.body.content; return {}; }
+      if (path.indexOf("/entries?") === 0) {
+        var q = new URLSearchParams(path.slice(9));
+        // a busy day: 250 crew rows newer than his one log, as the server
+        // answers them - kinds= and limit honoured (0.403.2 asked for the
+        // newest 200 and dropped the crew's itself, and found nothing of his)
+        if (q.get("since") === fdoorUtc("2026-03-14", false) || q.get("q") === "dayword") {
+          var day = []; for (var d = 0; d < 250; d++) day.push(Object.assign({}, plainR, { id: 990500 + d, kind: "crew_inbox", title: "Slip " + d }));
+          day = day.concat([plainR, workR, secretR]);
+          if (q.get("kinds")) { var ks = q.get("kinds").split(","); day = day.filter(function (r) { return ks.indexOf(r.kind) >= 0; }); }
+          return day.slice(0, +q.get("limit") || 1000);
+        }
+        if (q.get("q") === PAGEONLY) return [];
+        if (q.get("q") === "many") { var many = []; for (var i = 0; i < 10; i++) many.push(Object.assign({}, plainR, { id: 990400 + i, title: "Many " + i + " " + "t".repeat(200) })); return many; }
+        return [plainR, secretR];
+      }
+      if (path === "/entries/" + plainR.id) return plainR;
+      if (path === "/entries/" + secretR.id) return secretR;
+      if (path === "/entries/" + bigR.id) return bigR;
+      if (path === "/engineer") return { engineers: [{ name: "eng-a", title: "Chief Example", status: "working", task: "fix the widget", eta_min: 12 },
+                                                     { name: "eng-b", title: "Ensign Sample", status: "blocked" }],
+                                         deploy: { state: "done", name: "eng-a", version: "1.2.3" }, seat: { holder: "eng-a", queue: ["eng-b"] } };
+      if (path.indexOf("/front-door/call/") === 0) return { conversation_id: "conv_test1", status: "done", duration_s: 134,
+                                                          models: ["claude-haiku-5-5"], overrides: ["claude-haiku-5-5"], cost_usd: 0.0061,
+                                                          free_minutes: 2.2 };
+      var e = new Error("not found"); e.http = 404; throw e;
+    };
+    vHold = function (then) { held++; vx.held = true; then(); };
+    vRelease = function () { released++; vx.held = false; };
+    var fakeConv = { getId: function () { return "conv_test1"; },
+                     endSession: async function () { ended++; got.onDisconnect({ reason: "user" }); } };
+    window.ElevenLabsClient = { Conversation: { startSession: async function (o) { got = o; return fakeConv; } } };
+    lsSet("lcars.deck.engkey", "k".repeat(40));
+    var wasOn = vx.on; vx.on = true; vx.held = false;
+
+    var p = fdoorOpen();
+    ok(!$("#fdbar").hidden && $("#fdbar").dataset.state === "connecting", "the bar is up, connecting, in the tap's own frame");
+    eq(document.body.dataset.fd, "on", "body[data-fd] set (the toast lifted clear)");
+    eq(held, 1, "the console's microphone held for the call");
+    await p;
+    await settle(2);
+    ok(got && got.conversationToken === "tok_" + "a".repeat(30) && got.connectionType === "webrtc",
+       "startSession: the server's token, over WebRTC");
+    eq(got && got.libsampleratePath, FDOOR_WORKLET, "the resampler from this server, never the CDN");
+    eq(got && got.overrides.agent.prompt.llm, "gemini-3.5-flash-lite", "the entry's model passed as the call's override");
+    eq(got && got.overrides.tts.voiceId, "VoiceBBBB2222", "the entry's voice passed as the call's override");
+    eq(got && got.overrides.agent.language, "ro", "the entry's language passed as the call's override (the preset from the first word)");
+    eq($("#fdlang").value, "ro", "the Language picker shows the entry's");
+    eq(Array.from($("#fdlang").querySelectorAll("option")).map(function (o) { return o.textContent; }).join(","), "English,Română",
+       "English and the presets, each in its own language");
+    eq(Object.keys(got.clientTools).sort().join(","), FDOOR_TOOLS.slice().sort().join(","),
+       "every tool of the agent registered, and no other (slice 4's old names dropped)");
+    eq($("#fdbar").dataset.state, "listening", "connected: listening");
+    eq($("#fdllm").value, "gemini-3.5-flash-lite", "the bar shows the model");
+    has($("#fdback").textContent, "", "and its backup line");
+    got.onModeChange({ mode: "speaking" });
+    eq($("#fdbar").dataset.state, "speaking", "speaking while the agent talks");
+    got.onModeChange({ mode: "listening" });
+
+    reqs.length = 0;
+    var a = await got.clientTools.journal_search({ q: "boiler" });
+    var j = JSON.parse(a);
+    eq(j.found, 1, "search: the classified row the server should not have sent is dropped");
+    ok(a.indexOf(SECRET) < 0, "search: no word of the Secret entry");
+    eq(j.entries[0].title, "Boiler service", "search: the plain row, by title");
+    ok(j.entries[0].text.length <= 300, "search: a 300-character preview");
+    has($("#fdline").textContent, "found 1 entry", "the bar says what the tool did");
+    // a day: his kinds asked for by name (kinds=), the crew's left out
+    // unless asked for; the day his, from midnight to midnight here in UTC
+    reqs.length = 0;
+    a = await got.clientTools.journal_list({ date: "2026-03-14" });
+    j = JSON.parse(a);
+    ok(j.count === 2 && j.entries[0].title === "Boiler service", "list of a busy day: his entry found under the crew's 250");
+    ok(j.entries.some(function (r) { return r.title === "Example work log"; }), "and his work log (the work_log role's kind), though crewWritten counts it");
+    var kq = new URLSearchParams(reqs[0].path.split("?")[1]);
+    ok(kq.get("kinds").split(",").indexOf("personal_log") >= 0 && kq.get("kinds").indexOf("crew_") < 0,
+       "list of a day: his kinds named to the server, none of the crew's");
+    ok(kq.get("kinds").split(",").indexOf(kindOf("work_log")) >= 0, "list of a day: the work log's kind named too");
+    ok(!kq.has("date") && kq.get("since") === fdoorUtc("2026-03-14", false) && kq.get("until") === fdoorUtc("2026-03-14", true),
+       "list of a day: his day as UTC stamps, never the server's UTC date=");
+    ok(/^2026-03-1[34] \d\d:\d\d:\d\d$/.test(fdoorUtc("2026-03-14", false)) && fdoorUtc("2026-03-14", true) > fdoorUtc("2026-03-14", false),
+       "fdoorUtc: a day's first and last second as UTC stamps");
+    a = await got.clientTools.journal_list({ date: "2026-03-14", crew: true });
+    eq(JSON.parse(a).count, 20, "crew: true: the crew's rows read too, twenty");
+    a = await got.clientTools.journal_search({ q: "dayword" });
+    eq(JSON.parse(a).found, 2, "search: the crew's rows left out, his work log kept");
+    a = await got.clientTools.journal_list({ kind: "personal_log" });
+    ok(a.indexOf(SECRET) < 0 && JSON.parse(a).count === 1 && !("text" in JSON.parse(a).entries[0]), "list: no Secret row, no text");
+    a = await got.clientTools.journal_read({ id: secretR.id });
+    ok(a.indexOf(SECRET) < 0 && /no entry/.test(a), "read of a Secret entry: no such entry");
+    a = await got.clientTools.journal_read({ id: plainR.id });
+    j = JSON.parse(a);
+    ok(j.title === "Boiler service" && j.modified === plainR.last_modified_at_utc && /serviced/.test(j.text), "read: the entry, its stamp, its text");
+    a = await got.clientTools.journal_search({ q: PAGEONLY });
+    ok(a.indexOf(PAGEONLY) < 0 && JSON.parse(a).found === 0, "a row only the page holds is never found: the tools read the server, not memory");
+    a = await got.clientTools.journal_search({ q: "many" });
+    ok(new TextEncoder().encode(a).length <= FDOOR_CAP && JSON.parse(a).more === true, "search: cut to 4 KB, more said");
+    a = await got.clientTools.journal_read({ id: bigR.id });
+    j = JSON.parse(a);
+    ok(new TextEncoder().encode(a).length <= FDOOR_CAP && j.next > 0 && j.next < bigR.content.length, "read: a long entry cut to 4 KB, the next offset said");
+    a = await got.clientTools.crew_status({});
+    j = JSON.parse(a);
+    ok(j.crew.length === 2 && j.crew[0].name === "Chief Example" && j.crew[0].eta_minutes === 12 && j.seat.waiting === 1,
+       "crew status: the crew by name, the seat's line");
+    ok(j.questions_waiting >= 1, "crew status: the questions waiting counted, not read");
+    ok(reqs.length > 0 && reqs.every(function (r) { return r.h["X-LCARS-Via"] === "front-door" && r.m === "GET"; }),
+       "every tool's request carries X-LCARS-Via: front-door, and only reads");
+    ok(reqs.some(function (r) { return r.path === "/engineer" && r.h["X-LCARS-Engineer-Key"]; }), "the crew's status with the engineer key");
+    a = await got.clientTools.message_send({});
+    ok(/nothing is drafted/.test(a), "a send with no draft sends nothing");
+
+    // manual_search: the page's own manual/ (a stand-in here), fetched once a
+    // call, cut into passages and ranked by the question's words; the agent
+    // translates a Romanian question, so only English words find anything
+    var realFetchM = fetch, mGets = [], mFail = false;
+    var MAN = '<html><body><nav><h2 id="contents">Contents</h2><ul><li>Write a task</li></ul></nav><main>' +
+      '<section><h2 id="write">1. Write an entry</h2><h3>Write a new entry</h3><p>Tap <strong>New</strong>, type, and it saves itself.</p>' +
+      '<h3>Long one</h3>' + Array.from({ length: 40 }, function (_, i) { return "<p>Paragraph " + i + " about templates and their inputs, " + "filler ".repeat(30) + "</p>"; }).join("") +
+      '<h3>Related</h3><ul><li><a href="#tasks">Write a task</a></li></ul></section>' +
+      '<section><h2 id="tasks">5. Tasks and the calendar</h2><h3>Write a task</h3><p>Tap <strong>New task</strong> on the Tasks page, or say &quot;computer, new task&quot;.</p>' +
+      '<ul><li>A task with a date in its words is due then.</li></ul></section>' +
+      '<section><h2 id="classified">11. Classified entries</h2><h3>Make an entry Secret</h3><p>Tap the chip under its title (or say "computer, mark this secret").</p></section>' +
+      '<section><h2 id="phrases">Appendix B. Every spoken phrase</h2><h3>The journal</h3><div class="tw"><table class="ref"><thead><tr><th>Say</th><th>What</th></tr></thead><tbody>' +
+      '<tr><td class="k">new task</td><td>a new entry that starts as a TODO line</td></tr>' +
+      '<tr><td class="k">mark this secret</td><td>this entry becomes Secret</td></tr>' +
+      '<tr><td class="k">the month</td><td>a calendar month</td></tr></tbody></table></div></section></main><footer>v</footer></body></html>';
+    fetch = function (url, init) {
+      if (String(url) !== MANUAL_URL) return realFetchM(url, init);
+      mGets.push({ url: String(url), m: (init && init.method) || "GET" });
+      if (mFail) return Promise.reject(new TypeError("Failed to fetch"));
+      return Promise.resolve({ ok: true, status: 200, text: function () { return Promise.resolve(MAN); } });
+    };
+    reqs.length = 0;
+    var mp = got.clientTools.manual_search({ q: "how do I add a task by voice" });
+    has($("#fdline").textContent, "looking in the manual for “how do I add a task by voice”", "manual: the bar says it in the call's frame");
+    j = JSON.parse(await mp);
+    eq(j.sections && j.sections[0].heading, "Write a task", "manual: a task by voice is Write a task");
+    eq(j.sections[0].page, "5. Tasks and the calendar", "manual: with its page");
+    has(j.sections[0].text, "computer, new task", "manual: the section's text, plain");
+    ok(j.sections[0].text.indexOf("<") < 0 && j.sections[0].text.indexOf("&quot;") < 0, "manual: no markup, entities decoded");
+    eq(j.say && j.say[0], "“computer, new task”: a new entry that starts as a TODO line", "manual: the spoken order first, apart");
+    has($("#fdline").innerHTML.replace(/<\/span><span>/g, " | "), "found in the manual | “Write a task”", "manual: the bar names what it found, each heading quoted");
+    // a Romanian question, as the agent gives it: in English words
+    j = JSON.parse(await got.clientTools.manual_search({ q: "make an entry secret" }));
+    eq(j.sections[0].heading, "Make an entry Secret", "manual: “cum fac o intrare secretă” asked in English words");
+    eq(j.say[0], "“computer, mark this secret”: this entry becomes Secret", "manual: its spoken order");
+    j = JSON.parse(await got.clientTools.manual_search({ q: "cum fac o intrare secretă" }));
+    eq(j.found, 0, "manual: the Romanian words themselves find nothing (the prompt has the agent translate)");
+    eq(mGets.length, 1, "manual: fetched once for the call, however many questions");
+    ok(mGets[0].m === "GET" && reqs.length === 0, "manual: one GET of the page's own manual/, nothing to the journal, nothing written");
+    // nothing found, said plainly
+    a = await got.clientTools.manual_search({ q: "bake sourdough bread" });
+    j = JSON.parse(a);
+    ok(j.found === 0 && /nothing on this/.test(j.note) && /Number One/.test(j.note) && !j.sections, "manual: nothing found said, Number One offered");
+    has($("#fdline").textContent, "nothing in the manual on that", "manual: and on the bar");
+    a = await got.clientTools.manual_search({ q: "" });
+    ok(/say what to look for/.test(a), "manual: an empty question asked again");
+    // the cap: a long section answers with its passages that match, within it
+    a = await got.clientTools.manual_search({ q: "templates inputs paragraph" });
+    j = JSON.parse(a);
+    var mlen = (j.say || []).join("").length + j.sections.reduce(function (n, x) { return n + x.text.length; }, 0);
+    ok(j.sections[0].heading === "Long one" && mlen <= FDOOR_MCAP && fdoorBytes(a) <= FDOOR_CAP, "manual: a 40-paragraph section cut within " + FDOOR_MCAP + " characters (" + mlen + ")");
+    // the fetch failing, said plainly; asked again the next time
+    fdoor.manual = null; mFail = true;
+    a = await got.clientTools.manual_search({ q: "new task" });
+    ok(/the manual could not be reached/.test(JSON.parse(a).error), "manual: the fetch failing is said plainly to the agent");
+    ok(/manual search: the manual could not be reached/.test($("#fdline").textContent) && $("#fdline").classList.contains("bad"), "manual: and on the bar, in red");
+    navigator.onLine = false;
+    a = await got.clientTools.manual_search({ q: "new task" });
+    ok(/cannot be reached offline/.test(JSON.parse(a).error), "manual: offline, it says the manual cannot be reached offline");
+    delete navigator.onLine;
+    mFail = false;
+    j = JSON.parse(await got.clientTools.manual_search({ q: "new task" }));
+    eq(j.sections[0].heading, "Write a task", "manual: a failure is not kept: the next question fetches again");
+    fetch = realFetchM;
+
+    var bar0 = $("#fdend");
+    eq(bar0.textContent, "End call", "End call while it is open");
+    var c = fdoorClose();
+    eq($("#fdbar").dataset.state === "ending" || $("#fdbar").dataset.state === "ended", true, "End call shows at once");
+    await c;
+    eq($("#fdbar").dataset.state, "ended", "ended");
+    eq(ended, 1, "the SDK's session ended");
+    eq(released, 1, "the console's microphone given back");
+    eq($("#fdend").textContent, "Close", "the bar's button now closes it");
+    ok(!$("#fdgo").hidden, "Call again offered");
+    await settle(8);
+    has($("#fdline").textContent, "answered by Claude Haiku 5.5", "after the call: the models that answered");
+    has($("#fdline").textContent, "$0.0061", "and what it cost");
+    ok(reqs.some(function (r) { return r.path === "/front-door/call/conv_test1" && !r.h["X-LCARS-Via"]; }),
+       "read from /front-door/call/<id>");
+
+    var pk = fdoorPick("claude-sonnet-5-5");
+    has($("#fdline").textContent, "Claude Sonnet 5.5", "a model picked shows at once");
+    await pk;
+    ok(patches.length === 1 && JSON.parse(patches[0].body.content).llm === "claude-sonnet-5-5" &&
+       patches[0].body.if_modified === "2026-03-01 10:00:00" && JSON.parse(patches[0].body.content).agent_id === "agent_test",
+       "kept in the front_door entry, guarded, the agent id kept");
+    // the voice: the account's list in the picker, a pick kept as voice_id
+    await settle(2);
+    ok($("#fdvoice").querySelectorAll("option").length === 2 && $("#fdvoice").value === "VoiceBBBB2222", "the Voice picker: the account's voices, the entry's selected");
+    has($("#fdvoice").textContent, "Example Nova (british, female)", "a voice's accent and gender beside its name");
+    patches.length = 0;
+    var pv = fdoorPickVoice("VoiceAAAA1111");
+    has($("#fdline").textContent, "Example Nova", "a voice picked shows at once");
+    await pv;
+    ok(patches.length === 1 && JSON.parse(patches[0].body.content).voice_id === "VoiceAAAA1111" &&
+       JSON.parse(patches[0].body.content).llm === "claude-sonnet-5-5", "kept in the entry as voice_id, guarded, the model kept");
+    eq(vMatch(vWords("receptionist voice sample orion"), 0).cmd.say, "receptionist voice {*}", "voice: receptionist voice …");
+    eq(vMatch(vWords("front door voice sample orion"), 0).cmd.say, "receptionist voice {*}", "the old phrase: front door voice …");
+    await fdoorVoiceSaid("orion");
+    eq(fdoor.voice, "VoiceBBBB2222", "“orion” is Sample Orion");
+    // the language: picked, said at once, kept in the entry as `language`
+    patches.length = 0;
+    var pl = fdoorPickLang("en");
+    has($("#fdline").textContent, "English speaks the next call, keeping it", "a language picked says so at once");
+    eq($("#fdlang").value, "en", "and the picker shows it");
+    await pl;
+    ok(patches.length === 1 && JSON.parse(patches[0].body.content).language === "en" &&
+       JSON.parse(patches[0].body.content).voice_id === "VoiceBBBB2222" && patches[0].body.if_modified,
+       "kept in the entry as language, guarded, the voice kept");
+    eq(vMatch(vWords("receptionist in romanian"), 0).cmd.say, "receptionist in {*}", "voice: receptionist in …");
+    eq(vMatch(vWords("receptionist language english"), 0).cmd.say, "receptionist in {*}", "voice: receptionist language …");
+    eq(vMatch(vWords("front door in romanian"), 0).cmd.say, "receptionist in {*}", "the old phrase: front door in …");
+    eq(vMatch(vWords("receptionist voice sample orion"), 0).cmd.say, "receptionist voice {*}", "the voice's order unchanged");
+    await fdoorLangSaid("Romanian");
+    eq(fdoor.lang, "ro", "“Romanian” is ro");
+    await fdoorLangSaid("română");
+    eq(fdoor.lang, "ro", "“română” too");
+    await fdoorLangSaid("english");
+    eq(fdoor.lang, "en", "“english” is en");
+    eq(fdoorLangSaid("klingon"), false, "a language not offered refused");
+    eq(fdoor.lang, "en", "and nothing changed");
+    ok(paletteRows().some(function (r) { return /receptionist's language, Română/.test(r.label); }), "a palette row per language");
+    ok(paletteRows().some(function (r) { return /receptionist's voice, Example Nova/.test(r.label); }), "a palette row per voice");
+    eq(vMatch(vWords("receptionist use gemini flash"), 0).cmd.say, "receptionist use {*}", "voice: receptionist use …");
+    eq(vMatch(vWords("front door use gemini flash"), 0).cmd.say, "receptionist use {*}", "the old phrase: front door use …");
+    await fdoorUseSaid("gemini flash");
+    eq(fdoor.llm, "gemini-3.8-flash", "“gemini flash” is the plain Flash, the newest");
+    await fdoorUseSaid("haiku");
+    eq(fdoor.llm, "claude-haiku-5-5", "“haiku” is Haiku");
+    eq(vMatch(vWords("call the receptionist"), 0).cmd.say, "call the receptionist", "voice: call the receptionist");
+    eq(vMatch(vWords("open the receptionist"), 0).cmd.say, "call the receptionist", "voice: open the receptionist");
+    eq(vMatch(vWords("open the front door"), 0).cmd.say, "call the receptionist", "the old phrase: open the front door");
+    eq(vMatch(vWords("hang up the receptionist"), 0).cmd.say, "hang up the receptionist", "voice: hang up the receptionist");
+    eq(vMatch(vWords("close the front door"), 0).cmd.say, "hang up the receptionist", "the old phrase: close the front door");
+    ok(KEYS.some(function (k) { return k.key === "Z" && /fdoorOpen/.test(String(k.fn)) && /fdoorClose/.test(String(k.fn)); }), "Z is its key, both ways");
+    ok(paletteRows().some(function (r) { return /receptionist, a call/.test(r.label); }), "a palette row");
+    await fdoorClose();
+    ok($("#fdbar").hidden && document.body.dataset.fd === "", "Close puts the bar away");
+
+    // the chats' Front door pill: one tap on a phone, the bar in the same frame
+    closeOv(); chatsUp();
+    var fdp = $("#chfdoor");
+    ok(fdp && fdp.textContent.trim() === "Receptionist", "the chats list has a Receptionist pill");
+    eq($("#fdbar").getAttribute("aria-label"), "The receptionist", "the bar named the receptionist");
+    ok(fdp && fdp.nextElementSibling === $("#chnew"), "beside + (a new chat with the computer)");
+    fdp.click();
+    ok(!$("#fdbar").hidden && $("#fdbar").dataset.state === "connecting", "a tap on it: the bar up, connecting, in the tap's frame");
+    ok($("#ov").classList.contains("on"), "over the chats, which stay open");
+    await settle(3);
+    eq($("#fdbar").dataset.state, "listening", "and the call opens");
+    fdp.click();
+    eq($("#fdbar").dataset.state, "listening", "a second tap shows the call it has, no second call");
+    await fdoorClose();
+    closeOv();
+
+    // ---- slice 3: the writes, the no-chained-write rule, Undo ----
+    var wrows = {}, writes = [], wstamp = 0, newId = 990500, sentIn = [];
+    var stampNext = function () { wstamp++; return "2026-03-20 10:00:" + String(wstamp).padStart(2, "0"); };
+    wrows[plainR.id] = Object.assign({}, plainR, { last_modified_at_utc: stampNext() });
+    apiNet = async function (path, opts) {
+      opts = opts || {};
+      var m = opts.method || "GET", via = (opts.headers || {})["X-LCARS-Via"];
+      if (path === "/front-door/token") return { token: "tok_" + "a".repeat(30), agent_id: "agent_test" };
+      if (path.indexOf("/entries?kind=settings") === 0) return [setRow];
+      var mm = /^\/entries\/(\d+)$/.exec(path);
+      if (m !== "GET") writes.push({ m: m, path: path, body: opts.body, via: via });
+      if (m === "POST" && path === "/entries") {
+        var made = Object.assign({ id: ++newId, created_at_utc: "2026-03-20 10:00:00", done_bool: 0, deleted: 0 }, opts.body,
+                                 { last_modified_at_utc: stampNext() });
+        wrows[made.id] = made;
+        return { id: made.id };
+      }
+      if (mm && wrows[mm[1]]) {
+        var w = wrows[mm[1]];
+        if (m === "GET") return Object.assign({}, w);
+        if (opts.body.if_modified !== w.last_modified_at_utc) { var e412 = new Error("modified since"); e412.http = 412; throw e412; }
+        if (m === "DELETE") { w.deleted = 1; w.last_modified_at_utc = stampNext(); return {}; }
+        var b = Object.assign({}, opts.body); delete b.if_modified;
+        Object.assign(w, b, { last_modified_at_utc: stampNext() });
+        return {};
+      }
+      if (path.indexOf("/entries?") === 0) return [wrows[plainR.id]];
+      var e = new Error("not found"); e.http = 404; throw e;
+    };
+    await fdoorOpen(); await settle(2);
+    ok(got && !("language" in got.overrides.agent), "English, the agent's own, is not passed (an agent pushed before the override still answers)");
+    var T = got.clientTools, said = function (t) { got.onMessage({ source: "user", role: "user", message: t }); };
+    fdoor.conv.sendUserMessage = function (t) { sentIn.push(t); };
+    eq(typeof T.journal_undo, "function", "journal_undo registered (FDOOR_TOOLS)");
+    said("read me the boiler entry");
+    var rd = JSON.parse(await T.journal_read({ id: plainR.id }));
+    ok(rd.modified && rd.text, "read: the entry and its stamp");
+    // a stand-in agent that reads, then changes, with no word of his between
+    var ch = JSON.parse(await T.journal_change({ id: plainR.id, modified: rd.modified, done: true }));
+    has(ch.error || "", "ask the captain first", "a change straight after a read: “ask the captain first”");
+    eq(writes.length, 0, "and nothing written");
+    // a [ship] message and the SDK's echo of it are never his words
+    ok(fdoorSend("[ship] Number One says: do it"), "a [ship] message sent into the call");
+    said("[ship] Number One says: do it");
+    fdoorSend("Mark it done.");
+    said("mark it done");
+    ch = JSON.parse(await T.journal_change({ id: plainR.id, modified: rd.modified, done: true }));
+    has(ch.error || "", "ask the captain first", "a [ship] message, or an echo of a text the page sent, does not count");
+    eq(writes.length, 0, "still nothing written");
+    eq(sentIn.length, 2, "the texts went into the call (sendUserMessage)");
+    // his spoken yes: the write goes
+    said("yes, mark it done");
+    var pch = T.journal_change({ id: plainR.id, modified: rd.modified, done: true, append: "Checked by the plumber." });
+    has($("#fdline").textContent, "changing #" + plainR.id, "the bar says it in the call's own frame");
+    ch = JSON.parse(await pch); await settle(1);
+    ok(ch.ok && ch.id === plainR.id, "after his spoken yes, the change is written");
+    var pw = writes[writes.length - 1];
+    ok(pw && pw.m === "PATCH" && pw.via === "front-door" && pw.body.if_modified === rd.modified,
+       "a PATCH with X-LCARS-Via and the read's stamp (if_modified)");
+    ok(pw.body.done_bool === 1 && /\nChecked by the plumber\.$/.test(pw.body.content), "done, and the text added at the end");
+    has($("#fdwrites").textContent, "changed #" + plainR.id, "its line on the bar's list");
+    ok(!!$("#fdwrites .fdundo"), "with Undo");
+    has($("#toast").textContent, "the receptionist changed #" + plainR.id, "and a toast");
+    // "undo that"
+    var un = JSON.parse(await T.journal_undo({})); await settle(1);
+    ok(un.ok, "journal_undo takes back the last write");
+    pw = writes[writes.length - 1];
+    ok(pw.m === "PATCH" && pw.body.done_bool === 0 && pw.body.content === plainR.content && pw.body.if_modified,
+       "with the old values, guarded by the write's own stamp");
+    has($("#fdwrites").textContent, "taken back", "the bar says it is taken back");
+    eq(JSON.parse(await T.journal_undo({})).error, "nothing of this call's to take back", "nothing left to undo");
+    // the kinds it may not write, refused before any request
+    // a kind the journal does not have: refused, the closest offered, never made
+    var nw = writes.length;
+    var unk = JSON.parse(await T.journal_create({ kind: "zqxv wobble", title: "x" }));
+    has(unk.error || "", "no kind called", "an unknown kind: refused");
+    has(unk.error || "", "never make a new one", "and the agent told to ask");
+    ok(Array.isArray(unk.near) && unk.near.length > 0 && unk.near.every(function (nm) {
+         return st.all.some(function (e) { return e.kind && kindName(e.kind) === nm && fdoorMayWrite(e.kind); }) || nm === kindName(kindOf("log")); }),
+       "the closest offered are kinds the journal has, and may be written (" + (unk.near || []).join(", ") + ")");
+    var dn = kindName(kindOf("log")), typo = dn.slice(0, -1) + (dn.slice(-1) === "x" ? "y" : "x");
+    var nearOne = JSON.parse(await T.journal_create({ kind: typo, title: "x" }));
+    eq((nearOne.near || [])[0], dn, "a slip of the default kind's name offers it first (" + typo + ")");
+    eq(writes.length, nw, "nothing written for an unknown kind");
+
+    has(JSON.parse(await T.journal_create({ kind: "settings", title: "x" })).error, "can't write", "never a settings entry");
+    has(JSON.parse(await T.journal_create({ kind: "crew_inbox", title: "x" })).error, "can't write", "never a crew kind");
+    has(JSON.parse(await T.journal_create({ kind: "deck_patch", title: "x" })).error, "can't write", "never a patch kind");
+    eq(writes.length, nw, "nothing sent for them");
+    // a new entry: drawn on the page, Undo deletes it
+    var cr = JSON.parse(await T.journal_create({ kind: "Personal log", title: "Buy lamp oil", content: "Two litres.", tags: "errand, home" }));
+    await settle(1);
+    pw = writes[writes.length - 1];
+    ok(cr.ok && pw.m === "POST" && pw.via === "front-door" && pw.body.kind === "personal_log" && pw.body.title === "Buy lamp oil",
+       "a create: the kind by its name, through X-LCARS-Via");
+    eq((pw.body.tags || []).join(","), "errand,home", "its tags");
+    ok(st.byId.has(cr.id), "the new entry in the page's list at once");
+    ok(ownIds.has(cr.id) && !isFresh(st.byId.get(cr.id)), "made here: its own, never a NEW badge (short 45)");
+    has($("#fdwrites").textContent, "wrote #" + cr.id, "and on the bar");
+    // a read that carried entry text closes the door again
+    await T.journal_search({ q: "boiler" });
+    has(JSON.parse(await T.journal_create({ title: "Another" })).error || "", "ask the captain first",
+        "a create after a search, no word of his between: refused");
+    eq(writes[writes.length - 1].m, "POST", "nothing written");
+    // the bar's Undo button
+    var ub = $("#fdwrites").querySelectorAll(".fdundo"), last = ub[ub.length - 1];
+    last.click(); await settle(2);
+    pw = writes[writes.length - 1];
+    ok(pw.m === "DELETE" && pw.path === "/entries/" + cr.id && pw.body.if_modified, "the bar's Undo deletes its own create, guarded");
+    has($("#fdwrites").textContent, "taken back: “Buy lamp oil”", "and says so");
+    eq(vMatch(vWords("undo the front door's write"), 0).cmd.say, "receptionist undo", "the old phrase: undo the front door's write");
+    eq(vMatch(vWords("undo the receptionist's write"), 0).cmd.say, "receptionist undo", "voice: undo the receptionist's write");
+    await fdoorClose();
+    ok($("#fdwrites").children.length > 0, "after the call the list stays");
+    await fdoorClose();
+    eq($("#fdwrites").children.length, 0, "Close clears it");
+    var made = st.byId.get(cr.id);
+    if (made) { st.byId.delete(cr.id); st.all.splice(st.all.indexOf(made), 1); refresh(); }
+
+    // ---- R1: the open entry by voice (receptionist-console.md B, C, D) ----
+    // The trace of B with a stand-in agent: the entry opened by words, a line
+    // and the done toggle held unsaved past autosave, the save gate (no yes,
+    // a [ship] yes, the echo of one, then his own), the strip's Save tap,
+    // the refusals while a draft is held, a door out keeping lcars.draft,
+    // journal_undo back through a held then a saved change; then D's leak
+    // test with an unlocked Secret entry open.
+    console.log("-- the receptionist R1: the open entry by voice --");
+    var s3Net = apiNet, r1Net = [], r1Sent = [], r1Ctx = [];
+    var R1W = "QZXR1SECRETWORD";
+    apiNet = realNet;                  // the rows planted in the fake API itself
+    var r1 = await plant({ title: "Example boiler service", content: "The boiler was serviced." });
+    var r1a = await plant({ title: "Example twin one", content: "One." }), r1b = await plant({ title: "Example twin two", content: "Two." });
+    var r1sec = { id: 990702, kind: "personal_log", title: R1W + " plan", content: R1W + " text", classification: CLS_SECRET, content_length: 30,
+                  created_at_utc: "2026-03-15 09:00:00", last_modified_at_utc: "2026-03-15 09:00:00", done_bool: 0, deleted: 0 };
+    var r1Err = function (n) { var e = new Error(n === 412 ? "modified since" : "not found"); e.http = n; return e; };
+    apiNet = async function (path, opts) {
+      opts = opts || {};
+      var m = opts.method || "GET", via = (opts.headers || {})["X-LCARS-Via"];
+      r1Net.push({ m: m, path: path, body: opts.body, via: via });
+      if (path === "/front-door/token") return { token: "tok_" + "a".repeat(30), agent_id: "agent_test" };
+      if (path.indexOf("/entries?kind=settings") === 0) return [setRow];
+      // the console's own requests (the Save button's PUT, a refetch): the fake API
+      if (!via) return realNet(path, opts);
+      if (path.indexOf("/entries?") === 0) {
+        var q = new URLSearchParams(path.slice(9)).get("q");
+        if (q === "boiler") return [await realNet("/entries/" + r1.id)];
+        if (q === "twin") return [await realNet("/entries/" + r1a.id), await realNet("/entries/" + r1b.id)];
+        if (q === "leakprobe") return [r1sec];          // a wrong server: the page drops it
+        return [];
+      }
+      var mm = /^\/entries\/(\d+)$/.exec(path);
+      if (mm && +mm[1] !== r1sec.id && st.byId.has(+mm[1])) {
+        var cur = await realNet("/entries/" + mm[1]);
+        if (m === "GET") return cur;
+        if (m === "PATCH") {
+          if (opts.body.if_modified !== cur.last_modified_at_utc) throw r1Err(412);
+          var pb = Object.assign({}, opts.body); delete pb.if_modified;
+          await realNet("/entries/" + mm[1], { method: "PUT", body: pb });
+          return {};
+        }
+      }
+      throw r1Err(404);
+    };
+    autosaveMs = 3000;
+    await fdoorOpen(); await settle(2);
+    T = got.clientTools;
+    fdoor.conv.sendUserMessage = function (t) { r1Sent.push(String(t)); };
+    fdoor.conv.sendContextualUpdate = function (t) { r1Ctx.push(String(t)); };
+    var r1Puts = function (from) { return DBLOG.slice(from).filter(function (l) { return l.indexOf("PUT") === 0; }); };
+    ["screen_read", "entry_open", "text_add", "field_set", "entry_save", "entry_close", "go_to"].forEach(function (n) {
+      eq(typeof T[n], "function", "R1: " + n + " registered");
+    });
+    // B 1-2: "open the entry about the boiler"
+    said("open the entry about the boiler");
+    var r1p = T.entry_open({ query: "boiler" });
+    has($("#fdline").textContent, "opening “boiler”", "entry_open: the bar's line in the call's own frame");
+    has(vx.note, "receptionist · opening “boiler”", "and the console's read-out, receptionist · what");
+    var r1j = JSON.parse(await r1p); await settle(1);
+    ok(r1j.opened === r1.id && st.sel === r1, "one match: the entry opened on screen (select)");
+    ok(r1Net.some(function (r) { return r.path.indexOf("/entries?") === 0 && /q=boiler/.test(r.path) && r.via === "front-door" && /kinds=/.test(r.path); }),
+       "searched through the server, X-LCARS-Via, his kinds");
+    // the bar minimised (R1's addendum): by itself on entry_open, opened by a
+    // draft waiting for his tap, his own choice kept on the device, by voice
+    eq($("#fdbar").dataset.mini, "1", "entry_open: the bar folds to its chip");
+    await T.message_draft({ message: "An example order." });
+    eq($("#fdbar").dataset.mini, "0", "a drafted message: the bar opens for its Send and Cancel");
+    fdoorCancel(true);
+    eq(vMatch(vWords("minimise the receptionist"), 0).cmd.say, "minimise the receptionist", "voice: minimise the receptionist");
+    eq(vMatch(vWords("hide the receptionist"), 0).cmd.say, "minimise the receptionist", "voice: hide the receptionist");
+    eq(vMatch(vWords("expand the receptionist"), 0).cmd.say, "show the receptionist", "voice: expand the receptionist");
+    said("computer, minimise the receptionist");
+    ok($("#fdbar").dataset.mini === "1" && lsGet(FDOOR_MINI, null) === true, "said in the call: minimised, his choice kept on the device");
+    said("[ship] show the receptionist");
+    eq($("#fdbar").dataset.mini, "1", "a [ship] text is never his order");
+    fdoor.auto = ""; fdoorPaint();
+    eq($("#fdbar").dataset.mini, "1", "his choice read back as after a reload");
+    click($("#fdexpand"));
+    ok($("#fdbar").dataset.mini === "0" && lsGet(FDOOR_MINI, null) === false && $("#fdbar").classList.contains("fdmorph"),
+       "a tap on the chip opens the bar, kept, with its morph");
+    click($("#fdmin"));
+    eq($("#fdbar").dataset.mini, "1", "the chevron folds it again");
+    said("show the receptionist");
+    eq($("#fdbar").dataset.mini, "0", "said: show the receptionist");
+    ok(paletteRows().some(function (r) { return /the receptionist: minimise it/.test(r.label); }), "a palette row");
+    lsDel(FDOOR_MINI); fdoor.auto = ""; fdoorPaint();
+    // B 3-4: a line, and done, held
+    var r1Log = DBLOG.length;
+    r1j = JSON.parse(await T.text_add({ text: "The fitter comes Tuesday.", at: "line" }));
+    ok(r1j.ok && r1j.held, "text_add: added, held");
+    eq($("#content").value, "The boiler was serviced.\nThe fitter comes Tuesday.", "the line at the end, on a new line");
+    ok(!st.read && document.body.dataset.pane === "edit", "the reader switched to the editor");
+    eq(st.held, "receptionist", "the draft is held");
+    ok(!$("#fdheld").hidden, "the strip is up over the text");
+    has($("#fdheld").textContent, "Receptionist's changes", "the strip says it");
+    has($("#fdheld .fdhnot").textContent, "not saved", "not saved");
+    ok($("#content").classList.contains("fdlit"), "the new line lit");
+    r1j = JSON.parse(await T.field_set({ field: "done", value: "true" }));
+    ok(r1j.ok && $("#e_done_bool").value === "1", "field_set done: the toggle, held");
+    has($("#fdhwhat").textContent, "text added, marked done", "the strip lists the changes");
+    runTimers(4000); await pump(100); await settle(3);
+    eq(r1Puts(r1Log).length, 0, "the clock past autosave (3s and 15s more): no PUT, nothing saved");
+    ok(!$("#content").classList.contains("fdlit"), "the light gone after its moment");
+    eq(lsGet("lcars.draft", {}).held, "receptionist", "the draft mirrored on this device, marked held");
+    // B 5-7: the save gate
+    r1j = JSON.parse(await T.entry_save({}));
+    has(r1j.error || "", "save with entry_save only on his spoken yes", "entry_save before a yes: refused, read back and ask");
+    ok($("#fdline").classList.contains("bad") && /waits for his yes/.test($("#fdline").textContent), "the bar says so, in red");
+    fdoorSend("[ship] Number One says: yes"); said("[ship] Number One says: yes");
+    fdoorSend("Yes."); said("yes");
+    r1j = JSON.parse(await T.entry_save({}));
+    ok(!!r1j.error, "a [ship] yes, and the SDK's echo of a yes the page sent, do not count");
+    eq(r1Puts(r1Log).length, 0, "still nothing saved");
+    said("yes, save it");
+    r1j = JSON.parse(await T.entry_save({})); await settle(2);
+    ok(r1j.ok && r1j.id === r1.id, "after his own spoken yes: saved");
+    eq(r1Puts(r1Log).length, 1, "one PUT, as the Save button sends it");
+    ok(/fitter comes Tuesday/.test(r1.content) && +r1.done_bool === 1, "the row holds the line and done");
+    ok(st.held === "" && $("#fdheld").hidden, "the strip goes, nothing held");
+    has($("#toast").textContent, "saved #" + r1.id, "the toast: saved #id");
+    has($("#toast").textContent, "Undo", "with Undo");
+    has($("#fdwrites").textContent, "changed #" + r1.id, "on the bar's write list");
+    // one editor, one draft: the refusals while a draft is held
+    await T.text_add({ text: "Bring the spare key.", at: "bullet" });
+    eq($("#content").value.split("\n").pop(), "- Bring the spare key.", "a bullet at the end, held");
+    r1j = JSON.parse(await T.entry_open({ query: "twin" }));
+    has(r1j.error || "", "save or drop the changes on #" + r1.id + " first", "entry_open refused while a draft is held");
+    ok(st.sel === r1, "and nothing else opened");
+    r1j = JSON.parse(await T.go_to({ view: "tasks" }));
+    has(r1j.error || "", "save or drop the changes", "go_to refused too");
+    said("change it then");
+    r1j = JSON.parse(await T.journal_change({ id: r1.id, modified: r1.last_modified_at_utc, done: false }));
+    has(r1j.error || "", "open with unsaved changes: use the draft", "journal_change on the entry open with held changes: refused");
+    // journal_undo back through a held then a saved change
+    var r1Patches = r1Net.filter(function (r) { return r.m === "PATCH"; }).length;
+    r1j = JSON.parse(await T.journal_undo({}));
+    ok(r1j.ok && /bullet/.test(r1j.undone), "journal_undo: the held bullet first (newest)");
+    ok(!/spare key/.test($("#content").value) && st.held === "" && $("#fdheld").hidden, "taken back in the editor; nothing left held, the strip gone");
+    r1j = JSON.parse(await T.journal_undo({})); await settle(2);
+    ok(r1j.ok, "journal_undo again: the saved change");
+    var r1pw = r1Net.filter(function (r) { return r.m === "PATCH"; });
+    ok(r1pw.length === r1Patches + 1 && r1pw[r1pw.length - 1].via === "front-door" && r1pw[r1pw.length - 1].body.if_modified &&
+       r1pw[r1pw.length - 1].body.content === "The boiler was serviced." && r1pw[r1pw.length - 1].body.done_bool === 0,
+       "by a guarded PATCH with X-LCARS-Via, the old text and done put back");
+    eq($("#content").value, "The boiler was serviced.", "and the editor shows the entry as it was");
+    // the strip's Save: his tap, no yes needed
+    r1Log = DBLOG.length;
+    await T.field_set({ field: "title", value: "Example boiler serviced" });
+    ok(st.held && $("#e_head").value === "Example boiler serviced", "a new title, held");
+    click($("#fdhsave")); await settle(2);
+    ok(r1Puts(r1Log).length === 1 && r1.title === "Example boiler serviced" && !st.held, "the strip's Save: saved on his tap");
+    // the strip's Undo
+    await T.field_set({ field: "value", value: "42" });
+    eq($("#e_value_int").value, "42", "a value, held");
+    click($("#fdhundo"));
+    ok($("#e_value_int").value !== "42" && !st.held, "the strip's Undo takes it back");
+    // a door out keeps the held changes as the device's draft, never saves
+    r1Log = DBLOG.length;
+    await T.text_add({ text: "A line kept aside.", at: "line" });
+    select(r1a.id); await settle(2);
+    eq(r1Puts(r1Log).length, 0, "his tap on another entry: nothing saved");
+    var r1d = lsGet("lcars.draft", null);
+    ok(r1d && r1d.id === r1.id && /A line kept aside\./.test(r1d.v.content) && r1d.held === "receptionist", "kept as lcars.draft, marked held");
+    ok(!/A line kept aside/.test(r1.content), "the entry as last saved");
+    has($("#toast").textContent, "kept on this device, not saved", "the toast says so");
+    has($("#toast").textContent, "Restore", "with Restore");
+    click($("#toast .tact") || $("#toast button")); await settle(2);
+    ok(st.sel === r1 && /A line kept aside/.test($("#content").value) && st.held === "receptionist" && !$("#fdheld").hidden,
+       "Restore: the changes back, held again, the strip up");
+    runTimers(4000); await pump(100);
+    eq(r1Puts(r1Log).length, 0, "a restored held draft is not autosaved either");
+    eq(vMatch(vWords("drop the receptionist's changes"), 0).cmd.say, "drop the receptionist's changes", "voice: drop the receptionist's changes");
+    eq(vMatch(vWords("save the receptionist's changes"), 0).cmd.say, "save the receptionist's changes", "voice: save the receptionist's changes");
+    ok(paletteRows().some(function (r) { return /save the receptionist's changes/.test(r.label); }), "a palette row while held");
+    vMatch(vWords("drop the receptionist's changes"), 0).cmd.fn({});
+    ok(!st.held && $("#content").value === r1.content && /A line kept aside/.test(lsGet("lcars.draft", {}).v.content),
+       "dropped: the entry as saved, the changes kept on the device");
+    // his own keystroke takes a held draft over (Q4, FDOOR_TAKEOVER)
+    r1Log = DBLOG.length;
+    await T.text_add({ text: "Mine now.", at: "end" });
+    input($("#content"), $("#content").value + " And mine.");
+    ok(st.held === "" && $("#fdheld").hidden, "his keystroke: the strip goes");
+    runTimers(3500); await pump(100); await settle(2);
+    eq(r1Puts(r1Log).length, 1, "and autosave as always");
+    // entry_close with a held change: kept, closed, never saved
+    r1Log = DBLOG.length;
+    await T.field_set({ field: "tags", value: "plumbing" });
+    has($("#e_kind").value, "plumbing", "a tag, held");
+    r1j = JSON.parse(await T.entry_close({}));
+    ok(r1j.ok && r1j.kept && !st.sel && r1Puts(r1Log).length === 0, "entry_close: closed, the changes kept, nothing saved");
+    ok(/plumbing/.test(lsGet("lcars.draft", {}).v.kind), "the draft holds them");
+    // two matches: listed, nothing opened
+    r1j = JSON.parse(await T.entry_open({ query: "twin" }));
+    ok(r1j.found === 2 && r1j.entries.length === 2 && !st.sel && /which one/.test(r1j.next), "two matches: listed back, which one?");
+    r1j = JSON.parse(await T.entry_open({ query: "nothingatall" }));
+    ok(r1j.found === 0 && !st.sel, "none: said so");
+    // screen_read: computed fields, never the text
+    await T.entry_open({ id: r1.id }); await settle(1);
+    r1j = JSON.parse(await T.screen_read({}));
+    ok(r1j.entry && r1j.entry.id === r1.id && r1j.entry.title === r1.title && r1j.entry.done === false && r1j.view === "entry",
+       "screen_read: the view and the open entry's fields");
+    ok(!("content" in r1j.entry) && !("text" in r1j.entry) && JSON.stringify(r1j).indexOf("Mine now") < 0, "never its text");
+    // go_to: every view is a spoken order of the table, whole
+    Object.keys(FDOOR_VIEWS).forEach(function (k) {
+      var w = vWords(FDOOR_VIEWS[k]), h = vMatch(w, 0);
+      ok(h && h.end === w.length, "go_to " + k + ": “" + FDOOR_VIEWS[k] + "” is an order");
+    });
+    r1j = JSON.parse(await T.go_to({ view: "tasks" })); await settle(2);
+    ok(r1j.ok && st.lay === "tasks" && !st.route, "go_to tasks: the task board, as the spoken order opens it");
+    r1j = JSON.parse(await T.go_to({ view: "journal" })); await settle(2);
+    ok(r1j.ok && st.lay === "list", "go_to journal: the List");
+    has(JSON.parse(await T.go_to({ view: "nowhere" })).error, "which view", "an unknown view refused");
+    closeOv(); await settle(1);
+
+    // D: the leak test - an unlocked Secret entry open in the editor; every
+    // new tool called; no answer and no text sent into the call holds its
+    // id, title or word
+    st.byId.set(r1sec.id, r1sec);
+    select(r1sec.id); await settle(1);
+    ok(st.sel === r1sec && clsHere(), "a Secret entry open, unlocked");
+    var r1Ans = [], r1Call = async function (n, a) { var s = await T[n](a || {}); r1Ans.push(s); return JSON.parse(s); };
+    r1j = await r1Call("screen_read");
+    ok(r1j.entry === null && r1j.view === "list", "screen_read with a Secret entry open: entry null, as with nothing open");
+    has((await r1Call("text_add", { text: "x" })).error, "no entry is open", "text_add refused: no entry is open");
+    has((await r1Call("field_set", { field: "done", value: "true" })).error, "no entry is open", "field_set refused: no entry is open");
+    ok(!!(await r1Call("entry_save")).error, "entry_save: nothing to save");
+    ok((await r1Call("entry_open", { id: r1sec.id })).error === "no such entry", "entry_open of it by id: no such entry");
+    ok((await r1Call("entry_open", { query: "leakprobe" })).found === 0, "a wrong server's Secret row dropped from entry_open's search");
+    await r1Call("journal_undo");
+    await r1Call("go_to", { view: "month" }); closeOv(); await settle(1);
+    select(r1sec.id); await settle(1);
+    await r1Call("entry_close");
+    var r1All = r1Ans.concat(r1Sent, r1Ctx).join("\n");
+    ok(r1All.indexOf(R1W) < 0 && r1All.indexOf(String(r1sec.id)) < 0, "no answer, no text into the call, holds the Secret entry's word or id");
+    ok(st.held === "", "nothing held on a Secret entry");
+    st.byId.delete(r1sec.id);
+
+    // ---- R2: every order in his words (receptionist-console.md C, D, E, F) ----
+    // console_order through each class with the stand-in agent: a go run at
+    // once by the fn a spoken order reaches, an edit held, an ask refused
+    // until his own yes (never a [ship] one), his "computer, ..." run as
+    // said, a no a Run button only; the near list on a miss; the words of an
+    // order that speaks caught for the agent; then D's leak test with every
+    // class and read aloud.
+    console.log("-- the receptionist R2: every order in his words --");
+    eq(typeof T.console_order, "function", "R2: console_order registered");
+    ok(VCMDS.every(function (c) { return c.head || ["go", "edit", "ask", "no"].indexOf(c.fd) >= 0; }), "every spoken order has its class (vFdOf)");
+    var r2 = async function (ph) { return JSON.parse(await T.console_order({ phrase: ph })); };
+    var r2Stub = function (say) {
+      var c = VCMDS.find(function (x) { return x.say === say; }), f = c.fn, calls = [];
+      c.fn = function (a) { calls.push(a); };
+      return { calls: calls, back: function () { c.fn = f; } };
+    };
+    // go: the same fn as voiceHeard reaches, run at once
+    var r2s = r2Stub("statistics");
+    voiceHeard("computer statistics");
+    var r2p = T.console_order({ phrase: "Computer, statistics." });
+    has(vx.note, "receptionist · statistics", "the read-out names the phrase it runs as, in the call's frame");
+    has($("#fdline").textContent, "running “statistics”", "and the bar's line");
+    var r2j = JSON.parse(await r2p);
+    ok(r2s.calls.length === 2 && r2j.ran === true && r2j.class === "go" && r2j.order === "statistics", "a go order: run at once, by the fn the spoken order runs");
+    ok(r2j.screen && "view" in r2j.screen && !("line" in r2j.screen), "its answer carries the screen");
+    r2s.back();
+    r2j = await r2("the month"); await settle(1);
+    ok(r2j.ran && $("#ov").classList.contains("on"), "a real go order: the month opens");
+    closeOv(); await settle(1);
+    // edit: held on the open entry, never autosaved, undone
+    await T.entry_open({ id: r1.id }); await settle(1);
+    var r2t = $("#e_head").value, r2Log = DBLOG.length;
+    r2j = await r2("set title to Example boiler checked");
+    ok(r2j.ran && r2j.held && r2j.class === "edit" && $("#e_head").value === "Example boiler checked" && st.held === "receptionist",
+       "an edit order: run on the open entry, held");
+    has($("#fdhwhat").textContent, "set title to Example boiler checked", "the strip lists it");
+    runTimers(4000); await pump(100); await settle(3);
+    eq(r1Puts(r2Log).length, 0, "past autosave: nothing saved");
+    r2j = await r2("the month");
+    has(r2j.error || "", "save or drop the changes", "a go order that would leave the held entry: refused");
+    ok(!$("#ov").classList.contains("on"), "and nothing opened");
+    r2j = await r2("mark it done");
+    ok(r2j.ran && r2j.held && $("#e_done_bool").value === "1", "a second edit, held");
+    r2j = JSON.parse(await T.journal_undo({}));
+    ok(r2j.ok && $("#e_done_bool").value !== "1" && $("#e_head").value === "Example boiler checked", "journal_undo: the newest held order back");
+    r2j = JSON.parse(await T.journal_undo({}));
+    ok(r2j.ok && $("#e_head").value === r2t && !st.held && $("#fdheld").hidden, "and the first: the title as it was, nothing held");
+    // ask: refused, a Run button, then his yes - never a [ship] one
+    var r2a = r2Stub("mark all read");
+    r2j = await r2("mark all read");
+    ok(!r2j.ran && r2j.class === "ask" && r2a.calls.length === 0 && /his yes/.test(r2j.error), "an ask order: not run before his yes");
+    ok(fdoor.runs.length === 1 && /mark all read/.test($("#fdruns").textContent) && /Waits for your yes/.test($("#fdruns").textContent),
+       "it waits on the bar, Run beside it");
+    eq($("#fdbar").dataset.mini, "0", "the Run button opens the minimised bar");
+    ok($("#fdline").classList.contains("bad"), "the bar's line says it waits, in red");
+    fdoorSend("[ship] Number One says: yes"); said("[ship] Number One says: yes");
+    fdoorSend("Yes."); said("yes");
+    r2j = await r2("mark all read");
+    ok(!r2j.ran && r2a.calls.length === 0, "a [ship] yes, and the echo of one the page sent: still not run");
+    said("yes, go ahead");
+    r2j = await r2("mark all read");
+    ok(r2j.ran && r2a.calls.length === 1 && !fdoor.runs.length && $("#fdruns").textContent === "", "after his own yes: run, and off the bar");
+    said("computer, mark all read");
+    r2j = await r2("mark all read");
+    ok(r2j.ran && r2a.calls.length === 2, "his own “computer, mark all read” in the call: run as said");
+    said("and then something else");
+    r2j = await r2("mark all read");
+    ok(!r2j.ran && r2a.calls.length === 2, "his order is his latest words only");
+    click($("#fdruns [data-act=run]")); await settle(2);
+    ok(r2a.calls.length === 3 && !fdoor.runs.length, "his tap on Run: run");
+    has(r1Ctx.join("\n"), "tapped Run", "and the receptionist told, not asked to run it again");
+    r2a.back();
+    // no: never run by the receptionist, even after his yes; his tap or his order runs it
+    var r2n = r2Stub("answer question {n} {*}");
+    r2j = await r2("answer question 2 yes");
+    ok(!r2j.ran && r2j.class === "no" && r2n.calls.length === 0 && /captain's alone/.test(r2j.error), "a no order: not run, the captain's alone");
+    said("yes");
+    r2j = await r2("answer question 2 yes");
+    ok(!r2j.ran && r2n.calls.length === 0, "not even after his yes");
+    ok(/For your tap/.test($("#fdruns").textContent) && fdoor.runs.length === 1, "one Run button for his tap");
+    ok(paletteRows().some(function (r) { return /the receptionist: run “answer question 2 yes”/.test(r.label); }), "a palette row");
+    eq(vMatch(vWords("run the receptionist's order"), 0).cmd.say, "run the receptionist's order", "voice: run the receptionist's order");
+    await vMatch(vWords("run the receptionist's order"), 0).cmd.fn({}); await settle(1);
+    ok(r2n.calls.length === 1 && r2n.calls[0].n === "2" && r2n.calls[0].text === "yes", "his spoken order runs it, with its words");
+    await r2("answer question 3 no");
+    eq(vMatch(vWords("drop the receptionist's order"), 0).cmd.say, "drop the receptionist's order", "voice: drop the receptionist's order");
+    click($("#fdruns [data-act=drop]"));
+    ok(!fdoor.runs.length && r2n.calls.length === 1, "Drop: off the bar, not run");
+    r2n.back();
+    // a miss: the five nearest, over the live table
+    r2j = await r2("bring up the open tasks board");
+    ok(!!r2j.error && Array.isArray(r2j.near) && r2j.near.length > 0 && r2j.near.length <= FDOOR_ORDER_NEAR, "a miss: the nearest orders (" + (r2j.near || []).length + ")");
+    ok(r2j.near.some(function (n) { return n.say === "tasks"; }), "the task board among them");
+    ok(r2j.near.every(function (n) { return n.say && n.does !== undefined && ["go", "edit", "ask", "no"].indexOf(n.class) >= 0; }), "each with what it does and its class");
+    ok($("#fdline").classList.contains("bad") && /no order called/.test($("#fdline").textContent), "the bar says so, in red");
+    r2j = await r2("show the queue please and also the month");
+    ok(!r2j.ran && !!r2j.near, "an order with a tail left over is no match");
+    // an order that speaks: its words caught for the agent, the console silent
+    r2j = await r2("what time is it");
+    ok(r2j.ran && /^The time is \d+:\d\d\.$/.test(r2j.said || ""), "an order that speaks: its words caught for the agent to say (" + r2j.said + ")");
+    ok(!tts.on, "and the console's own voice silent in the call");
+    ok(ttsSpeak("Example words.", "the test") === false && !tts.on, "nothing else said over the call either");
+    // D's leak test, R2: a Secret entry open, every class and read aloud
+    st.byId.set(r1sec.id, r1sec);
+    select(r1sec.id); await settle(1);
+    var r2Key = cls.key; cls.key = cls.key || { test: true };
+    var r2Ans = [], r2Call = async function (ph) { var x = await T.console_order({ phrase: ph }); r2Ans.push(x); return JSON.parse(x); };
+    r2j = await r2Call("what time is it");
+    ok(r2j.ran && r2j.said === "shown on his screen" && r2j.screen.entry === null, "a go order runs; with the vault open its words are not passed, the screen as with nothing open");
+    has((await r2Call("set title to Example plain")).error, "no entry is open", "an edit order: no entry is open");
+    ok(!(await r2Call("mark all read")).ran, "an ask order: not run");
+    r2j = await r2Call("read aloud");
+    ok(!r2j.ran && !tts.on, "read aloud: not run, nothing read");
+    ok(!fdoor.runs.length, "and no Run button while it is open");
+    await r2Call("next entry and more");
+    cls.key = r2Key;
+    var r2All = r2Ans.concat(r1Sent, r1Ctx).join("\n");
+    ok(r2All.indexOf(R1W) < 0 && r2All.indexOf(String(r1sec.id)) < 0, "no answer, no text into the call, holds the Secret entry's word or id");
+    closeEditor(); await settle(1);
+    st.byId.delete(r1sec.id);
+
+    // ---- R3: the deck (receptionist-console.md G) ----
+    // The console in the deck's frame (a stand-in parent): the deck's table
+    // registered (lcarsDeckOrders), matched before the console's at a tie,
+    // its rows classed by their heads; screen_read the deck alone with the
+    // console sheet shut, both with it up, nothing Secret either way;
+    // entry_open and go_to raising the sheet, go_to the console's own view.
+    console.log("-- the receptionist R3: the deck --");
+    var r3Up = 0, r3Ran = [], r3Where = { deck: 8, room: "Ten Forward", sheet: "", view: "walking", console: false };
+    var r3Deck = { location: { pathname: "/ui/deck.html" }, lcarsDeckWhere: function () { return Object.assign({}, r3Where); },
+                   lcarsDeckConsoleUp: function () { r3Up++; r3Where.console = true; r3Where.sheet = "console"; return true; } };
+    var r3Cmds = [{ head: "Getting about", fd: "go" },
+      { say: "take me to {*}", alias: ["walk me to {*}"], help: "a room by name, through the transporter", fn: function (a) { r3Ran.push("walk " + a.text); } },
+      { say: "help", alias: ["deck orders"], help: "this panel", fn: function () { r3Ran.push("deck help"); } },
+      { say: "close the console", alias: ["close"], help: "whatever sheet is up", fn: function () { r3Ran.push("deck close"); } },
+      { fd: "no", say: "architect", help: "ask for a change to what you see", fn: function () { r3Ran.push("architect"); } },
+      { fd: "ask", say: "leave the deck", help: "out to the console's own page", fn: function () { r3Ran.push("leave"); } }];
+    var r3Par = Object.prototype.hasOwnProperty.call(window, "parent"), r3Old = window.parent;
+    eq(window.lcarsDeckOrders(r3Cmds), false, "R3: outside the deck the deck's table is not taken");
+    window.parent = r3Deck;
+    try {
+      ok(inDeck() && window.lcarsDeckOrders(r3Cmds) === true, "R3: in the deck's frame its table is registered");
+      ok(r3Cmds[1].fd === "go" && r3Cmds[2].fd === "go" && r3Cmds[4].fd === "no", "each row classed, its own or its head's");
+      r2j = JSON.parse(await T.screen_read({}));
+      ok(r2j.surface === "deck" && r2j.deck.deck === 8 && r2j.deck.room === "Ten Forward" && r2j.deck.view === "walking" && !("entry" in r2j) && !("view" in r2j),
+         "screen_read with the console sheet shut: the deck alone (" + JSON.stringify(r2j).slice(0, 120) + ")");
+      r2j = await r2("take me to Ten Forward");
+      ok(r2j.ran && r2j.class === "go" && /ten forward/i.test(r3Ran.pop() || ""), "a deck order: run at once by the deck's fn");
+      r2j = await r2("help");
+      ok(r2j.ran && r3Ran.pop() === "deck help", "at a tie the deck's order wins (help)");
+      r2j = await r2("statistics");
+      ok(r2j.ran && $("#ov").classList.contains("on"), "the console's own orders still run in the deck");
+      closeOv(); await settle(1);
+      r2j = await r2("architect");
+      ok(!r2j.ran && r2j.class === "no" && !r3Ran.length && fdoor.runs.length === 1, "the architect: a Run button for his tap, not run");
+      r2j = await r2("leave the deck");
+      ok(!r2j.ran && r2j.class === "ask" && !r3Ran.length, "leaving the deck waits for his yes");
+      click($("#fdruns .fdr:last-child [data-act=drop]")); click($("#fdruns [data-act=drop]"));
+      ok(!fdoor.runs.length, "both dropped");
+      r2j = await r2("walk me over to the transporter room");
+      ok(!r2j.ran && (r2j.near || []).some(function (n) { return n.say === "take me to {*}" && n.class === "go"; }),
+         "a miss: the deck's orders among the nearest (" + (r2j.near || []).map(function (n) { return n.say; }).join(", ") + ")");
+      r2j = JSON.parse(await T.entry_open({ id: r1.id })); await settle(1);
+      ok(r2j.opened === r1.id && r3Up === 1 && r3Where.console, "entry_open with the sheet shut: the deck raises it");
+      r2j = JSON.parse(await T.screen_read({}));
+      ok(r2j.surface === "deck" && r2j.deck.sheet === "console" && r2j.entry && r2j.entry.id === r1.id, "with it up: the console's screen and the deck's");
+      closeEditor(); await settle(1);
+      r3Where.console = false; r3Where.sheet = "";
+      r2j = JSON.parse(await T.go_to({ view: "month" })); await settle(1);
+      ok(r2j.ok && r3Up === 2 && $("#ov").classList.contains("on"), "go_to with it shut: raised, the month open");
+      r2j = JSON.parse(await T.go_to({ view: "journal" })); await settle(1);
+      ok(r2j.ok && !r3Ran.length, "go_to's journal is the console's close, never the deck's of the same word");
+      if ($("#ov").classList.contains("on")) closeOv();
+      // a Secret entry open in the deck's console: nothing of it, by either path
+      st.byId.set(r1sec.id, r1sec);
+      select(r1sec.id); await settle(1);
+      var r3Key = cls.key; cls.key = cls.key || { test: true };
+      var r3Ans = [await T.screen_read({})];
+      ok(JSON.parse(r3Ans[0]).entry === null && JSON.parse(r3Ans[0]).surface === "deck", "a Secret entry open: screen_read as with nothing open, the deck beside it (" + r3Ans[0].slice(0, 160) + ")");
+      r3Ans.push(await T.console_order({ phrase: "take me to Ten Forward" }));
+      ok(JSON.parse(r3Ans[1]).ran && /ten forward/i.test(r3Ran.pop() || ""), "a deck go order still runs");
+      r3Ans.push(await T.console_order({ phrase: "architect" }));
+      ok(!JSON.parse(r3Ans[2]).ran && !fdoor.runs.length, "a no order refused, no Run button");
+      ok(r3Ans.join("\n").indexOf(R1W) < 0 && r3Ans.join("\n").indexOf(String(r1sec.id)) < 0, "no answer holds the Secret entry's word or id");
+      cls.key = r3Key;
+      closeEditor(); await settle(1);
+      st.byId.delete(r1sec.id);
+      window.lcarsDeckOrders(null);
+      ok(fdoorPhrases() === (vx.phrases || VPHRASES), "the table let go: the console's own phrases again");
+    } finally {
+      window.lcarsDeckOrders(null);
+      if (r3Par) window.parent = r3Old; else delete window.parent;
+    }
+
+    // the routine drafted from his words (routines.js, appended after this
+    // file), in this same call with its stand-in agent
+    if (typeof routinesFdoor === "function") await routinesFdoor(T, said, r1Ctx, R1W, r1sec);
+
+    autosaveMs = 0;
+    await fdoorClose(); await fdoorClose();
+    lsDel("lcars.draft");
+    if (st.sel || st.isNew) closeEditor();
+    [r1, r1a, r1b].forEach(unplant);
+    apiNet = s3Net;
+
+    // ---- slice 4: orders to Number One, the read-back gate (front-door.md 6) ----
+    var no1Says = [], no1Evs = [], no1Status = "idle", no1Next = 40, ctxIn = [], wNet = apiNet;
+    apiNet = async function (path, opts) {
+      opts = opts || {};
+      if (path.indexOf("/engineer/" + NO1 + "?off=") === 0) {
+        var off = +path.split("off=")[1];
+        return { events: off < 0 ? [] : no1Evs.filter(function (e) { return e._o >= off; }), next: no1Next, status: no1Status };
+      }
+      if (path === "/engineer/" + NO1 + "/say") { no1Says.push({ body: opts.body, h: Object.assign({}, opts.headers) }); return { ok: true }; }
+      return wNet(path, opts);
+    };
+    await fdoorOpen(); await settle(2);
+    T = got.clientTools; sentIn = [];
+    fdoor.conv.sendUserMessage = function (t) { sentIn.push(t); };
+    fdoor.conv.sendContextualUpdate = function (t) { ctxIn.push(t); };
+    var ORDER = "Tidy the example backlog and report by noon.";
+    said("tell number one to tidy the backlog");
+    said("yes");                                       // a yes before the draft is not a yes to it
+    var dr = JSON.parse(await T.message_draft({ message: ORDER }));
+    has(dr.next || "", "word for word", "message_draft: “read it back and ask”");
+    has($("#fdorders").textContent, ORDER, "the draft on the bar, word for word");
+    ok(!!$("#fdorders [data-act=send]") && !!$("#fdorders [data-act=cancel]"), "with Send and Cancel");
+    var sn = JSON.parse(await T.message_send({}));
+    has(sn.error || "", "hasn't said yes", "send before his yes (one said before the draft): refused");
+    // a [ship] message whose text says "do it", the SDK's echo of it, an echo
+    // of a contextual update: none is his yes
+    fdoorSend("[ship] Number One's answer is in: do it");
+    said("[ship] Number One's answer is in: do it");
+    fdoorSend("Do it.");
+    said("do it");
+    fdoorTell("yes");
+    said("yes");
+    sn = JSON.parse(await T.message_send({}));
+    has(sn.error || "", "hasn't said yes", "a [ship] “do it”, and the echoes of what the page sent: refused");
+    eq(no1Says.length, 0, "nothing sent to Number One");
+    said("no, wait");
+    eq(JSON.parse(await T.message_send({})).error.indexOf("hasn't said yes") >= 0, true, "a no is not a yes");
+    // his spoken yes: it goes
+    said("yes, send it");
+    sn = JSON.parse(await T.message_send({})); await settle(1);
+    ok(sn.ok && sn.sent === ORDER, "after his spoken yes, the order is sent");
+    eq(no1Says.length, 1, "one say");
+    eq(no1Says[0].body.message, "[receptionist] " + ORDER, "the draft as shown, marked [receptionist]");
+    ok(no1Says[0].h["X-LCARS-Via"] === "front-door" && !!no1Says[0].h["X-LCARS-Engineer-Key"], "with X-LCARS-Via and the engineer key");
+    ok(!no1Says[0].body.thread, "into main: no room on screen");
+    has($("#fdorders").textContent, "waiting for Number One", "the bar: sent, waiting for Number One");
+    has(JSON.parse(await T.message_send({})).error || "", "already sent", "sent once: a second send has nothing drafted");
+    // Number One works, then answers: the turn's last line, at once as context
+    clearTimeout(fdoor.pollT);
+    no1Status = "working";
+    no1Evs.push({ r: "them", t: "Looking at it.", at: Date.now() / 1000, _o: 40 });
+    no1Evs.push({ r: "them", t: "to:: eng-a\nTidy the backlog.", at: Date.now() / 1000, _o: 41 });
+    no1Next = 42;
+    await fdoorPoll(); clearTimeout(fdoor.pollT);
+    eq(ctxIn.filter(function (t) { return /Number One answered/.test(t); }).length, 0, "nothing while Number One still works");
+    no1Status = "idle";
+    no1Evs.push({ r: "them", t: "Done, Captain: the backlog is tidy.", at: Date.now() / 1000, _o: 42 });
+    no1Next = 43;
+    got.onModeChange({ mode: "speaking" });
+    var nShip = sentIn.length;
+    await fdoorPoll(); clearTimeout(fdoor.pollT);
+    var cx = ctxIn.filter(function (t) { return /Number One answered/.test(t); });
+    ok(cx.length === 1 && cx[0].indexOf("the backlog is tidy") >= 0 && cx[0].indexOf("Looking at it") < 0,
+       "the answer at once as a contextual update: the turn's last line, not its first");
+    has($("#fdorders").textContent, "Number One answered", "the bar: Number One answered");
+    has($("#fdorders").textContent, "the backlog is tidy", "and the answer under it");
+    eq(sentIn.length, nShip, "not said while the agent speaks");
+    got.onModeChange({ mode: "listening" });
+    fdoor.voiceAt = Date.now();
+    fdoorQuiet();
+    eq(sentIn.length, nShip, "nor while the captain was heard a moment ago");
+    clearTimeout(fdoor.quietT);
+    fdoor.voiceAt = fdoor.listenAt = 0;
+    fdoorQuiet();
+    eq(sentIn.length, nShip + 1, "at a quiet moment, one [ship] message");
+    ok(/^\[ship\] Number One's answer is in/.test(sentIn[sentIn.length - 1]) && sentIn[sentIn.length - 1].indexOf("the backlog is tidy") >= 0,
+       "saying the answer");
+    // a tap on Send sends; Cancel drops the draft
+    await T.message_draft({ message: "Second example order." });       // no `to`: Number One
+    $("#fdorders [data-act=send]").click(); await settle(2); clearTimeout(fdoor.pollT);
+    ok(no1Says.length === 2 && no1Says[1].body.message === "[receptionist] Second example order.", "a draft with no addressee: to Number One; a tap on Send sends, with no spoken yes");
+    has(ctxIn[ctxIn.length - 1], "tapped Send", "and the agent is told");
+    await T.message_draft({ message: "Third example order.", to: "Number One" });
+    $("#fdorders [data-act=cancel]").click();
+    ok(!fdoor.draft && $("#fdorders").textContent.indexOf("Third example order") < 0, "Cancel drops the draft");
+    said("yes");
+    JSON.parse(await T.message_send({}));
+    eq(no1Says.length, 2, "and nothing of it is sent, a yes after it or not");
+    ok(vMatch(vWords("receptionist send the message"), 0).cmd.say === "receptionist send the message" &&
+       vMatch(vWords("receptionist cancel the message"), 0).cmd.say === "receptionist cancel the message", "voice: the bar's Send and Cancel");
+    ok(vMatch(vWords("front door send the order"), 0).cmd.say === "receptionist send the message" &&
+       vMatch(vWords("front door cancel the order"), 0).cmd.say === "receptionist cancel the message", "the old phrases: front door send / cancel the order");
+
+    // ---- slice 5: a message to an engineer, by name (front-door.md 6) ----
+    var engSays = [], engEvs = [], engStatus = "working", engNext = 70, s4Net = apiNet;
+    var LF = "Lieutenant Commander Geordi La Forge";
+    var ROSTER = [{ name: NO1, title: "Number One", status: "idle" },
+                  { name: "laforge-c34", title: LF, status: "working", task: "an example widget" },
+                  { name: "obrien-c33", title: "Chief Miles O'Brien", status: "off" },
+                  { name: "kim-c20", title: "Ensign Example Kim", status: "idle" },
+                  { name: "kim-c21", title: "Ensign Sample Kim", status: "idle" },
+                  { name: "gone-c9", title: "Ensign Example Gone", status: "off", dismissed: 1 }];
+    apiNet = async function (path, opts) {
+      opts = opts || {};
+      if (path === "/engineer") return { engineers: ROSTER };
+      if (path.indexOf("/engineer/laforge-c34?off=") === 0) {
+        var off = +path.split("off=")[1];
+        return { events: off < 0 ? [] : engEvs.filter(function (e) { return e._o >= off; }), next: engNext, status: engStatus };
+      }
+      if (/^\/engineer\/[a-z0-9-]+\/say$/.test(path) && path !== "/engineer/" + NO1 + "/say") {
+        engSays.push({ path: path, body: opts.body, h: Object.assign({}, opts.headers) }); return { ok: true };
+      }
+      return s4Net(path, opts);
+    };
+    // who: by surname, rank and surname, the slug, an apostrophe; never guessed
+    ["La Forge", "Commander La Forge", "lieutenant commander la forge", "laforge", "laforge-c34", "Geordi", "la forge"].forEach(function (w) {
+      var r = fdoorWho(w, ROSTER);
+      eq(r.x && r.x.name, "laforge-c34", "“" + w + "” is laforge-c34");
+    });
+    eq((fdoorWho("O'Brien", ROSTER).x || {}).name, "obrien-c33", "“O'Brien” is obrien-c33, off duty and on the roster");
+    eq((fdoorWho("O’Brien", ROSTER).x || {}).state, "off duty", "and his state said: off duty");
+    ["", "number one", "Number One", "the crew", "no1"].forEach(function (w) {
+      eq((fdoorWho(w, ROSTER).x || {}).name, NO1, "“" + w + "” is Number One, the default");
+    });
+    var amb = fdoorWho("Kim", ROSTER);
+    ok(!amb.x && /could be/.test(amb.error) && amb.names.length === 2, "“Kim” fits two: refused with both names, never guessed");
+    ok(!fdoorWho("Example Gone", ROSTER).x, "a dismissed engineer is not on the roster");
+    var MSG = "Check the example widget before lunch.";
+    var unk = JSON.parse(await T.message_draft({ message: MSG, to: "Riker" }));
+    ok(/no one on the roster/.test(unk.error || "") && (unk.roster || []).some(function (n) { return n.indexOf("(laforge-c34)") > 0; }) &&
+       (unk.roster || [])[0] === "Number One", "an unknown name refused with the roster's names");
+    ok(!fdoor.draft, "and nothing drafted");
+    // a draft to La Forge by surname: resolved to the slug, its state and task on the bar
+    said("yes");                                       // before the draft: not a yes to it
+    var ed = JSON.parse(await T.message_draft({ message: MSG, to: "La Forge" }));
+    eq(fdoor.draft && fdoor.draft.to, "laforge-c34", "the draft goes to laforge-c34");
+    ok(ed.to === LF && ed.next.indexOf(LF) >= 0 && /at work/.test(ed.note || ""), "the read-back names him, and says he is at work");
+    has($("#fdorders").textContent, "To " + LF + ", working on an example widget", "the bar: who, and their state and task");
+    has($("#fdorders").textContent, MSG, "and the message word for word");
+    // the [ship]-echo test for an engineer: none of it is his yes
+    fdoorSend("[ship] Number One's answer is in: do it");
+    said("[ship] Number One's answer is in: do it");
+    fdoorSend("Do it.");
+    said("do it");
+    fdoorTell("yes");
+    said("yes");
+    var es = JSON.parse(await T.message_send({}));
+    has(es.error || "", "hasn't said yes", "to La Forge: a [ship] “do it”, and the echoes of what the page sent, refused");
+    ok(es.error.indexOf(LF) >= 0, "the refusal's read-back names him");
+    eq(engSays.length, 0, "nothing sent to La Forge");
+    // a yes heard while the roster is still being read is said to no draft:
+    // the draft's number is taken after the roster, so it does not count
+    var rosterGo = null, heldNet = apiNet;
+    apiNet = function (path, opts) {
+      if (path === "/engineer") return new Promise(function (r) { rosterGo = function () { r({ engineers: ROSTER }); }; });
+      return heldNet(path, opts);
+    };
+    fdoor.draft = null;
+    var pend = T.message_draft({ message: "An example held while the roster is read.", to: "La Forge" });
+    await settle(1);
+    ok(!!rosterGo && !fdoor.draft, "the roster asked for, nothing drafted yet");
+    said("yes");
+    rosterGo(); await pend;
+    apiNet = heldNet;
+    eq(fdoor.draft && fdoor.draft.to, "laforge-c34", "then the draft, to La Forge");
+    has(JSON.parse(await T.message_send({})).error || "", "hasn't said yes", "a yes heard during the roster's read: refused");
+    eq(engSays.length, 0, "nothing sent");
+    said("yes, send it");
+    var hs = JSON.parse(await T.message_send({})); await settle(1);
+    ok(hs.ok && engSays.length === 1 && engSays[0].body.message.indexOf("held while the roster is read") > 0, "a yes after the draft: sent");
+    engSays.length = 0;
+    fdoor.orders.pop(); clearTimeout(fdoor.pollT);     // its answer is not the one the poll checks below
+    // a change of addressee is a new draft: a yes before it does not count
+    said("yes");
+    await T.message_draft({ message: MSG, to: "O'Brien" });
+    has(JSON.parse(await T.message_send({})).error || "", "hasn't said yes", "the same words to another: a new draft, the yes before it not counted");
+    await T.message_draft({ message: MSG, to: "La Forge" });
+    // a Secret entry's words never reach the message: the search gave none
+    var sr = await T.journal_search({ q: "boiler" });
+    ok(sr.indexOf(SECRET) < 0, "the search in the call gave no word of the Secret entry");
+    said("yes, send it");
+    es = JSON.parse(await T.message_send({})); await settle(1);
+    ok(es.ok && es.to === LF, "on his spoken yes: sent to La Forge");
+    eq(engSays.length, 1, "one say");
+    eq(engSays[0].path, "/engineer/laforge-c34/say", "to /engineer/laforge-c34/say");
+    eq(engSays[0].body.message, "[receptionist] The captain, by voice: " + MSG + " (answer in a few short sentences; it is said to him in the call)",
+       "marked, with the note asking for a short answer");
+    ok(!engSays[0].body.thread, "into his own room: no thread");
+    ok(engSays[0].h["X-LCARS-Via"] === "front-door" && !!engSays[0].h["X-LCARS-Engineer-Key"], "with X-LCARS-Via (the server's gate) and the key");
+    ok(JSON.stringify(engSays).indexOf(SECRET) < 0, "no word of the Secret entry in what was sent");
+    has($("#fdorders").textContent, "waiting for " + LF, "the bar: sent, waiting for him");
+    // his answer, from his poll: the turn's last line once he stops, said in the call
+    clearTimeout(fdoor.pollT);
+    engEvs.push({ r: "them", t: "Looking at it.", at: Date.now() / 1000, _o: 70 });
+    engNext = 71;
+    await fdoorPoll(); clearTimeout(fdoor.pollT);
+    eq(ctxIn.filter(function (t) { return t.indexOf(LF + " answered") === 0; }).length, 0, "nothing while he still works");
+    // the turn's last line is written before the Stop hook: read while the
+    // status still says "working", then a poll with no new bytes sees it end
+    // (the 2026-11-12 call: the answer was held, never said)
+    engEvs.push({ r: "them", t: "Done, Captain: the example widget is checked.", at: Date.now() / 1000, _o: 71 });
+    engNext = 72;
+    await fdoorPoll(); clearTimeout(fdoor.pollT);
+    eq(ctxIn.filter(function (t) { return t.indexOf(LF + " answered") === 0; }).length, 0, "his last line read while he still works: held");
+    engStatus = "idle";
+    await fdoorPoll(); clearTimeout(fdoor.pollT);
+    var ecx = ctxIn.filter(function (t) { return t.indexOf(LF + " answered") === 0; });
+    ok(ecx.length === 1 && ecx[0].indexOf("widget is checked") >= 0 && ecx[0].indexOf("Looking at it") < 0,
+       "his answer at once as a contextual update: the last line");
+    has($("#fdorders").textContent, LF + " answered", "the bar: he answered");
+    got.onModeChange({ mode: "listening" });
+    clearTimeout(fdoor.quietT);
+    fdoor.voiceAt = fdoor.listenAt = 0;
+    fdoorQuiet();
+    var lastShip = sentIn[sentIn.length - 1];
+    ok(lastShip.indexOf("[ship] " + LF + "'s answer is in") === 0 && lastShip.indexOf("widget is checked") >= 0, "said at a quiet moment, in his name");
+    var opened = null, hadT = !!chatFind("eng-laforge-c34"), realOpen = chatsOpen;
+    chatsOpen = function (id) { opened = id; };
+    fdoorOrderOpen(fdoor.orders[fdoor.orders.length - 1]);
+    chatsOpen = realOpen;
+    eq(opened, "eng-laforge-c34", "Open the room: his own chat");
+    if (!hadT) chats.list = chats.list.filter(function (t) { return t.id !== "eng-laforge-c34"; });
+    // an answer after the call: listed on the bar, unsaid
+    await fdoorClose();
+    no1Evs.push({ r: "them", t: "Second one done.", at: Date.now() / 1000, _o: 43 });
+    no1Next = 44;
+    await fdoorPoll(); clearTimeout(fdoor.pollT);
+    has($("#fdorders").textContent, "Second one done.", "an answer after the call: on the bar");
+    has($("#fdorders").textContent, "not said in the call", "marked unsaid");
+    await fdoorClose();
+    eq($("#fdorders").children.length, 0, "Close clears the orders");
+
+    // ---- slice 5: the deck's hook, and a phone's locked screen ending the call ----
+    var d5 = window.lcarsDeckReceptionist(true); await settle(2);
+    ok(d5.live && d5.said === "connecting…", "the deck's pill: a call asked for, connecting at once");
+    d5 = window.lcarsDeckReceptionist();
+    ok(d5.live && d5.said === "listening", "the deck's chip reads it: live, listening");
+    var vxWas = vx.on;
+    if (!vxWas) eq(window.lcarsDeckVoice([{ say: "an example order", fn: function () {} }]), "receptionist",
+                   "the deck's own voice orders wait while the call has the microphone");
+    eq(vx.on, vxWas, "and no microphone of the console's opened beside the call's");
+    var mm5 = window.matchMedia, c5 = fdoor.conv, ends5 = 0, end5 = c5.endSession;
+    c5.endSession = function () { ends5++; return end5.apply(this, arguments); };
+    window.matchMedia = function (q) { return { matches: false }; };
+    document.hidden = true;
+    ok(!fdoorHid() && fdoor.state === "listening", "a desk's hidden tab keeps its call");
+    window.matchMedia = function (q) { return { matches: /coarse/.test(q) }; };
+    ok(fdoorHid(), "a phone's page hidden (the screen locked): the call ended");
+    eq(fdoor.state, "ended", "the bar: ended");
+    eq(ends5, 1, "the session ended on purpose, once");
+    has($("#fdline").textContent, "ended when the screen locked", "and the bar says why");
+    ok(!fdoorHid(), "hidden again: nothing more to end");
+    document.hidden = false; window.matchMedia = mm5;
+    await fdoorOpen(); await settle(2);
+    ok(window.lcarsDeckReceptionist().live, "called again");
+    window.lcarsDeckReceptionist(false); await settle(2);
+    ok(!window.lcarsDeckReceptionist().live, "the deck's chip: hung up");
+    await fdoorClose();
+    apiNet = wNet;
+
+    // ---- the kinds he writes: the prompt's one variable, at startSession ----
+    got = null;
+    await fdoorOpen(); await settle(2);
+    var dv = got && got.dynamicVariables;
+    eq(dv && Object.keys(dv).sort().join(","), FDOOR_VARS.slice().sort().join(","), "startSession gets the prompt's variables (FDOOR_VARS), no date of the page's");
+    var listed = (dv.kinds || "").split("; ").map(function (x) { return x.split(": ")[1].replace(/ \(the default\)$/, ""); });
+    ok(listed.length > 0 && listed.length <= FDOOR_KINDS_MAX && listed.indexOf(kindOf("log")) >= 0, "the kinds he writes, by slug, the default among them");
+    ok(listed.every(fdoorMayWrite), "only kinds the front door may write");
+    has(dv.kinds, kindName(kindOf("log")) + ": " + kindOf("log"), "each as name: slug");
+    var secK = "zqsecretkind";
+    st.all.push(Object.assign({}, secretR, { id: 990399, kind: secK }));
+    ok(fdoorKindsSaid().indexOf(secK) < 0, "a kind seen only on a Secret row is not in the list");
+    st.all.pop();
+    await fdoorClose(); await fdoorClose();
+
+
+    // a failure says so on the bar, with Retry
+    apiNet = async function (path) { var e = new Error("no agent yet: no front_door settings entry"); e.http = 503; throw e; };
+    held = released = 0;
+    await fdoorOpen();
+    eq($("#fdbar").dataset.state, "failed", "no agent: failed");
+    has($("#fdline").textContent, "not set up", "the bar says it is not set up, in words");
+    eq($("#fdgo").textContent, "Retry", "and Retry");
+    eq(released, held, "the microphone given back");
+    await fdoorClose();
+
+    apiNet = realNet; vHold = realHold; vRelease = realRel; vx.on = wasOn; vx.held = false;
+    delete window.ElevenLabsClient;
+    lsDel("lcars.deck.engkey"); lsDel(FDOOR_KEY);
+    fdoor.llm = FDOOR_DEFAULT.llm;
+    st.byId.delete(secretR.id);
+    unplant(pageOnly);
   })();
 
   // ---------- classified entries (index.html's "classified" block) ----------
@@ -17716,13 +23552,13 @@ var sayQ = say;
     ok($("#ov").classList.contains("on") && !!$("#soc_cards"), "Share… opens the sheet");
     eq(st.route && st.route.v + "/" + st.route.a[0], "share/" + se.id, "at ./share/<id>");
     eq($("#soc_link").value, "https://example.com/blog/one", "the link: the entry's first");
-    eq($("#soc_text").value, "Software for One\n\nI built a journal for one person.", "the text: its title and first paragraph");
+    eq($("#soc_text").value, "Software for One\n\nI built a journal for one person.\n\nMore words.", "the text: its title and its prose, the link and the picture out");
     eq($("#soc_alt").value, "the bridge", "the picture's alt text from its caption");
     var card = function (k) { return $("#soc_cards").querySelector('[data-card="' + k + '"]'); };
     var open = function (k) { return card(k).querySelector(".socopen"); };
     var say = function (k) { return card(k).querySelector(".socst").textContent; };
     eq($("#soc_cards").querySelectorAll(".soccard").length, 7, "a card per network, every chip on at first");
-    var E = encodeURIComponent, L = E("https://example.com/blog/one"), T0 = "Software for One\n\nI built a journal for one person.";
+    var E = encodeURIComponent, L = E("https://example.com/blog/one"), T0 = "Software for One\n\nI built a journal for one person.\n\nMore words.";
     eq(open("hn").getAttribute("href"), "https://news.ycombinator.com/submitlink?u=" + L + "&t=" + E("Software for One"), "HN: submitlink with the link and title");
     eq(open("x").getAttribute("href"), "https://x.com/intent/post?text=" + E(T0) + "&url=" + L, "X: the intent, the link as its url");
     eq(open("bluesky").getAttribute("href"), "https://bsky.app/intent/compose?text=" + E(T0 + "\n\nhttps://example.com/blog/one"), "Bluesky: the text and the link");
@@ -17774,6 +23610,32 @@ var sayQ = say;
     click(card("x").querySelector("[data-reset]"));
     eq(xt.value, "A journal for one", "Back to the shared text");
     ok(!card("x").classList.contains("over") && open("x").getAttribute("aria-disabled") === "false", "under again, Open on");
+    // the entry as prose, each network's card its own cut of it (short 18:
+    // an outline shared as its raw lines was 351 of Bluesky's 300 at first)
+    var outline = "- tags:: [[LCARS]]\n- Why I built it\n\t- a **journal** for [[one person]]\n\t- see [the post](https://example.com/p)\n" +
+      "- TODO write the README\n- ![a shot](media/x.png)\n```js\nlet x = 1;\n```\n## Next\n> it runs on `one` box, _quietly_.";
+    eq(socPlain(outline), "Why I built it. A journal for one person. See the post.\n\nNext.\n\nit runs on one box, quietly.",
+       "socPlain: properties, tasks, pictures and code out; marks, links and bullets their words, an outline's items sentences");
+    var words = [];
+    for (var wi = 0; wi < 40; wi++) words.push("Sentence number " + wi + " says a little more about the ship.");
+    input($("#soc_text"), "A long one\n\n" + words.join(" "));
+    var fitted = {}, overs = [];
+    ["x", "bluesky", "mastodon", "threads", "linkedin"].forEach(function (k) {
+      var ta = card(k).querySelector('textarea[data-f="text"]');
+      fitted[k] = ta.value;
+      if (socMeasured(k, shx.n[k]) > SOC_NETS[k].limit || card(k).classList.contains("over")) overs.push(k);
+      ok(card(k).querySelector(".socown").hidden, k + "'s fitted text is not its own");
+    });
+    eq(overs.join(","), "", "every card starts under its network's limit");
+    ok(fitted.x.length < fitted.mastodon.length && fitted.bluesky.length < fitted.mastodon.length && fitted.mastodon.length < fitted.linkedin.length,
+       "the texts differ: X and Bluesky shortest, Mastodon more, LinkedIn all of it");
+    eq(fitted.linkedin, $("#soc_text").value, "LinkedIn's is the shared text whole");
+    ok(/\.$/.test(fitted.bluesky) && fitted.bluesky.indexOf("A long one\n\nSentence number 0") === 0, "a cut at a sentence's end, from the start");
+    eq(socFit("x", "word ".repeat(80) + "end", ""), "word ".repeat(55).trim() + "…", "with no sentence to end at, a word and an ellipsis");
+    input(card("x").querySelector('textarea[data-f="text"]'), "mine");
+    click(card("x").querySelector("[data-reset]"));
+    eq(card("x").querySelector('textarea[data-f="text"]').value, fitted.x, "Back to the shared text is its fitted text");
+    input($("#soc_text"), "A journal for one");
     input(card("bluesky").querySelector('textarea[data-f="text"]'), new Array(151).join("👨‍👩‍👧 "));
     eq(card("bluesky").querySelector(".soccnt").textContent, "329 / 300", "Bluesky counts graphemes: a family emoji is one (299, the blank line and the link's 28)");
     click(card("bluesky").querySelector("[data-reset]"));
@@ -17877,7 +23739,7 @@ var sayQ = say;
     console.log("\n-- rooms: the list, a room, the box --");
     if ($("#ov").classList.contains("on")) closeOv();
     var rmKeyWas = lsGet("lcars.deck.engkey", ""), rmListWas = eng.list, rmFetchWas = fetch, rmSays = [], rmOps = [];
-    var rmSayAns = null, rmSayEnd = null;
+    var rmSayAns = null, rmSayEnd = null, rmOpFail = "", rmOpEnd = null;
     lsSet("lcars.deck.engkey", "k");
     eng.list = [{ name: NO1, title: "Number One", status: "idle", active: 1 },
                 { name: "obrien-x", title: "Chief O'Brien", status: "idle", active: 2 },
@@ -17889,7 +23751,11 @@ var sayQ = say;
     fetch = function (url, o) {
       var u = String(url);
       if (u.indexOf("/engineer") < 0) return rmFetchWas.apply(this, arguments);
-      if (/\/thread$/.test(u)) { rmOps.push(JSON.parse(o.body)); return rmJson({ ok: true, threads: [] }); }
+      if (/\/thread$/.test(u)) {
+        rmOps.push(JSON.parse(o.body));
+        if (rmOpFail === "hold") return new Promise(function (res) { rmOpEnd = function () { res(rmJson({ ok: true, threads: [] })); }; });
+        return rmOpFail ? rmJson({ error: rmOpFail }, 500) : rmJson({ ok: true, threads: [] });
+      }
       if (/\/start$/.test(u)) { rmSays.push({ start: u.replace(/^.*\/engineer\//, "") }); return rmJson({ ok: true }); }
       if (/\/say$/.test(u)) {
         var b = JSON.parse(o.body);
@@ -17910,12 +23776,17 @@ var sayQ = say;
     // for these checks, and put back at the end: they count rooms and orders
     var rmIsCrew = function (r) { return r.kind === "crew_msg" || r.kind === "crew_room" || (r.kind === "settings" && r.title === "rooms"); };
     var rmSetDb = DB.filter(rmIsCrew), rmSetSt = st.all.filter(rmIsCrew);
+    // the rooms' rows are no report role (Number One, on 6b: "The Msg" and
+    // "The Room" under Reports, right under the Rooms section): read on the
+    // journal as it is, its own crew rows in it (the live suite's copy)
+    var rmAsRoles = function () { var by = crewReports(); return ["crew_msg", "crew_room"].filter(function (k) { return by.has(k); }).join(","); };
+    eq(rmAsRoles(), "", "crewReports takes no crew_msg or crew_room as a role (" + rmSetSt.length + " crew rows in this journal)");
     DB = DB.filter(function (r) { return !rmIsCrew(r); });
     st.all = st.all.filter(function (r) { return !rmIsCrew(r); });
     rmSetSt.forEach(function (r) { st.byId.delete(r.id); });
     rm.gen++;
     var long = []; for (var li = 1; li <= 20; li++) long.push("line " + li);
-    await put("crew_room", "Deck redesign", "id:: deck\nby:: captain", 0);
+    var rRoom = await put("crew_room", "Deck redesign", "id:: deck\nby:: captain", 0);
     await put("crew_room", "Old work", "id:: old\nby:: no1", 1);
     var rAsk = await put("crew_msg", "captain → no1 #deck: How are the chairs?", "room:: deck\nHow are the chairs?", 1);
     var rOrd = await put("crew_msg", "no1 → obrien-x #deck: [No.1] Fix the chairs", "to:: obrien-x\n[No.1] Fix the chairs", 0);
@@ -17927,202 +23798,357 @@ var sayQ = say;
     await put("crew_msg", "captain → obrien-x #obrien-x: One to one", "room:: obrien-x\nOne to one", 1);
     await put("crew_msg", "kim-x → #old: Closed room's", "room:: old\nClosed room's", 1);
     lsSet(RM_SEEN_KEY, {});
+    // the rooms in the chats (chat-rebuild.md 5.6, 6b): the list's Rooms
+    // section, a room a thread of the mount. These name its parts
+    var rmMs = function () { return chatEl("log").querySelectorAll(".rmm"); };
+    var rmRowB = function (id, sel) { return $("#chrows") && $("#chrows").querySelector((sel ? sel + " " : "") + '[data-id="room-' + id + '"]'); };
+    var rmMore = async function () { click(chatEl("more")); await settle(1); };
+    var rmAct = function (act) { return chatEl("sheet").querySelector('[data-act="' + act + '"]'); };
+    var rmSendIt = function (text) { chatEl("box").value = text; click(chatEl("send")); };
     await openRooms(); await settle(4);
-    var rows = [].map.call($("#rmlist").querySelectorAll("[data-rm]"), function (b) { return b.dataset.rm; });
+    var rows = [].filter.call($("#chrows").querySelectorAll("[data-id]"), function (b) { return /^room-/.test(b.dataset.id); })
+      .map(function (b) { return b.dataset.id.slice(5); });
     // the order of the rooms seeded here, among whatever else the list holds
     var rmMine = ["deck", "main", "obrien-x", "kim-x"];
     eq(rows.filter(function (id) { return rmMine.indexOf(id) >= 0; }).join(","), rmMine.join(","),
        "the list: the project room first, then Number One's, then each engineer's");
-    ok(!!$("#rmlist").querySelector("details[data-rmclosed]") && $("#rmlist").querySelector("details[data-rmclosed] [data-rm=old]"), "a closed room behind Closed");
-    has($("#rmlist").querySelector("[data-rm=deck]").textContent, "Number One: Never mind", "a row: who spoke last and their first line (its tag off)");
-    ok(!$("#rmlist").querySelector("[data-rm=deck] [aria-label=unread]"), "a room first met is taken as read");
-    eq(pageOf(stateRel()), "rooms", "the page's url is rooms");
+    ok(!!rmRowB("deck") && !rmRowB("deck").closest("details"), "the project room a row of the Rooms section");
+    ok(!!rmRowB("main", "details[data-rmcrew]") && !!rmRowB("kim-x", "details[data-rmcrew]"), "the crew's own rooms in its Crew rooms fold (6b: no rows of their own)");
+    ok(!!rmRowB("old", "details[data-rmclosed]"), "a closed room behind Closed");
+    has(rmRowB("deck").textContent, "Number One: Never mind", "a row: who spoke last and their first line (its tag off)");
+    ok(!rmRowB("deck").querySelector("[aria-label=unread]"), "a room first met is taken as read");
+    // 6b: the rooms are the chats' (the url follows)
+    eq(pageOf(stateRel()), "chats", "the page's url is the chats'");
+    ok(!$("#dlg [data-rooms]") && $("#dlg .chdoors").querySelectorAll(".chdoor").length === 3, "no Rooms pill: the strip is three");
     // a new row from the crew: the dot, by the poll
     await put("crew_msg", "obrien-x → #deck: Second report", "room:: deck\nSecond report", 1);
     await rmPoll(); await settle(2);
-    ok(!!$("#rmlist").querySelector("[data-rm=deck] [aria-label=unread]"), "a row past the one seen: the unread dot");
+    ok(!!rmRowB("deck").querySelector("[aria-label=unread]"), "a row past the one seen: the unread dot");
     eq(rmUnreadCount(), 1, "one room unread");
+    has($("#chrows [data-rmsec]").textContent, "1 new", "the section's heading counts it");
     // a room
-    click($("#rmlist").querySelector("[data-rm=deck]")); await settle(3);
-    eq(pageOf(stateRel()), "rooms/deck", "a room: rooms/<id>");
-    var log = $("#rmlog"), ms = log.querySelectorAll(".rmm");
+    click(rmRowB("deck")); await settle(3);
+    eq(pageOf(stateRel()), "chats/room-deck", "a room: chats/room-<id> (6b: a thread of the chats)");
+    var log = chatEl("log"), ms = rmMs();
     has(ms[0].textContent, "How are the chairs?", "oldest at the top");
     ok(ms[0].classList.contains("me"), "the captain's on the right");
     has(ms[1].querySelector(".rmn").textContent, "Number One", "crew on the left with the speaker's name");
+    // the sender line (5.6, point 2): each speaker's name in their own colour
+    has(ms[1].querySelector(".rmn").getAttribute("style"), "var(--purple)", "Number One's name in his purple");
+    has(ms[2].querySelector(".rmn").getAttribute("style"), "var(" + shipHue("obrien-x", "obrien-x") + ")", "an engineer's in their dealt colour");
+    ok(ms[2].querySelector(".rmn").getAttribute("style") !== ms[1].querySelector(".rmn").getAttribute("style"), "and not his");
+    // 8c: each reply's bar in its speaker's colour; under his NUMBER ONE line his words, the tag off (the row keeps it)
+    has(ms[1].querySelector(".chbub").getAttribute("style") || "", "var(--purple)", "Number One's reply bar in his purple (8c)");
+    has(ms[2].querySelector(".chbub").getAttribute("style") || "", "var(" + shipHue("obrien-x", "obrien-x") + ")", "an engineer's bar in their colour");
+    ok(ms[1].querySelector(".chbub").textContent.indexOf("[No.1]") < 0 && ms[1].querySelector(".chbub").textContent.indexOf("Fix the chairs") >= 0,
+       "[No.1] not drawn under a NUMBER ONE line, his words are");
+    has(DB.find(function (r) { return r.id === rOrd; }).content, "[No.1] Fix the chairs", "the stored row keeps its tag");
+    // 8c: a captain turn with a file and a quote in a room is the thread's one bubble (#10's shape), drawn by the same code
+    var rmFl = document.createElement("div"), rmPdf = { path: "media/chat/2026/11/plan.pdf", url: "/media/chat/2026/11/plan.pdf", name: "plan.pdf", mime: "application/pdf", bytes: 9000, state: "done" };
+    rmFl.innerHTML = chatRoomHtml({ id: 9, from: "captain", text: "> the chairs\n\nthe plan, see", files: [rmPdf], fold: { text: "> the chairs\n\nthe plan, see", long: false } }, 0);
+    eq(rmFl.querySelectorAll(".chbub").length, 1, "a room: his file and words one bubble (8c)");
+    ok(rmFl.querySelector(".chbub.fl .chfls .chftile") && rmFl.querySelector(".chbub.fl .chbt .chquote"), "the file at its top, the quote and his words under it");
+    rmFl.innerHTML = chatRoomHtml({ id: 9, from: "captain", text: "", files: [rmPdf], fold: { text: "", long: false } }, 0);
+    ok(rmFl.querySelectorAll(".chbub.fl").length === 1 && !rmFl.querySelector(".chbt"), "files alone: the bubble, no empty words");
+    ok(!ms[0].querySelector(".rmto") && !ms[2].querySelector(".rmto"), "no arrow on the captain's to Number One in a project room, nor on a report to the room");
     has(ms[1].innerHTML, "&rarr; Chief O'Brien", "an addressed message: the arrow and the name");
     has(ms[1].textContent, "waiting for the seat", "a waiting one says so");
+    ok(ms[1].textContent.indexOf("\u23f3") < 0, "in words, no hourglass (rooms polish 7)");
     ok(ms[1].textContent.indexOf("to:: obrien") < 0, "the header line is not drawn");
     has(ms[2].textContent, "line 11", "a long one: its first lines");
     ok(ms[2].textContent.indexOf("line 15") < 0 && ms[2].querySelector("[data-rmfold]"), "folded at 12 lines, with More");
     click(ms[2].querySelector("[data-rmfold]")); await settle(1);
-    has(log.querySelectorAll(".rmm")[2].textContent, "line 20", "More: the whole of it");
-    ok(log.querySelectorAll(".rmm")[3].classList.contains("ship"), "the ship's line small, its own");
-    has(log.querySelectorAll(".rmm")[4].textContent, "addressed to deck2, which does not exist", "a misrouted one marked");
-    ok(log.querySelectorAll(".rmm")[4].textContent.indexOf("misrouted::") < 0, "its line not drawn");
-    has(log.querySelectorAll(".rmm")[5].textContent, "cancelled", "a cancelled one marked");
+    has(rmMs()[2].textContent, "line 20", "More: the whole of it");
+    ok(rmMs()[3].classList.contains("ship"), "the ship's line small, its own");
+    has(rmMs()[4].textContent, "addressed to deck2, which does not exist", "a misrouted one marked");
+    ok(rmMs()[4].textContent.indexOf("misrouted::") < 0, "its line not drawn");
+    has(rmMs()[5].textContent, "cancelled", "a cancelled one marked");
     ok($("#dlg").classList.contains("th-open") && !rmRooms().find(function (x) { return x.id === "deck"; }).unread, "opened: read");
-    // the chats' shell one level down (rooms.md 20): two panes, the list kept
-    ok($("#dlg").classList.contains("chshell") && $("#rmpage").classList.contains("chlistp") && $("#rmroom").classList.contains("chth"),
-       "the rooms in the chats' panes: the list's, and the thread's for the room");
-    ok(!!$("#rmlist [data-rm=deck]") && $("#rmlist [data-rm=deck]").classList.contains("on"), "the list kept beside the room, its row marked");
-    ok(!!$("#rmroom .chhdr .chav") && $("#rmname").textContent === "Deck redesign", "the room's header: the thread's, its avatar and name");
+    // a thread of the chats' mount (6b): the list kept beside it, its row marked
+    ok($("#dlg").classList.contains("chats") && !!chatEl("el").closest(".chth") && rmOn() === "deck", "the room in the chats' thread pane");
+    ok(!!rmRowB("deck") && rmRowB("deck").classList.contains("on"), "the list kept beside the room, its row marked");
+    ok(/k-queue/.test(chatEl("av").className) && chatEl("av").textContent === "#" && chatEl("title").textContent === "Deck redesign", "the room's header: its avatar and name");
+    has(chatEl("stat").textContent, "project room", "and what it is");
+    ok(chatEl("model").hidden && !chatEl("to").hidden, "no model chip in a room; its To chip beside Send");
+    // rooms polish 4, 5: the box names whom it wakes, the chip has the model chip's caret where there is a choice
+    eq(chatEl("box").placeholder + "|" + chatEl("to").textContent, "Message No.1|To No.1 \u25be", "a project room: the box names Number One (the chip's short form, whole on a phone), the chip its caret");
+    click(chatEl("to")); await settle(1); click(chatEl("sheet").querySelector("[data-rmto=kim-x]")); await settle(1);
+    eq(chatEl("box").placeholder, "Message Kim", "another To: the box follows it");
+    rm.to.delete("deck"); chatDraw(rmThread("deck")); await settle(1);
+    // rooms polish 8: a sender gone from the list is named from the slug, never the slug
+    eq(rmWho("vance-q") + "|" + rmWho("obrien-x"), "Vance|Chief O'Brien", "a name, never a slug");
+    // Where a room's message goes (chat-rebuild.md 5.6, point 6): from each
+    // kind of room, the say's route, its thread and its words. Written on
+    // 0.431.3's page before stage 6 moved anything; the expectations are
+    // held unchanged through 6a and 6b - only rmPinSend's way of sending
+    // (today's box, chip and Send) may follow the page.
+    var rmPinSend = async function (room, to, text) {
+      await openRooms(room); await settle(1);
+      if (to) { click(chatEl("to")); await settle(1); click(chatEl("sheet").querySelector("[data-rmto=" + to + "]")); await settle(1); }
+      rmSendIt(text); await settle(4);
+    };
+    var rmPinSaid = function () {
+      return rmSays.map(function (s) {
+        if (s.start) return "start " + s.start;
+        var b = {}; Object.keys(s).sort().forEach(function (k) { if (k !== "who") b[k] = s[k]; });
+        return s.who + " " + JSON.stringify(b);
+      }).join(" ; ");
+    };
+    var rmPinTexts = ["Pin one: to Number One", "Pin two: to Kim by the chip", "Pin three: in his own room", "Pin four: in O'Brien's room"];
+    rmSays.length = 0;
+    await rmPinSend("deck", "", rmPinTexts[0]);
+    eq(rmPinSaid(), 'number-one {"message":"Pin one: to Number One","thread":"deck"}', "misaddressing pin: a project room to Number One, in that room");
+    rmSays.length = 0;
+    await rmPinSend("deck", "kim-x", rmPinTexts[1]);
+    eq(rmPinSaid(), 'start kim-x/start ; kim-x {"message":"Pin two: to Kim by the chip","thread":"deck"}',
+       "misaddressing pin: a project room to Kim by the chip: Kim (off duty, started first), in that room");
+    rm.to.delete("deck");
+    rmSays.length = 0;
+    await rmPinSend("main", "", rmPinTexts[2]);
+    eq(rmPinSaid(), 'number-one {"message":"Pin three: in his own room"}', "misaddressing pin: Number One's room: his say, no room named");
+    rmSays.length = 0;
+    await rmPinSend("obrien-x", "", rmPinTexts[3]);
+    eq(rmPinSaid(), 'obrien-x {"message":"Pin four: in O\'Brien\'s room"}', "misaddressing pin: an engineer's room: theirs, no room named");
+    rmSays.length = 0;
+    // a room that is gone (rmFind null: a stale link, a thread held from
+    // before) refuses in words, never throws, and leaves no bubble sending
+    var goneT = rmThread("gone-room"), goneN = rm.pend.length, goneErr = "";
+    hideToast();
+    try { await chatSend("Into nowhere", { t: goneT, aside: true }); } catch (e) { goneErr = e.message; }
+    await settle(1);
+    eq(goneErr, "", "a send into a gone room does not throw");
+    has($("#toast").textContent, "no room gone-room", "it is refused in words");
+    eq(rm.pend.length, goneN, "and leaves no bubble");
+    eq(rmSays.length, 0, "and nothing is said to anyone");
+    // the adapter's own, reached past the guard (the room gone between the
+    // bubble and the send): took and send in words, the bubble failed
+    var goneU = { role: "user", text: "Late", state: "sending" }, goneLand = [];
+    goneErr = "";
+    try {
+      CHAT_ADAPT.room.took(goneT, goneU, {});
+      await CHAT_ADAPT.room.send(goneT, goneU, { q: "Late", land: function (st1, why) { goneU.state = st1; goneLand.push(st1 + ": " + why); } });
+    } catch (e) { goneErr = e.message; }
+    eq(goneErr, "", "the adapter's took and send, given a gone room, do not throw");
+    eq(goneU.state, "failed", "the bubble is failed, not left sending");
+    has(goneLand.join(), "no room gone-room", "in words");
+    eq(rmSays.length, 0, "nothing said");
+    rm.pend = rm.pend.filter(function (p) { return p !== goneU; });
+    // their bubbles, never landed as rows here, taken off the room's pending
+    rm.pend = rm.pend.filter(function (p) { return rmPinTexts.indexOf(p.text) < 0; });
+    // the reader's Chat on a room's row (Mendez's 6b review: crewAuthor took
+    // crew_msg for a role, "Chat with Msg", and its tap a computer chat
+    // called "The Msg"): its room, in the chats; a crew_room's too; a room
+    // gone said in words, never a role's chat
+    var rmRoleChats = function () { return chats.list.filter(function (t) { return t.role && (t.role.kind === RM_MSG || t.role.kind === RM_ROOM); }).length; };
+    var rmRoleN = rmRoleChats();
+    closeOv(); select(rOrd); await settle(1);
+    ok(!$("#bCrewChat").hidden, "a room's message open in the reader has a Chat button");
+    eq($("#bCrewChat").title, "Chat in Deck redesign", "naming its room, not a role: " + $("#bCrewChat").title);
+    click($("#bCrewChat")); await settle(2);
+    eq(rmOn(), "deck", "its tap opens the message's room in the chats");
+    eq(rmRoleChats(), rmRoleN, "and starts no computer chat as a role");
+    closeOv(); select(rRoom); await settle(1);
+    eq($("#bCrewChat").title, "Chat in Deck redesign", "a room's own row: Chat in it");
+    click($("#bCrewChat")); await settle(2);
+    eq(rmOn(), "deck", "which opens it");
+    closeOv(); hideToast();
+    await crewChat({ kind: RM_MSG, title: "no1 → kim-x #nowhere-x: [No.1] hello" }); await settle(2);
+    has($("#toast").textContent, "no room nowhere-x", "a message whose room is gone says so in words");
+    eq(rmOn(), "", "and opens no room");
+    eq(rmRoleChats(), rmRoleN, "nor a role's chat");
+    closeOv(); closeEditor();
+    await openRooms("deck"); await settle(1);
     // the To chip and a send
-    eq($("#rmto").textContent, "To No.1", "the box goes to Number One in a project room");
-    click($("#rmto")); await settle(1);
-    var opts = [].map.call($("#rmtopick").querySelectorAll("[data-rmto]"), function (b) { return b.dataset.rmto; });
-    eq(opts.slice(0, 2).join(","), "no1,obrien-x", "To: the default, then who spoke in the room");
-    click($("#rmtopick").querySelector("[data-rmto=obrien-x]")); await settle(1);
-    eq($("#rmto").textContent, "To O'Brien", "picked");
+    eq(chatEl("to").textContent, "To No.1 \u25be", "the box goes to Number One in a project room");
+    click(chatEl("to")); await settle(1);
+    var opts = [].map.call(chatEl("sheet").querySelectorAll("[data-rmto]"), function (b) { return b.dataset.rmto; });
+    eq(opts.slice(0, 2).join(","), "no1,obrien-x", "To: the default, then who spoke in the room (6b: in the thread's sheet)");
+    click(chatEl("sheet").querySelector("[data-rmto=obrien-x]")); await settle(1);
+    eq(chatEl("to").textContent, "To O'Brien \u25be", "picked");
+    ok(chatEl("scrim").hidden, "and the sheet away");
     rmSayAns = "hold";
-    $("#rmbox").value = "Check the table too";
-    click($("#rmsend")); await settle(1);
-    var pend = log.querySelectorAll(".rmm");
+    rmSendIt("Check the table too"); await settle(1);
+    var pend = rmMs();
     has(pend[pend.length - 1].textContent, "sending", "the bubble at once, sending");
     has(pend[pend.length - 1].innerHTML, "&rarr; Chief O'Brien", "addressed");
     eq(rmSays[0] && rmSays[0].who + "|" + rmSays[0].thread + "|" + rmSays[0].message, "obrien-x|deck|Check the table too",
        "the say route of the one picked, with the room; the words alone (no header)");
     rmSayEnd({ ok: true, queued: true, seat: { position: 2, holder: "kim-x" } }); await settle(3);
-    pend = log.querySelectorAll(".rmm");
+    pend = rmMs();
     has(pend[pend.length - 1].textContent, "waiting for the seat", "queued: waiting for the seat");
     // its row lands: the bubble is the row
     await put("crew_msg", "captain → obrien-x #deck: Check the table too", "to:: obrien-x\nCheck the table too", 0);
     await rmPoll(); await settle(2);
     eq(rm.pend.length, 0, "the send is its row once it lands");
-    eq([].filter.call(log.querySelectorAll(".rmm"), function (m) { return m.textContent.indexOf("Check the table too") >= 0; }).length, 1, "one bubble");
+    eq([].filter.call(rmMs(), function (m) { return m.textContent.indexOf("Check the table too") >= 0; }).length, 1, "one bubble");
     // a failure, Retry
     rm.to.delete("deck");
     rmSayAns = [{ error: "the journal does not answer" }, 500];
-    $("#rmbox").value = "Will this fail";
-    click($("#rmsend")); await settle(3);
-    pend = log.querySelectorAll(".rmm");
+    rmSendIt("Will this fail"); await settle(3);
+    pend = rmMs();
     has(pend[pend.length - 1].textContent, "not sent", "a failure on the bubble");
     ok(!!pend[pend.length - 1].querySelector("[data-rmresend]"), "with Retry");
-    eq($("#rmbox").value, "Will this fail", "the words given back");
+    eq(chatEl("box").value, "Will this fail", "the words given back");
     rmSayAns = null;
     click(pend[pend.length - 1].querySelector("[data-rmresend]")); await settle(3);
     eq(rmSays[rmSays.length - 1].who + "|" + (rmSays[rmSays.length - 1].thread || ""), "number-one|deck", "Retry: to Number One, in the room");
-    has(log.querySelectorAll(".rmm")[log.querySelectorAll(".rmm").length - 1].textContent, "delivered", "delivered");
-    eq($("#rmbox").value, "", "and the box emptied of it");
+    has(rmMs()[rmMs().length - 1].textContent, "delivered", "delivered");
+    eq(chatEl("box").value, "", "and the box emptied of it");
     // main rooms: at:: is the time, src:: links his conversation
-    rmShow("main"); await settle(2);
-    eq($("#rmto").textContent, "To No.1", "Number One's room: to him");
+    await openRooms("main"); await settle(2);
+    eq(chatEl("to").textContent, "To No.1", "Number One's room: to him (one choice: no caret)");
+    // rooms polish 2: a crew room says it is a room, in words, in its header and its row
+    eq(chatEl("title").textContent + "|" + chatEl("box").placeholder, "Number One's room|Message No.1", "his room: its header says so; the box whom it wakes");
+    ok(chatEl("stat").textContent.indexOf("Number One's room") < 0, "the status line does not say it twice");
+    has(rmRowB("obrien-x", "details[data-rmcrew]").textContent, "Chief O'Brien's room", "an engineer's room's row: their room, in words");
+    hideToast(); click(chatEl("to")); await settle(1);
+    ok(chatEl("scrim").hidden && /goes to Number One/.test($("#toast").textContent), "a crew room's To: whom it goes to, said, no choices");
     // the seeded row by its text, not "the first bubble"
-    var mm = [].filter.call($("#rmlog").querySelectorAll(".rmm"), function (m) { return m.textContent.indexOf("Status?") >= 0; })[0];
+    var mm = [].filter.call(rmMs(), function (m) { return m.textContent.indexOf("Status?") >= 0; })[0];
     ok(mm.textContent.indexOf("at::") < 0 && mm.textContent.indexOf("src::") < 0, "a migrated row's lines not drawn");
     var mAt = new Date(Date.UTC(2026, 9, 1, 8, 9, 10));
     has(mm.textContent, String(mAt.getHours()).padStart(2, "0") + ":" + String(mAt.getMinutes()).padStart(2, "0"), "its own time (at::), not the migration's");
     ok(!!mm.querySelector("[data-rmconv]"), "a link to its place in Number One's conversation");
-    rmShow("obrien-x"); await settle(1);
-    eq($("#rmto").textContent, "To O'Brien", "an engineer's room: to them");
+    await openRooms("obrien-x"); await settle(1);
+    eq(chatEl("to").textContent, "To O'Brien", "an engineer's room: to them");
     rmSays.length = 0;
-    $("#rmbox").value = "Just us";
-    click($("#rmsend")); await settle(3);
+    rmSendIt("Just us"); await settle(3);
     eq(rmSays[0] && rmSays[0].who + "|" + ("thread" in rmSays[0]), "obrien-x|false", "1:1: their say, no room");
     // a DM between engineers (rooms.md 16): filed in the addressee's room, shown in both
     await put("crew_msg", "obrien-x → kim-x #kim-x: Can you rerun the suite?", "to:: kim-x\nCan you rerun the suite?", 0);
     await put("crew_msg", "kim-x → obrien-x #deck: In the project room", "to:: obrien-x\nIn the project room", 1);
     await rmPoll(); await settle(2);
-    has($("#rmlog").textContent, "Can you rerun the suite?", "a DM to Kim is in O'Brien's room too");
-    rmShow("kim-x"); await settle(1);
-    has($("#rmlog").textContent, "Can you rerun the suite?", "and in Kim's own");
-    ok($("#rmlog").textContent.indexOf("In the project room") < 0, "a project room's rows stay in it");
-    // the room's ‹: on a phone back to the list; on a desk, the list beside
-    // it, a level up to the chats (opened from the journal: closed)
+    has(chatEl("log").textContent, "Can you rerun the suite?", "a DM to Kim is in O'Brien's room too");
+    await openRooms("kim-x"); await settle(1);
+    has(chatEl("log").textContent, "Can you rerun the suite?", "and in Kim's own");
+    ok(chatEl("log").textContent.indexOf("In the project room") < 0, "a project room's rows stay in it");
+    // the room's ‹ (6b: the thread's): back to the list, the chats still up
+    // (a desk's list is beside it: its ‹ is CSS's to hide, 5c)
     var rmWasMob = TEST.mobile;
     TEST.mobile = true; TEST.desk = false;
-    rmShow("deck"); await settle(1);
-    ok(/Back to the rooms/.test($("#rmroomback").getAttribute("aria-label")), "a phone's ‹ in a room: back to the rooms");
-    click($("#rmroomback")); await settle(1);
-    ok(!rm.open && !!$("#rmpage") && $("#ov").classList.contains("on"), "and it is the list");
-    TEST.mobile = false; TEST.desk = true;
-    rmShow("deck"); await settle(1);
-    ok(/Up to the chats/.test($("#rmroomback").getAttribute("aria-label")), "a desk's ‹ in a room: up to the chats");
-    var rmFromWas = rm.from; rm.from = "list";
-    click($("#rmroomback")); await settle(2);
-    ok($("#dlg").classList.contains("chats") && !!$("#chrows") && !$("#rmpage") && !rm.open, "and it is the chats list, the directory above");
-    TEST.desk = false; TEST.mobile = rmWasMob; rm.from = rmFromWas;
-    closeOv(); await settle(1);
+    await openRooms("deck"); await settle(1);
+    click(chatEl("back")); await settle(2);
+    ok(!rmOn() && !!$("#chrows") && $("#ov").classList.contains("on") && !$("#dlg").classList.contains("th-open"), "a phone's ‹ in a room: the list");
+    TEST.mobile = rmWasMob;
     await openRooms("kim-x"); await settle(2);
     // Escape: the room to the list, the list out
-    ok(rmEscape() && !rm.open && !$("#dlg").classList.contains("th-open") && !!$("#rmroom .chnone"), "Escape: the room to the list");
-    // New room: at once, opening, then the room; its opening message to Number One
-    click($("#rmplus")); await settle(1);
-    ok(!$("#rmnew").hidden && $("#rmnewhead") && $("#rmnewseed"), "+ : a name and an opening message");
-    $("#rmnewhead").value = "Motion graphics"; $("#rmnewseed").value = "Start with the lift.";
+    ok(chatEscape() && !rmOn() && !$("#dlg").classList.contains("th-open"), "Escape: the room to the list");
+    ok(!chatEscape(), "and from the list it is the page's (out)");
+    // New room (6b, decision 3): +'s Room…, the heading asked; at once,
+    // opening, then the room; the first message typed into its box, to Number One
+    click($("#chnew")); await settle(1);
+    ok(!$("#chnewsc").hidden && !!$("#chnewsc [data-new=room]"), "+ : New room among the choices");
+    click($("#chnewsc [data-new=room]")); await settle(1);
+    ok(!!$("#lcIn"), "it asks for the heading alone");
+    // rooms polish 3: asked in the chats' own sheet, the list kept under it (never the journal)
+    ok($("#dlg").classList.contains("chats") && !!$("#chnewsc #lcIn") && !$("#chnewsc").hidden, "asked in the chats' sheet, the chats under it");
+    ok(chatEscape() && $("#chnewsc").hidden && !$("#lcIn") && $("#dlg").classList.contains("chats"), "Escape: no room, the chats");
+    click($("#chnew")); await settle(1);
+    eq($("#chnewsc").querySelectorAll(".chopt").length, 3, "+ again: its three choices back");
+    click($("#chnewsc [data-new=room]")); await settle(1);
+    $("#lcIn").value = "Motion graphics";
     rmSays.length = 0;
-    click($("[data-rmnewgo]"));
-    await settle(0);
-    eq(rm.open, "motion-graphics", "the room shown at once");
-    has($("#rmstat").textContent, "opening", "opening…");
+    click($("#lcOk")); await settle(0);
+    eq(rmOn(), "motion-graphics", "the room shown");
     await settle(4);
     eq(JSON.stringify(rmOps[rmOps.length - 1]), '{"op":"new","id":"motion-graphics","name":"Motion graphics"}', "the thread route's new");
+    // the room's row, as engineer.py's thread route writes it (the stand-in here does not)
+    await put("crew_room", "Motion graphics", "id:: motion-graphics\nby:: captain", 0);
+    await rmPoll(); await settle(2);
+    rmSendIt("Start with the lift."); await settle(4);
     eq(rmSays[0] && rmSays[0].who + "|" + rmSays[0].thread + "|" + rmSays[0].message, "number-one|motion-graphics|Start with the lift.",
-       "the opening message to Number One in it");
-    // Rename, Close, Reopen: the ⋯ and the route
-    rmShow("deck"); await settle(1);
-    click($("#rmmore")); await settle(1);
-    $("#rmren").value = "The bridge";
-    click($("[data-rmren]")); await settle(3);
+       "the first message, typed in it, to Number One in it");
+    // made: "opening…" at once, before the route answers
+    rmOpFail = "hold";
+    var rmHeld = rmNew("Held room"); await settle(2);
+    eq(rmOn() + "|" + chatEl("stat").textContent, "held-room|opening…", "a new room: shown at once, opening…");
+    rmOpFail = ""; rmOpEnd(); await rmHeld; await settle(2);
+    // Rename, Close, Reopen: the ⋯ (6b: the thread's sheet, kind.more) and the route
+    await openRooms("deck"); await settle(1);
+    await rmMore();
+    eq([].map.call(chatEl("sheet").querySelectorAll("[data-act]"), function (b) { return b.dataset.act; }).join(","), "rename,close,arch",
+       "a project room's ⋯: Rename…, Close the room, Archive");
+    click(rmAct("rename")); await settle(1);
+    eq($("#lcIn").value, "Deck redesign", "Rename asks, the heading filled in");
+    ok(rmOn() === "deck" && !!chatEl("sheet").querySelector("#lcIn"), "in the room's own sheet, the room under it (rooms polish 3)");
+    $("#lcIn").value = "The bridge";
+    click($("#lcOk")); await settle(3);
     eq(JSON.stringify(rmOps[rmOps.length - 1]), '{"op":"rename","id":"deck","name":"The bridge"}', "Rename");
-    eq($("#rmname").textContent, "The bridge", "the name at once");
-    click($("#rmmore")); await settle(1);
-    click($("[data-rmclose]")); await settle(3);
+    eq(rmOn() + "|" + chatEl("title").textContent, "deck|The bridge", "the room again, its new name");
+    await rmMore();
+    click(rmAct("close")); await settle(3);
     eq(JSON.stringify(rmOps[rmOps.length - 1]), '{"op":"close","id":"deck"}', "Close");
-    ok(!rm.open && $("#rmlist").querySelector("details[data-rmclosed] [data-rm=deck]"), "back to the list, the room under Closed");
-    await rmCloseSaid("the bridge", true); await settle(2);
+    ok(!rmOn() && !!rmRowB("deck", "details[data-rmclosed]"), "back to the list, the room under Closed");
+    await VCMDS.find(function (c) { return c.say === "reopen the {*} room"; }).fn({ n: null, text: "the bridge", parts: [] }); await settle(2);
     eq(JSON.stringify(rmOps[rmOps.length - 1]), '{"op":"new","id":"deck"}', "Reopen is new on a closed id");
+    // the acts in the tap's frame, and a refusal undone with its words (5.6, point 2)
+    await openRooms("deck"); await settle(1);
+    rmOpFail = "the seat refused it";
+    rmRename("deck", "Wrong name");
+    eq(chatEl("title").textContent, "Wrong name", "Rename: the new name in the tap's frame");
+    await settle(3);
+    eq(chatEl("title").textContent, "The bridge", "a refused Rename: the name put back");
+    has(($("#toast") || { textContent: "" }).textContent, "not renamed: ", "and said");
+    await rmMore();
+    click(rmAct("close"));
+    ok(!rmOn() && !!rmRowB("deck", "details[data-rmclosed]"), "Close: under Closed in the tap's frame");
+    await settle(3);
+    ok(!rmRowB("deck", "details[data-rmclosed]") && !!rmRowB("deck"), "a refused Close: back on the list");
+    has(($("#toast") || { textContent: "" }).textContent, "not closed: ", "and said");
+    rmOpFail = "";
+    rmRename("obrien-x", "Elsewhere"); await settle(1);
+    has(($("#toast") || { textContent: "" }).textContent, "only a project room is renamed", "a crew room is never renamed");
+    rmClose("main", false); await settle(1);
+    has(($("#toast") || { textContent: "" }).textContent, "a crew member's own room is never closed", "nor closed");
     // Archive (rooms.md 17): off the list at once, under Archived, kept in the journal
     var rmArchRow = function () { return DB.filter(function (r) { return r.kind === "settings" && r.title === "rooms" && !r.deleted; })[0]; };
     var rmArchIds = function () { var r = rmArchRow(); return r ? JSON.parse(r.content).archived.join(",") : ""; };
-    rmShow(""); await settle(1);
+    chatsList(); await settle(1);
     var rmFetches = TEST.fetches.length;
-    click($("#rmlist [data-rmarch=obrien-x]"));
-    ok([].every.call($("#rmlist").querySelectorAll("[data-rm=obrien-x]"), function (b) { return !!b.closest("details[data-rmarchd]"); }),
+    // a row's Archive (6b, decision 4: the swipe's, as every chat row's; no long press)
+    click($('#chrows [data-arch="room-obrien-x"]'));
+    ok([].every.call($("#chrows").querySelectorAll('[data-id="room-obrien-x"]'), function (b) { return !!b.closest("details[data-rmarchd]"); }),
        "Archive: the row leaves the list at once");
-    ok(!!$("#rmlist details[data-rmarchd]"), "an Archived fold");
+    ok(!!$("#chrows details[data-rmarchd]"), "an Archived fold");
     await settle(4);
     eq(rmArchIds(), "obrien-x", "the mark in the journal: a settings entry titled rooms");
-    has($("#rmlist details[data-rmarchd] summary").textContent, "Archived (1)", "the fold's count");
-    ok(!!$("#rmlist details[data-rmarchd] [data-rmunarch=obrien-x]"), "its row with Restore");
+    has($("#chrows details[data-rmarchd] summary").textContent, "Archived (1)", "the fold's count");
+    ok(!!$('#chrows details[data-rmarchd] [data-back="room-obrien-x"]'), "its row with Restore");
     ok(TEST.fetches.slice(rmFetches).every(function (f) { return f.indexOf("/engineer") < 0; }), "no route of the crew's: Archive is the captain's view");
     // a project room from its ⋯, and a closed one stays closed under Archived
-    rmShow("deck"); await settle(1);
-    click($("#rmmore")); await settle(1);
-    click($("[data-rmarchone]"));
-    ok(!rm.open && !$("#dlg").classList.contains("th-open"), "the room's ⋯ Archive: back to the list");
+    await openRooms("deck"); await settle(1);
+    await rmMore();
+    click(rmAct("arch"));
+    ok(!rmOn() && !$("#dlg").classList.contains("th-open"), "the room's ⋯ Archive: back to the list");
     await settle(4);
     eq(rmArchIds(), "obrien-x,deck", "both in the entry");
     // a crew room's ⋯: Archive alone (Unarchive once archived)
-    rmShow("obrien-x"); await settle(1);
-    has($("#rmstat").textContent, "archived", "the room says it is archived");
-    click($("#rmmore")); await settle(1);
-    ok(!$("#rmren") && !$("[data-rmclose]") && $("[data-rmarchone]").textContent === "Unarchive", "a crew room's ⋯: Unarchive alone");
-    rmEscape(); rmShow(""); await settle(1);
+    await openRooms("obrien-x"); await settle(1);
+    has(chatEl("stat").textContent, "archived", "the room says it is archived");
+    await rmMore();
+    eq([].map.call(chatEl("sheet").querySelectorAll("[data-act]"), function (b) { return b.dataset.act; }).join(","), "unarch",
+       "a crew room's ⋯: Restore alone");
+    chatEscape(); chatEscape(); await settle(1);
     // a new message into an archived room: still archived, its dot on the row and the fold
     await put("crew_msg", "obrien-x → #obrien-x: While you were away", "room:: obrien-x\nWhile you were away", 1);
     await rmPoll(); await settle(2);
-    ok(!!$("#rmlist details[data-rmarchd] [data-rm=obrien-x]"), "a message into an archived room keeps it archived");
-    ok(!!$("#rmlist details[data-rmarchd] summary [aria-label=unread]"), "the fold's summary has the dot");
-    ok(!!$("#rmlist details[data-rmarchd] [data-rm=obrien-x] [aria-label=unread]"), "and its row");
+    ok(!!rmRowB("obrien-x", "details[data-rmarchd]"), "a message into an archived room keeps it archived");
+    ok(!!$("#chrows details[data-rmarchd] summary [aria-label=unread]"), "the fold's summary has the dot");
+    ok(!!rmRowB("obrien-x", "details[data-rmarchd]").querySelector("[aria-label=unread]"), "and its row");
     ok(rmRooms().find(function (x) { return x.id === "obrien-x"; }).unread && rmUnreadCount() === rmRooms().filter(function (x) {
       return x.unread && !x.closed && !x.archived; }).length, "the Chats row's count leaves the archived out");
-    // a long press on a row: its Archive shown
-    var rowB = $("#rmlist [data-rm=main]");
-    $("#rmpage").oncontextmenu({ target: rowB, preventDefault: function () {} }); await settle(1);
-    ok(!!$("#rmlist .rmheld [data-rmarch=main]"), "a long press (a right click): the row's Archive shown");
-    ok(rmEscape() && !rm.held && !!$("#rmlist"), "Escape lets it go first");
     // Restore: back on the list at once, then out of the entry
-    click($("#rmlist [data-rmunarch=obrien-x]"));
-    ok(!$("#rmlist details[data-rmarchd] [data-rm=obrien-x]"), "Restore: the row back at once");
+    click($('#chrows [data-back="room-obrien-x"]'));
+    ok(!rmRowB("obrien-x", "details[data-rmarchd]"), "Restore: the row back at once");
     await settle(4);
     eq(rmArchIds(), "deck", "out of the entry");
     // a failed save: back where it was, and a toast
     var rmFetchOk = fetch;
     fetch = function (url, o) { if (String(url).indexOf("/entries") >= 0 && o && (o.method === "PUT" || o.method === "POST")) return rmJson({ error: "the journal refused it" }, 500); return rmFetchOk.apply(this, arguments); };
-    click($("#rmlist [data-rmarch=main]"));
-    ok(!!$("#rmlist details[data-rmarchd] [data-rm=main]"), "archived at once, before the save");
+    click($('#chrows [data-arch="room-main"]'));
+    ok(!!rmRowB("main", "details[data-rmarchd]"), "archived at once, before the save");
     await settle(4);
-    ok(!$("#rmlist details[data-rmarchd] [data-rm=main]"), "the save failed: back on the list");
+    ok(!rmRowB("main", "details[data-rmarchd]"), "the save failed: back on the list");
     has(($("#toast") || { textContent: "" }).textContent, "not archived", "and said");
     fetch = rmFetchOk;
     // another device's Archive: read back from the journal on the next open
@@ -18131,7 +24157,7 @@ var sayQ = say;
     rm.archSeen = null; closeOv(); await settle(1);
     await openRooms(); await settle(4);
     ok($("#ov").classList.contains("on"), "opened again after a close: on screen (closeOv leaves the markup)");
-    ok(!!$("#rmlist details[data-rmarchd] [data-rm=kim-x]"), "the mark read back from the journal (another device's)");
+    ok(!!rmRowB("kim-x", "details[data-rmarchd]"), "the mark read back from the journal (another device's)");
     // the voice orders
     [["archive the bridge room", "archive the {*} room"], ["restore the bridge room", "restore the {*} room"],
      ["unarchive the bridge room", "restore the {*} room"], ["archived rooms", "archived rooms"]].forEach(function (c) {
@@ -18147,7 +24173,7 @@ var sayQ = say;
     rm.archOpen = false; closeOv(); await settle(1);
     va = vMatch(vWords("archived rooms"), 0);
     await va.cmd.fn(va.arg); await settle(3);
-    ok(!!$("#rmlist details[data-rmarchd][open]"), "\"archived rooms\": the list with the fold open");
+    ok(!!$("#chrows details[data-rmarchd][open]"), "\"archived rooms\": the list with the fold open");
     var rmRest = rmArchRow(); await api("/entries/" + rmRest.id, { method: "PUT", body: { content: JSON.stringify({ v: 1, archived: [] }) } });
     rm.archSeen = null; rm.archRead = false; await rmPoll(); await settle(2);
     // the voice orders
@@ -18163,6 +24189,28 @@ var sayQ = say;
     ok(!ready || ready.cmd.say !== "open the {*} room", "\"go to the ready room\" is no room order: the deck's");
     var tm = vMatch(vWords("tell me the time"), 0);
     ok(tm && tm.cmd.say !== "tell {*}", "\"tell me the time\" stays the clock");
+    // the room rows' refusals, their words (5.6, point 2): each row run as a
+    // name it has no room for (its `when` would keep the phrase from it)
+    var rmRow = function (say) { return VCMDS.find(function (c) { return c.say === say; }); };
+    var rmRefused = [];
+    var rmRefuse = async function (say, arg, words) {
+      hideToast();
+      await rmRow(say).fn(Object.assign({ n: null, text: "", parts: [] }, arg)); await settle(1);
+      var got = ($("#toast") || { textContent: "" }).textContent;
+      if (got.indexOf(words) < 0) rmRefused.push(say + ": " + JSON.stringify(got) + ", not " + JSON.stringify(words));
+    };
+    await rmRefuse("open the {*} room", { text: "zork" }, "no room called zork");
+    await rmRefuse("in the {*} room tell {*}", { parts: ["zork", "hi"] }, "no room called zork");
+    await rmRefuse("in the {*} room {*}", { parts: ["zork", "hi"] }, "no room called zork");
+    await rmRefuse("archive the {*} room", { text: "zork" }, "no room called zork");
+    await rmRefuse("restore the {*} room", { text: "zork" }, "no room called zork");
+    await rmRefuse("close the {*} room", { text: "zork" }, "no room called zork");
+    await rmRefuse("reopen the {*} room", { text: "zork" }, "no room called zork");
+    await rmRefuse("rename the {*} room to {*}", { parts: ["zork", "elsewhere"] }, "only a project room is renamed");
+    await rmRefuse("in the {*} room {*}", { parts: ["the bridge", " "] }, "say what to tell them");
+    await rmRefuse("tell {*}", { text: "o'brien ," }, "say what to tell Chief O'Brien");
+    await rmRefuse("tell {*}", { text: "zork" }, "no engineer called zork");
+    eq(rmRefused.join("; "), "", "each room order's refusal in its words");
     rmSays.length = 0;
     var vh = vMatch(vWords("in the bridge room, tell o'brien check the chairs"), 0);
     await vh.cmd.fn(vh.arg); await settle(3);
@@ -18171,7 +24219,119 @@ var sayQ = say;
     vh = vMatch(vWords("tell kim run the tests"), 0);
     await vh.cmd.fn(vh.arg); await settle(3);
     eq(rmSays.map(function (x) { return x.start || x.who + ":" + x.message; }).join(","), "kim-x/start,kim-x:run the tests", "tell: one off duty started, then told 1:1");
-    eq(rm.open, "kim-x", "in their room");
+    eq(rmOn(), "kim-x", "in their room");
+    // "in X's conversation ›" (5.6, point 2): Number One's, an earlier one of
+    // his by a migrated copy's src::, an engineer's; none for someone with none
+    var rmNo1T = engThread(NO1), rmPastWas = engPast, rmPastSaid = [];
+    rmNo1T.eng.st = { status: "idle", session: "s-now", past: [{ session: "s-old", name: "the old one" }] };
+    engPast = function (sid) { rmPastSaid.push(sid); };
+    await openRooms("main"); await settle(2);
+    var rmConvB = [].filter.call(rmMs(), function (m) { return m.textContent.indexOf("Status?") >= 0; })[0].querySelector("[data-rmconv]");
+    click(rmConvB); await settle(2);
+    eq((chatShown() || {}).id + "|" + rmPastSaid.join(), "eng-" + NO1 + "|s-old", "its link: Number One's thread, the earlier conversation it was typed in");
+    engPast = rmPastWas;
+    await openRooms("deck"); await settle(2);
+    var rmRepM = [].filter.call(rmMs(), function (m) { return m.textContent.indexOf("Report: done") >= 0; })[0];
+    ok(!rmRepM.querySelector(".rmto"), "a report filed in a room by its room:: line: its row there, no arrow");
+    click(rmRepM.querySelector("[data-rmconv]")); await settle(2);
+    eq((chatShown() || {}).id, "eng-obrien-x", "an engineer's row: their thread");
+    await put("crew_msg", "ghost-z → #old: From nobody aboard", "room:: old\nFrom nobody aboard", 1);
+    await openRooms("old"); await settle(3);
+    var rmGhost = [].filter.call(rmMs(), function (m) { return m.textContent.indexOf("From nobody aboard") >= 0; })[0];
+    ok(!!rmGhost && !rmGhost.querySelector("[data-rmconv]"), "a row from someone with no conversation: no link");
+    // the doors into a room (5.6, point 2), each to the room it opens today
+    // (6b: the Rooms pill gone, the list's section is the way in; a room's
+    // url is the chats', chats/room-<id>)
+    closeOv(); await settle(1);
+    chatsList(); await settle(2);
+    ok(!!$("#chrows [data-rmsec]") && !$("#dlg [data-rooms]"), "door: the Chats list's Rooms section, the pill gone");
+    closeOv(); await settle(1);
+    ROUTES.rooms.open([]); await settle(2);
+    ok(rmShown() && !rmOn() && !!$("#chrows [data-rmsec]") && pageOf(stateRel()) === "chats", "door: a cold /ui/rooms, the list at its Rooms");
+    closeOv(); await settle(1);
+    ROUTES.rooms.open(["deck"]); await settle(2);
+    eq(rmOn() + "|" + stateRel(), "deck|chats/room-deck", "door: a cold /ui/rooms/deck, that room");
+    closeOv(); await settle(1);
+    var rmCodWas = Object.assign({}, cod);
+    Object.assign(cod, { talk: false, back: "room-deck", oq: null });
+    codBack(); await settle(2);
+    eq(rmOn(), "deck", "door: a code reference's back, the room again");
+    Object.assign(cod, rmCodWas);
+    closeOv(); await settle(1);
+    fdoorOrderOpen({ room: "deck" }); await settle(2);
+    eq(rmOn() + "|" + fdoorRoom(), "deck|deck", "door: the front door's open the room, and the project room on screen is its room");
+    await openRooms("main"); await settle(1);
+    eq(fdoorRoom(), "", "a crew room on screen is no project room of the front door's");
+    closeOv(); await settle(1);
+    var rmPal = paletteRows().find(function (r) { return /^view · rooms/.test(r.label); });
+    rmPal.run(); await settle(2);
+    ok(rmShown() && !rmOn() && !!$("#chrows [data-rmsec]"), "door: the palette's view · rooms, the list");
+    closeOv(); await settle(1);
+    var rmVo = vMatch(vWords("open the bridge room"), 0);
+    await rmVo.cmd.fn(rmVo.arg); await settle(2);
+    eq(rmOn(), "deck", "door: the voice, that room");
+    closeOv(); await settle(1);
+    chatsOpen(chatComputer().id); await settle(1);
+    $("#dlg").classList.add("solo");
+    CHAT_MORE.rooms.do(chatComputer()); await settle(2);
+    ok($("#dlg").classList.contains("solo") && !$("#dlg").classList.contains("th-open") && !!$("#chrows [data-rmsec]"),
+       "door: the deck's talk sheet's ⋯ Rooms, solo: the list one pane, at its Rooms");
+    click(rmRowB("deck")); await settle(2);
+    ok($("#dlg").classList.contains("solo") && rmOn() === "deck", "and a room from it, one pane");
+    // in the talk sheet over a busy thread (Number One, on 6b's solo picture:
+    // Send red, its tap the global `chat`'s): the misaddressing pin's four
+    // sends go into the room on screen, Send says Send, and Retry goes there too
+    closeOv(); await settle(1);
+    var rmBusyT = chatComputer();
+    chatsOpen(rmBusyT.id); await settle(1);
+    $("#dlg").classList.add("solo");
+    rmBusyT.busy = true; chatDraw(rmBusyT); await settle(1);
+    CHAT_MORE.rooms.do(rmBusyT); await settle(2);
+    var rmSoloSaid = [];
+    var rmSoloPin = async function (room, to, text, want, why) {
+      rmSays.length = 0;
+      await rmPinSend(room, to, text);
+      eq(rmPinSaid(), want, "in the talk sheet: " + why);
+      ok($("#dlg").classList.contains("solo") && rmOn() === room && chat === rmThread(room), "still the solo frame, the room its `chat`");
+      ok(!/\b(stop|stopping)\b/.test(chatEl("send").className), "Send is Send, never the busy thread's Stop (" + chatEl("send").className + ")");
+    };
+    await rmSoloPin("deck", "", rmPinTexts[0], 'number-one {"message":"Pin one: to Number One","thread":"deck"}', "a project room to Number One, in that room");
+    await rmSoloPin("deck", "kim-x", rmPinTexts[1], 'start kim-x/start ; kim-x {"message":"Pin two: to Kim by the chip","thread":"deck"}',
+                    "a project room to Kim by the chip, in that room");
+    rm.to.delete("deck");
+    await rmSoloPin("main", "", rmPinTexts[2], 'number-one {"message":"Pin three: in his own room"}', "Number One's room: his say, no room named");
+    await rmSoloPin("obrien-x", "", rmPinTexts[3], 'obrien-x {"message":"Pin four: in O\'Brien\'s room"}', "an engineer's room: theirs, no room named");
+    await openRooms("deck"); await settle(1);
+    rmSayAns = [{ error: "the journal does not answer" }, 500];
+    rmSendIt("Solo retry"); await settle(3);
+    rmSayAns = null; rmSays.length = 0;
+    click(rmMs()[rmMs().length - 1].querySelector("[data-rmresend]")); await settle(3);
+    eq(rmPinSaid(), 'number-one {"message":"Solo retry","thread":"deck"}', "in the talk sheet: Retry into the room on screen");
+    ok(rmBusyT.msgs.every(function (m) { return rmPinTexts.indexOf(m.text) < 0 && m.text !== "Solo retry"; }), "and nothing into the busy thread");
+    rmBusyT.busy = false;
+    rm.pend = rm.pend.filter(function (p) { return rmPinTexts.indexOf(p.text) < 0 && p.text !== "Solo retry"; });
+    closeOv(); await settle(1);
+    // a link to a room that is gone: the thread pane's empty state, no toast over the list
+    hideToast();
+    chatsRoute(["room-nowhere"]); await settle(2);
+    ok($("#dlg").classList.contains("th-gone") && !rmOn(), "a gone room's link: the pane's \"not here\"");
+    closeOv(); await settle(1);
+    // decision 1's condition (Number One, on 5.6): a crew room's news stays in
+    // view - 6b: in the Rooms section (the heading's count, the Crew rooms
+    // fold's dot: the fold, Number One's alternative, cost less than a mark
+    // on each Crew row); the Chats header's count leaves it out
+    var rmBadge = function () { chatBadge(); return ($("#bChat") || { getAttribute: function () { return ""; } }).getAttribute("aria-label"); };
+    await openRooms("obrien-x"); await settle(2);
+    closeOv(); await settle(1);
+    var rmB0 = rmBadge(), rmU0 = rmUnreadCount();
+    await put("crew_msg", "obrien-x → #obrien-x: News in his room", "room:: obrien-x\nNews in his room", 1);
+    await rmPoll(); await settle(2);
+    eq(rmUnreadCount(), rmU0 + 1, "a crew room's unseen message is counted");
+    chatsList(); await settle(2);
+    has($("#chrows [data-rmsec]").textContent, (rmU0 + 1) + " new", "in the Rooms section's heading");
+    ok(!!$("#chrows details[data-rmcrew] summary [aria-label=unread]") && !!rmRowB("obrien-x", "details[data-rmcrew]").querySelector("[aria-label=unread]"),
+       "on the Crew rooms fold, and its row");
+    eq(rmBadge(), rmB0, "and the Chats header's count is as it was");
     // the doors: the chats' row, the palette
     closeOv(); await settle(1);
     ok(!rm.timer, "closed: the poll stops");
@@ -18315,6 +24475,877 @@ var sayQ = say;
     localStorage.removeItem(SOC_MASTO); localStorage.removeItem(SOC_ON);
   })();
 
+
+  /* ---------- the planner (docs/design/planner.md, slice 1) ---------- */
+  // rule:planner (ui-rules.md, "The planner")
+  console.log("-- [planner] which entries are blocks, packing, the zooms, the route --");
+  await (async function () {
+    closeOv(); closeEditor(); await settle(2);
+    localStorage.removeItem(PLAN_KINDS_KEY);
+    var td = calToday();
+    // a block's days in local time, stored in UTC as every stamp is
+    var from = function (k) { return fmtUtc(calDate(k)); };
+    var to = function (k) { return fmtUtc(new Date(calDate(k).getTime() + 86399e3)); };
+    var blk = function (title, a, b, kind) {
+      return plant({ kind: kind || "personal_log", title: title, content: title,
+                     start_date: from(a), end_date: to(b) });
+    };
+    var pA = await blk("zplan alpha course", calShiftDays(td, 3), calShiftDays(td, 20));
+    var pB = await blk("zplan beta trip", calShiftDays(td, 8), calShiftDays(td, 12));   // overlaps alpha
+    var pC = await blk("zplan gamma later", calShiftDays(td, 40), calShiftDays(td, 44)); // clear of both
+    var pNow = await blk("zplan delta under way", calShiftDays(td, -2), calShiftDays(td, 6));
+    var pPast = await blk("zplan epsilon ended", calShiftDays(td, -12), calShiftDays(td, -6));
+    var pShort = await plant({ title: "zplan short span", content: "x",
+      start_date: fmtUtc(new Date(calDate(calShiftDays(td, 5)).getTime() + 9 * 3600e3)),
+      end_date: fmtUtc(new Date(calDate(calShiftDays(td, 5)).getTime() + 11 * 3600e3)) });
+    var pCrew = await blk("zplan crew block", calShiftDays(td, 3), calShiftDays(td, 9), "crew_ops");
+    var pSet = await blk("zplan settings block", calShiftDays(td, 3), calShiftDays(td, 9), "settings");
+    var pOpen = await plant({ title: "zplan start only", content: "x", start_date: from(calShiftDays(td, 4)) });
+    var pDel = await blk("zplan deleted block", calShiftDays(td, 3), calShiftDays(td, 9));
+    pDel.deleted = 1;
+    var mine = [pA, pB, pC, pNow, pPast, pShort, pCrew, pSet, pOpen, pDel];
+    var ids = function (list) { return list.map(function (b) { return b.e.id; }); };
+    var got = ids(planBlocks(false));
+    ok(got.indexOf(pA.id) >= 0 && got.indexOf(pC.id) >= 0 && got.indexOf(pPast.id) >= 0, "a span of days is a block");
+    ok(got.indexOf(pShort.id) < 0, "a two-hour span is not, under PLAN_MIN_HOURS (" + PLAN_MIN_HOURS + ")");
+    ok(ids(planBlocks(true)).indexOf(pShort.id) >= 0, "Short ones too brings it in");
+    ok(got.indexOf(pCrew.id) < 0 && got.indexOf(pSet.id) < 0, "the app's own kinds are never blocks");
+    ok(got.indexOf(pOpen.id) < 0, "a start with no end is not a block");
+    ok(got.indexOf(pDel.id) < 0, "a deleted entry is not either");
+    eq(planBlocks(false).find(function (b) { return b.e.id === pA.id; }).a, calShiftDays(td, 3), "a block's first day is its start's local day");
+
+    // the zooms: following today, the view puts it a sixth of the way in (the
+    // pan freed the start from the unit's boundary), its span the zoom's scale
+    Object.keys(PLAN_ZOOMS).forEach(function (z) {
+      var a = planHome(z), e = planEnd(z, a), n = PLAN_ZOOMS[z].span;
+      eq(planDaysTo(a, td), Math.round(n / 6), z + ": today a sixth in (" + a + " to " + e + ")");
+      eq(planDaysTo(a, e), n, z + ": the view spans the zoom's " + n + " days");
+    });
+    eq(planEnd("quarter", "2026-10-01"), "2027-01-01", "a quarter is 92 days, the longest three months");
+    eq(planEnd("year", "2026-08-01"), "2027-08-02", "a year 366");
+    eq(planEnd("week", "2026-11-01"), "2026-11-08", "a week seven days");
+    eq(planTitle("quarter", "2026-10-01"), "Oct to Dec 2026", "a quarter started on a month is named by its months");
+    eq(planTitle("year", "2026-08-01"), "Aug 2026 to Jul 2027", "a year across two");
+    eq(planTitle("five", "2026-01-01"), "2026 to 2030", "five years");
+    eq(planTitle("quarter", "2026-10-16"), "Oct 2026 to Jan 2027", "a quarter started anywhere by the months it spans");
+    eq(planTitle("month", "2026-10-26"), "26 Oct to 25 Nov 2026", "a month started anywhere by its days");
+    eq(planTitle("month", "2027-03-01"), "Mar 2027", "a month started on its first by its name");
+    // the axis' marks of a range started mid-month: on the boundaries only
+    var tk = planTicks("quarter", "2026-10-16", "2027-01-16", 390);
+    eq(tk.top.map(function (x) { return x[0]; }).join(), "2026-11-01,2026-12-01,2027-01-01", "a range's month marks start at its first first");
+    eq(planLength("2026-11-02", "2026-12-13"), "6 weeks", "a length in words");
+    eq(planLength("2026-11-02", "2026-11-02"), "1 day", "one day");
+    eq(PLAN_ZOOM_DEFAULT, "quarter", "Quarter is the default zoom (the captain's answer, §9)");
+
+    // packing: overlapping blocks of one kind take two rows, a clear one reuses the first
+    var pk = function (f0, f1, name) { return { f0: f0, f1: f1, name: name }; };
+    var items = [pk(0.0, 0.5, "A"), pk(0.2, 0.3, "B"), pk(0.7, 0.9, "C")];
+    eq(planPack(items, 400), 2, "two overlapping blocks need two rows");
+    eq(items.map(function (i) { return i.row; }).join(), "0,1,0", "the clear one goes back to the first");
+    // a label too long for its bar sits after it, and its extent is packed
+    var lab = [pk(0.0, 0.02, "a name far longer than its bar"), pk(0.1, 0.2, "next")];
+    planPack(lab, 400);
+    eq(lab[0].lab, "after", "a short bar's name sits after it");
+    eq(lab[1].row, 1, "and a block under that name moves down a row");
+    var edge = [pk(0.97, 1, "at the period's end")];
+    planPack(edge, 400);
+    eq(edge[0].lab, "before", "at the right edge the name goes before the bar");
+
+    // the page
+    openPlanner();
+    await settle(3);
+    ok($("#ov").classList.contains("on") && $("#plzoom"), "the planner opens");
+    eq(st.route && st.route.v, "plan", "on the plan route");
+    eq(st.route.a[0], "quarter", "at the default zoom");
+    var on = $("#plzoom .on");
+    eq(on && on.dataset.v, "quarter", "the zoom's segment says so");
+    var bar = function (e) { return $("#plbody").querySelector('.plb[data-open="' + e.id + '"]'); };
+    ok(bar(pA) && bar(pB) && bar(pNow), "the blocks in view are drawn");
+    ok(!bar(pShort) && !bar(pCrew), "the short span and the crew's are not");
+    ok(bar(pNow).classList.contains("now") && bar(pNow).querySelector(".plsp"), "an under-way block has its spent part");
+    ok(bar(pA).classList.contains("ahead"), "one ahead is a solid fill");
+    ok(bar(pPast).classList.contains("past"), "an ended one is drawn past");
+    var rowOf = function (e) { return (bar(e).getAttribute("style").match(/var\(--prow\) \* (\d+)/) || [])[1]; };
+    ok(rowOf(pA) !== rowOf(pB), "alpha and beta overlap, so they are on two rows");
+    ok($("#plbody").querySelector('.plrow[data-open="' + pA.id + '"]'), "the Ahead list has its row");
+    var note = $("#plnote").textContent;
+    has(note, "under way", "the facts count what is under way");
+    ok(note.indexOf("·") < 0, "and are apart, not dotted");
+    ok($("#plbody").querySelector(".pltoday"), "the today line is drawn");
+    planKindsAll = true; planRepaint();
+    var chip = $("#plkinds").querySelector('.kc[data-k="personal_log"]');
+    ok(chip && chip.classList.contains("on"), "every kind's chip starts on");
+    click(chip); await settle(2);
+    ok(!bar(pA), "a kind's chip turned off hides its blocks");
+    ok(planHidden().has("personal_log"), "kept on the device");
+    click($("#plkinds").querySelector('.kc[data-k="personal_log"]')); await settle(2);
+    ok(bar(pA), "and on again shows them");
+    click($("#plshort")); await settle(2);
+    ok(bar(pShort), "Short ones too draws the short span");
+    // the keys: 4 is the year, ] the next one, t back to today
+    var key = function (k) { return planKey({ key: k, preventDefault: function () {} }); };
+    ok(key("4"), "4 is taken while the planner is up");
+    eq(planZoom, "year", "and is the year");
+    var y0 = planStart();
+    key("]"); await settle(1);
+    ok(planAt && planAt > td, "] pages ahead");
+    eq(planAt, planMonthsOn(y0, 12), "by the year's step, from wherever the view started");
+    eq(st.route.a[1], planAt, "the url names the period");
+    key("t"); await settle(1);
+    eq(planAt, null, "t is back around today");
+    // a deep link lands on the view it names: any day its start
+    closeOv(); await settle(1);
+    ROUTES.plan.open(["month", "2027-03-15"]);
+    await settle(2);
+    eq(planTitle(planZoom, planStart()), "15 Mar to 14 Apr 2027", "a deep link opens its view");
+    eq(st.route.a.join("/"), "month/2027-03-15", "and its url is the view's start");
+    // voice reaches it
+    closeOv(); await settle(1);
+    voiceHeard("computer the planner"); await settle(2);
+    ok($("#plzoom"), "“the planner” opens it");
+    voiceHeard("computer planner by quarter"); await settle(2);
+    eq(planZoom, "quarter", "“planner by quarter” picks the zoom");
+    // slice 2: a tap on a block opens its sheet (docs/design/planner.md 5)
+    console.log("-- [planner] the sheet, + Plan, a tap on empty time, Undo, a failure --");
+    click(bar(pA)); await settle(3);
+    ok($("#ov").classList.contains("on") && !$("#plsheet").hidden, "a tap on a block opens its sheet, the planner still up");
+    eq(planSel, pA.id, "the sheet is the block's");
+    ok(bar(pA).classList.contains("sel"), "and the block is lit as chosen");
+    eq($("#plst").value, "zplan alpha course", "its title in the sheet");
+    eq($("#pls0").value, calShiftDays(td, 3), "Start is its first day");
+    eq($("#pls1").value, calShiftDays(td, 20), "End its last");
+    eq(st.route.a[2], "b" + pA.id, "the url names the sheet, so Back closes it first");
+    // the title, written on leaving the field
+    $("#plst").value = "zplan alpha renamed";
+    var nW = DBLOG.length;
+    dispatch($("#plst"), "change"); await settle(1);
+    ok(bar(pA).getAttribute("aria-label").indexOf("saving") >= 0 || pA.title === "zplan alpha renamed", "the block says saving in the frame of the change");
+    await settle(4);
+    eq(dbFind(pA.id).title, "zplan alpha renamed", "the title is written");
+    ok(DBLOG.slice(nW).some(function (l) { return l.indexOf("GET /entries/" + pA.id) === 0; }) &&
+       DBLOG.slice(nW).findIndex(function (l) { return l.indexOf("GET /entries/" + pA.id) === 0; }) <
+       DBLOG.slice(nW).findIndex(function (l) { return l.indexOf("PUT /entries/" + pA.id) === 0; }), "read before it is written (calMove's GET first)");
+    ok(DBLOG.slice(nW).some(function (l) { return /^PUT \/entries\/\d+ \{"title":"zplan alpha renamed"\}$/.test(l); }), "and only the title is sent");
+    // a Length chip sets End from Start; Undo puts it back
+    var end0 = dbFind(pA.id).end_date;
+    click($("#plslen").querySelector('[data-len="0"]')); await settle(1);
+    eq(planRow(pA).end_date.slice(0, 10) <= fmtUtc(calDate(calShiftDays(td, 10))).slice(0, 10) ? "moved" : "not", "moved", "1W draws the block a week long in the frame");
+    await settle(4);
+    eq(dayKey(dbFind(pA.id).end_date), calShiftDays(td, 9), "1W: End a week from Start");
+    // the wall clock's (a week on can cross a clock change: the UTC hour moves)
+    eq(localOf(dbFind(pA.id).end_date).slice(11), localOf(end0).slice(11), "the end's time of day kept");
+    has($("#toast").textContent, "zplan alpha renamed", "the toast names the block, not its id");
+    ok($("#toast").textContent.indexOf("#" + pA.id) < 0, "no id in it");
+    click($("#toast").querySelector("button")); await settle(5);
+    eq(dbFind(pA.id).end_date, end0, "Undo puts the end back");
+    // Start moves the block, its length kept
+    $("#pls0").value = calShiftDays(td, 5);
+    dispatch($("#pls0"), "change"); await settle(5);
+    eq(dayKey(dbFind(pA.id).start_date), calShiftDays(td, 5), "a new Start moves the block");
+    eq(dayKey(dbFind(pA.id).end_date), calShiftDays(td, 22), "and keeps its length");
+    // an End before the Start is refused, nothing written
+    nW = DBLOG.length;
+    $("#pls1").value = calShiftDays(td, 1);
+    dispatch($("#pls1"), "change"); await settle(3);
+    ok(!DBLOG.slice(nW).some(function (l) { return l.indexOf("PUT") === 0; }), "an End before the Start writes nothing");
+    eq($("#pls1").value, calShiftDays(td, 22), "and the field is put back");
+    // a failure: on the block, red-edged where the server has it, with Retry
+    var route0 = route, failing = true;
+    route = function (m, p, q, b) { return failing && m === "PUT" ? { code: 500, data: { error: "the disk is full" } } : route0(m, p, q, b); };
+    $("#pls1").value = calShiftDays(td, 30);
+    dispatch($("#pls1"), "change"); await settle(5);
+    ok(bar(pA).classList.contains("fail"), "a failed write leaves the block red-edged");
+    has(bar(pA).getAttribute("aria-label"), "not saved: Retry", "saying so with Retry");
+    eq(dayKey(planRow(pA).end_date), calShiftDays(td, 22), "where the server still has it");
+    ok(!$("#plserr").hidden && $("#plserr").textContent.indexOf("the disk is full") >= 0, "the sheet says why");
+    has($("#toast").textContent, "not saved", "and the toast too");
+    failing = false;
+    click($("#plsretry")); await settle(5);
+    eq(dayKey(dbFind(pA.id).end_date), calShiftDays(td, 30), "Retry writes it");
+    ok(!bar(pA).classList.contains("fail") && $("#plserr").hidden, "and the failure is gone");
+    route = route0;
+    // changed elsewhere in the same column: drawn again, not written over
+    dbFind(pA.id).end_date = to(calShiftDays(td, 33));
+    dbFind(pA.id).last_modified_at_utc = "2099-02-02 00:00:00";
+    nW = DBLOG.length;
+    $("#pls1").value = calShiftDays(td, 25);
+    dispatch($("#pls1"), "change"); await settle(5);
+    ok(!DBLOG.slice(nW).some(function (l) { return l.indexOf("PUT") === 0; }), "an End another device changed since is not written over");
+    eq(dayKey(pA.end_date), calShiftDays(td, 33), "the block is drawn as it now is");
+    has($("#toast").textContent, "changed elsewhere", "and the toast says so");
+    // the kind
+    $("#plsk").value = "zplan_trip";
+    if ($("#plsk").value !== "zplan_trip") { var o = document.createElement("option"); o.setAttribute("value", "zplan_trip"); $("#plsk").appendChild(o); $("#plsk").value = "zplan_trip"; }
+    dispatch($("#plsk"), "change"); await settle(5);
+    eq(dbFind(pA.id).kind, "zplan_trip", "the kind is written");
+    ok($("#plbody").querySelector('.plband[data-kind="zplan_trip"]'), "and the block has a band of its own");
+    // Done closes the sheet; Escape too; the planner stays
+    click($("#plsdone")); await settle(2);
+    ok($("#plsheet").hidden && planSel === null && $("#plzoom"), "Done closes the sheet, the planner still up");
+    eq(st.route.a.length, 2, "and the url is the chart's");
+    click(bar(pB)); await settle(2);
+    dispatch(document.body, "keydown", { key: "Escape", ctrlKey: false, metaKey: false, altKey: false }); await settle(2);
+    ok($("#plsheet").hidden && $("#ov").classList.contains("on"), "Escape closes the sheet first, the planner second");
+    // Delete: gone in the frame, the toast's Undo brings it back
+    click(bar(pB)); await settle(2);
+    click($("#plsdel")); await settle(1);
+    ok(!bar(pB) && $("#plsheet").hidden, "Delete takes the block in the frame, the sheet with it");
+    await settle(4);
+    eq(dbFind(pB.id).deleted, 1, "a soft delete");
+    has($("#toast").textContent, "Deleted zplan beta trip", "the toast names it");
+    click($("#toast").querySelector("button")); await settle(6);
+    eq(dbFind(pB.id).deleted, 0, "Undo brings it back");
+    ok(bar(pB), "and it is drawn again");
+    // a tap on empty time in a band plans a block there, named in place
+    var band = $("#plbody").querySelector('.plband[data-kind="personal_log"] .pltrack');
+    band._rect = { left: 0, top: 0, width: 400, height: 48, right: 400, bottom: 48 };
+    // the track is the drawn range (the view and a span either side): 400px of it here
+    var pr = planRange(), p0 = pr[0], p1 = pr[1];
+    var fx = (planMs(calShiftDays(td, 50)) + 12 * 3600e3 - p0) / (p1 - p0);
+    var nB = DB.length;
+    dispatch(band, "click", { clientX: fx * 400, clientY: 10 }); await settle(1);
+    var nb = $("#plbody").querySelector(".plb.new");
+    ok(nb && nb.getAttribute("aria-label").indexOf("planning") >= 0, "a tap on empty time draws a striped block, planning, in the frame");
+    var ren = $("#plbody").querySelector(".plren");
+    ok(ren && document.activeElement === ren, "its name asked in place, the field focused");
+    eq(DB.length, nB, "nothing written before it is named");
+    ren.value = "zplan tapped block";
+    dispatch(ren, "input");
+    dispatch(ren, "keydown", { key: "Enter" }); await settle(5);
+    var made = DB.filter(function (r) { return r.title === "zplan tapped block"; })[0];
+    ok(made, "Enter plans it, with its name");
+    eq(made && made.kind, "personal_log", "in the band's kind");
+    eq(made && dayKey(made.start_date), calShiftDays(td, 50), "on the day tapped");
+    eq(made && dayKey(made.end_date), calShiftDays(td, 63), "the quarter's two weeks long");
+    eq(made && localOf(made.start_date).slice(11), "00:00", "from its first day's midnight");
+    ok(DBLOG.some(function (l) { return l.indexOf("POST /entries ") === 0 && l.indexOf("zplan tapped block") > 0 && l.indexOf("created_at_utc") < 0; }),
+       "the POST carries no created_at_utc (calCreate's lesson)");
+    has($("#toast").textContent, "Planned zplan tapped block", "the toast says what was planned");
+    // + Plan: the sheet, empty, the plan role's kind; Plan it writes "Untitled block"
+    click($("#pl_new")); await settle(2);
+    ok(!$("#plsheet").hidden && /^new/.test(String(planSel)), "+ Plan opens the sheet for a new block");
+    eq($("#plst").value, "", "its name empty");
+    eq($("#pls0").value, td, "Start today");
+    eq($("#plsk").value, kindOf("plan"), "the plan role's kind");
+    ok($("#plbody").querySelector(".plb.new"), "and the draft is drawn striped");
+    eq(kindColor(kindOf("plan")), "var(--sky)", "the plan kind's own colour, away from today's amber");
+    click($("#plsdone")); await settle(5);
+    var untitled = DB.filter(function (r) { return r.kind === kindOf("plan") && r.title === "Untitled block"; })[0];
+    ok(untitled, "Plan it with no name writes Untitled block, never HTTP Entry");
+    // and "plan a block" is the same
+    voiceHeard("computer plan a block"); await settle(2);
+    ok(/^new/.test(String(planSel)), "“plan a block” opens the same sheet");
+    click($("#plsdel")); await settle(2);
+    ok($("#plsheet").hidden && !$("#plbody").querySelector(".plb.new"), "Let go drops the draft");
+    // a failed create: the striped block red-edged, the name kept, a tap retries
+    route = function (m, p, q, b) { return m === "POST" && p === "/entries" ? { code: 500, data: { error: "no room" } } : route0(m, p, q, b); };
+    band = $("#plbody").querySelector('.plband[data-kind="personal_log"] .pltrack');
+    band._rect = { left: 0, top: 0, width: 400, height: 48, right: 400, bottom: 48 };
+    dispatch(band, "click", { clientX: 390, clientY: 10 }); await settle(1);
+    ren = $("#plbody").querySelector(".plren");
+    ren.value = "zplan refused"; dispatch(ren, "input");
+    dispatch(ren, "keydown", { key: "Enter" }); await settle(5);
+    nb = $("#plbody").querySelector(".plb.new.fail");
+    ok(nb && nb.getAttribute("aria-label").indexOf("not planned: Retry") >= 0, "a refused create stays, red-edged, not planned: Retry");
+    has(nb ? nb.getAttribute("aria-label") : "", "zplan refused", "the name typed kept");
+    route = route0;
+    click(nb); await settle(5);
+    ok(DB.some(function (r) { return r.title === "zplan refused"; }), "a tap on it retries, and it is planned");
+    [made, untitled].concat(DB.filter(function (r) { return r.title === "zplan refused"; })).forEach(function (r) { if (r) unplant(st.byId.get(r.id) || r); });
+    // slice 3: the drags' keys (docs/design/planner.md 5): the arrows move the
+    // chosen block a snap, Shift its end; a run is drawn at once, written as one
+    console.log("-- [planner] the drags' keys: arrows a snap, Shift the end, one write, Undo --");
+    planZoomTo("quarter"); await settle(2);
+    var k0 = dayKey(dbFind(pA.id).start_date), k1 = dayKey(dbFind(pA.id).end_date);
+    var t0 = localOf(dbFind(pA.id).start_date).slice(11), t1 = localOf(dbFind(pA.id).end_date).slice(11);
+    var key = function (k, sh) { dispatch(document.body, "keydown", { key: k, shiftKey: !!sh, ctrlKey: false, metaKey: false, altKey: false }); };
+    bar(pA).focus();
+    nW = DBLOG.length;
+    key("ArrowRight"); await pump(30); key("ArrowRight"); await pump(30);
+    eq(dayKey(planRow(pA).start_date), calShiftDays(k0, 2), "two presses move the chosen block two days, in the frame");
+    eq(dayKey(planRow(pA).end_date), calShiftDays(k1, 2), "its length kept");
+    ok(!DBLOG.slice(nW).some(function (l) { return l.indexOf("PUT") === 0; }), "nothing written while the keys go on");
+    ok($("#plbody").querySelector(".plread"), "its dates read out over it");
+    ok(document.activeElement === bar(pA), "the block keeps the focus across the paint");
+    await settle(4);
+    var puts = DBLOG.slice(nW).filter(function (l) { return l.indexOf("PUT /entries/" + pA.id) === 0; });
+    eq(puts.length, 1, "the run written as one write");
+    eq(dayKey(dbFind(pA.id).start_date) + " " + dayKey(dbFind(pA.id).end_date), calShiftDays(k0, 2) + " " + calShiftDays(k1, 2), "both ends moved");
+    eq(localOf(dbFind(pA.id).start_date).slice(11) + " " + localOf(dbFind(pA.id).end_date).slice(11), t0 + " " + t1, "each end's time of day kept (calRestamp)");
+    has($("#toast").textContent, "Moved zplan alpha renamed", "the toast says it moved");
+    click($("#toast").querySelector("button")); await settle(5);
+    eq(dayKey(dbFind(pA.id).start_date), k0, "Undo puts it back");
+    // Shift: the end alone
+    bar(pA).focus();
+    key("ArrowRight", true); await settle(4);
+    eq(dayKey(dbFind(pA.id).start_date) + " " + dayKey(dbFind(pA.id).end_date), k0 + " " + calShiftDays(k1, 1), "Shift+→ stretches the end a day");
+    has($("#toast").textContent, "Changed zplan alpha renamed", "the toast says it changed");
+    // the year's snap is a week
+    planZoomTo("year"); await settle(2);
+    bar(pA).focus();
+    key("ArrowLeft"); await settle(4);
+    eq(dayKey(dbFind(pA.id).start_date), calShiftDays(k0, -7), "by year the arrows move a week");
+    planZoomTo("quarter"); await settle(2);
+    // a failed move: back where the server has it, red-edged, not moved: Retry
+    route = function (m, p, q, b) { return m === "PUT" ? { code: 500, data: { error: "the disk is full" } } : route0(m, p, q, b); };
+    bar(pA).focus();
+    key("ArrowRight"); await settle(5);
+    ok(bar(pA).classList.contains("fail"), "a refused move is red-edged");
+    has(bar(pA).getAttribute("aria-label"), "not moved: Retry", "saying not moved: Retry");
+    eq(dayKey(planRow(pA).start_date), calShiftDays(k0, -7), "drawn where the server has it");
+    route = route0;
+    click($("#toast").querySelector("button")); await settle(5);
+    eq(dayKey(dbFind(pA.id).start_date), calShiftDays(k0, -6), "the toast's Retry writes it");
+    // Enter on a focused block opens its sheet; with it open the arrows still move it
+    bar(pA).focus();
+    key("Enter"); await settle(2);
+    eq(planSel, pA.id, "Enter on a block opens its sheet");
+    $("#plsdone").focus();
+    key("ArrowLeft"); await settle(4);
+    eq(dayKey(dbFind(pA.id).start_date), calShiftDays(k0, -7), "the arrows move the block whose sheet is open");
+    // and by voice, on the block whose sheet is open
+    voiceHeard("computer move the block later"); await settle(4);
+    eq(dayKey(dbFind(pA.id).start_date), calShiftDays(k0, -6), "“move the block later” moves it a step");
+    voiceHeard("computer make the block longer"); await settle(4);
+    eq(dayKey(dbFind(pA.id).end_date), calShiftDays(k1, -4), "“make the block longer” moves its end a step");
+    click($("#plsdone")); await settle(2);
+    voiceHeard("computer move the block later"); await settle(2);
+    has($("#toast").textContent, "choose a block", "with no block chosen it says so");
+    // the first slice's arrows still page with no block chosen
+    document.body.focus();
+    var per = planStart();
+    key("ArrowRight"); await settle(2);
+    ok(planStart() !== per, "with no block chosen the arrows page the period");
+    planToday(); await settle(2);
+    // Delete on a focused block
+    bar(pB).focus();
+    key("Delete"); await settle(5);
+    eq(dbFind(pB.id).deleted, 1, "Delete on a focused block deletes it");
+    click($("#toast").querySelector("button")); await settle(6);
+    eq(dbFind(pB.id).deleted, 0, "and Undo brings it back");
+    // Open the entry from the sheet
+    click(bar(pA)); await settle(2);
+    click($("#plsopen")); await settle(3);
+    ok(!$("#ov").classList.contains("on") && st.sel === pA, "Open the entry opens it");
+    closeEditor(); await settle(2);
+
+    console.log("-- [planner] slice 4: milestones, the pinch, the axis swipe, the calendar's door, the read-out --");
+    // a milestone: the plan role's kind, a Start and no End, a diamond on its day
+    var pM = await plant({ kind: kindOf("plan"), title: "zplan milestone launch", content: "x", start_date: from(calShiftDays(td, 10)) });
+    mine.push(pM);
+    var mb = planBlocks(false).find(function (b) { return b.e.id === pM.id; });
+    ok(mb && mb.ms && mb.a === calShiftDays(td, 10) && mb.b === mb.a, "a plan entry with a Start and no End is a milestone on its day");
+    ok(!planBlocks(false).some(function (b) { return b.e.id === pOpen.id; }), "another kind's lone Start is still not one");
+    var mp = [{ f0: 0.5, f1: 0.51, name: "launch", ms: true }];
+    planPack(mp, 400);
+    eq(mp[0].lab, "after", "a milestone's name sits beside its diamond, never in it");
+    openPlanner("quarter"); await settle(3);
+    ok(bar(pM) && bar(pM).classList.contains("ms"), "drawn as a diamond");
+    ok(!$("#plbody").querySelector('.plg[data-id="' + pM.id + '"]'), "with no grips to stretch");
+    has(bar(pM).getAttribute("aria-label"), "milestone", "its label says it is a milestone");
+    has($("#plnote").textContent, "1 milestone", "the facts count it apart from the blocks");
+    has($("#plbody").querySelector('.plrow[data-open="' + pM.id + '"]').textContent, "milestone", "its Ahead row says so");
+    click(bar(pM)); await settle(3);
+    eq(planSel, pM.id, "a tap opens its sheet");
+    eq($("#pls0").value + "|" + $("#pls1").value, calShiftDays(td, 10) + "|", "Start its day, End empty");
+    has($("#plslw").textContent, "milestone", "the sheet says what an End would do");
+    // the keys move its day, and only its Start
+    nW = DBLOG.length;
+    $("#plsdone").focus();
+    key("ArrowRight"); await settle(4);
+    eq(dayKey(dbFind(pM.id).start_date), calShiftDays(td, 11), "→ moves a milestone a day");
+    ok(!dbFind(pM.id).end_date, "and gives it no End");
+    key("ArrowRight", true); await settle(2);
+    has($("#toast").textContent, "no end", "Shift+→ on a milestone says it has no end");
+    // an End makes it a block
+    $("#pls1").value = calShiftDays(td, 14);
+    dispatch($("#pls1"), "change", {}); await settle(4);
+    eq(dayKey(dbFind(pM.id).end_date), calShiftDays(td, 14), "an End set in the sheet is written");
+    var mb2 = planBlocks(false).find(function (b) { return b.e.id === pM.id; });
+    ok(mb2 && !mb2.ms, "and it is a block now");
+    ok(bar(pM) && !bar(pM).classList.contains("ms"), "drawn as one");
+    click($("#plsdone")); await settle(2);
+
+    // the pinch: a step of the zoom each time, the fingers' day kept in its place
+    planToday(); await settle(1);
+    var dk = calShiftDays(td, 40);
+    ok(planPinchStep(1, dk, 0.25), "a spread steps in");
+    eq(planZoom, "month", "from the quarter to the month");
+    eq(planStart(), calShiftDays(dk, -8), "the day under the fingers a quarter of the way in, where they were");
+    ok(planPinchStep(-1, dk) && planZoom === "quarter", "a pinch steps back out");
+    ok(planStart() <= dk && dk < planEnd(planZoom, planStart()), "the middle when no place is said (" + planStart() + ")");
+    planZoomTo("five"); await settle(1);
+    ok(!planPinchStep(-1, td), "past five years there is nothing further out");
+    eq(planZoom, "five", "and the zoom stays");
+    planZoomTo("quarter"); planToday(); await settle(1);
+    // the pan: the tracks moved by a transform while it lasts, at rest the
+    // view's start moved by the days panned (planner.py has the real touches)
+    per = planStart();
+    var pd = planPxDay();
+    planPanTo(-10 * pd);
+    var trs = $("#plbody").querySelectorAll(".pltrack");
+    ok(trs.length > 1 && [].every.call(trs, function (t) { return t.style.transform.indexOf("translate3d(-") === 0; }), "a pan moves every track by a transform");
+    ok($("#plbody").querySelector(".plgin").style.transform.indexOf("translate3d(-") === 0, "the grid's past and today line with them");
+    eq(planStart(), per, "the view's start untouched while it pans");
+    planPanRest(); await settle(1);
+    eq(planStart(), calShiftDays(per, 10), "at rest, ten days' width left is ten days on");
+    eq(st.route.a[1], planStart(), "the url says so");
+    ok(!$("#plbody").querySelector(".pltrack").style.transform && planPanX === 0, "laid out again, nothing left moved");
+    planPanTo(3.4 * pd); planPanRest(); await settle(1);
+    eq(planStart(), calShiftDays(per, 7), "a part of a day rounds to a whole one");
+    planStep(1); await settle(1);
+    eq(planStart(), planMonthsOn(calShiftDays(per, 7), 3), "the arrows page a step from where the pan left it");
+    planToday(); await settle(1);
+    eq(planStart(), per, "and Today puts today a sixth in again");
+    voiceHeard("computer planner next"); await settle(2);
+    ok(planStart() > per, "“planner next” pages too");
+    voiceHeard("computer planner previous"); await settle(2);
+    eq(planStart(), per, "and “planner previous” back");
+
+    // the read-out of a move: beside the block in its own row, over the row above only with no room
+    var rws = function (own, above, below) { return function (dy) { return dy === 0 ? own : dy < 0 ? above : below; }; };
+    eq(JSON.stringify(planReadAt(rws([], null, null), 100, 150, 80, 400)), '{"x":156,"dy":0}', "after the block when its row is free there");
+    eq(planReadAt(rws([[150, 300]], null, null), 100, 150, 80, 400).x, 14, "else before it");
+    eq(JSON.stringify(planReadAt(rws([[0, 99], [151, 400]], null, null), 100, 300, 80, 400)), '{"x":100,"dy":0}', "else on a block wide enough");
+    eq(planReadAt(rws([[0, 99], [151, 400]], [], []), 100, 150, 80, 400).dy, -1, "else the row above where it is empty");
+    eq(planReadAt(rws([[0, 99], [151, 400]], [[90, 200]], []), 100, 150, 80, 400).dy, 1, "else the row below");
+    eq(planReadAt(rws([[0, 99], [151, 400]], [[0, 400]], [[0, 400]]), 100, 150, 80, 400).dy, -1, "over the row above only as the last resort");
+    // the calendar's day agenda opens the planner at Month on its day
+    closeOv(); await settle(1);
+    var cday = calShiftDays(td, 33);
+    calOpen("month", cday); await settle(2);
+    var door = $("#mogrid").querySelector('[data-planner="' + cday + '"]');
+    ok(door && door.textContent === "Planner", "the day agenda has a Planner door");
+    click(door); await settle(2);
+    ok($("#plzoom") && planZoom === "month", "it opens the planner at Month");
+    ok(planStart() <= cday && cday < planEnd("month", planStart()), "on that day's month");
+    closeOv(); await settle(1);
+    calOpen("month", cday); await settle(2);
+    voiceHeard("computer this day in the planner"); await settle(2);
+    ok($("#plzoom") && planStart() === planAround("month", cday), "“this day in the planner” is the door by voice, the day a sixth in");
+    closeOv(); await settle(1);
+    planZoom = PLAN_ZOOM_DEFAULT;
+    // the empty state
+    var none = planEmptyHtml({ inView: [], all: [], counts: new Map(), hidden: new Set() });
+    has(none, "Nothing planned ahead", "an empty journal says nothing is planned");
+    has(none, "Scheduled start and end", "and how to plan something");
+    ok(!planKey({ key: "4", preventDefault: function () {} }), "4 is not the planner's once it is shut");
+    mine.forEach(unplant);
+    localStorage.removeItem(PLAN_KINDS_KEY);
+    planZoom = PLAN_ZOOM_DEFAULT;
+  })();
+  // the code view (docs/design/code-pairing.md): what is pure of it. The view
+  // itself is test/code_ui.py's, in Chromium against the real routes
+  (function () {
+    ["show the commits", "show the tour", "next stop", "previous stop", "ask for a tour"].forEach(function (w) {
+      eq(vMatch(vWords(w), 0).cmd.say, w, "\u201c" + w + "\u201d is an order");
+    });
+    var link = codRefs("<p>see <code>lcars_http.h:12</code> and scripts/engineer.py:5-9, at 10:30, on host:8080</p>", "eng-c1");
+    has(link, 'data-cref="eng-c1|lcars_http.h|12|"', "a path:line in a code span is a link");
+    has(link, 'data-cref="eng-c1|scripts/engineer.py|5|9"', "a range in the words too");
+    ok((link.match(/class="codref"/g) || []).length === 2, "a time and a host:port are not");
+    has(codRefs("<p>/srv/x/lcars-eng/eng-c1/a/b.c:7</p>", "eng-c1"), 'data-cref="eng-c1|a/b.c|7|"', "a worktree's absolute path cut to its relative one");
+    ok(!/codref/.test(codRefs("<p>/etc/passwd:1 and ../a.c:2</p>", "eng-c1")), "a path outside the worktree is no link");
+    ok(!/codref/.test(codRefs('<pre class="mdcode">a.c:1</pre><a href="x">b.c:2</a>', "eng-c1")), "a block of code and a link stay as they are");
+    ok(codRefs("<p>no numbers</p>", "eng-c1") === "<p>no numbers</p>", "text with none is returned as it came");
+    ok(!/<img/.test(codRefs(mdRender("`a.c:1` <img src=x onerror=y>"), "eng-c1")), "what it links is the renderer's escaped text");
+    // the review band (the design's 1.3): the latest of theirs, while on the branch
+    var ch = { ahead: 3, commits: [{ hash: "c3c3c3c" }, { hash: "b2b2b2b" }, { hash: "a1a1a1a" }] };
+    var rv = function (id, title, more) { return Object.assign({ id: id, kind: "no1_review", title: title, created_at_utc: "2026-11-05 10:40:00" }, more); };
+    ok(codReviewRead([], "e-c1", ch) === null, "no review, no band");
+    var one = codReviewRead([rv(1, "Review of e-c1 at b2b2b2b2b2b2")], "e-c1", ch);
+    ok(one.sha === "b2b2b2b2b2b2" && one.newer === 1 && one.verdict === "", "one commit behind the head, open");
+    has(codReviewWords(one), "is reviewing b2b2b2b", "said by its short hash");
+    has(codReviewWords(one), ", 1 commit newer", "and how far the branch moved");
+    ok(codReviewRead([rv(1, "Review of e-c1 at c3c3c3c: changes")], "e-c1", ch).verdict === "changes", "the verdict in the same row");
+    has(codReviewWords(codReviewRead([rv(1, "Review of e-c1 at c3c3c3c: good")], "e-c1", ch)), "reviewed c3c3c3c", "a verdict's words");
+    ok(codReviewRead([rv(1, "Review of e-c1 at a1a1a1a"), rv(2, "Review of e-c1 at 9999999")], "e-c1", ch) === null, "the latest's hash gone: a rebase ended it, an older one does not stand in");
+    ok(codReviewRead([rv(1, "Review of other-c2 at a1a1a1a")], "e-c1", ch) === null, "another engineer's");
+    ok(codReviewRead([rv(1, "Review of e-c1 at a1a1a1a", { deleted: 1 })], "e-c1", ch) === null, "a deleted row");
+    ok(codReviewRead([rv(1, "Review of e-c1 at a1a1a1a", { kind: "no1_log" })], "e-c1", ch) === null, "another kind's title");
+    ok(codReviewRead([rv(1, "Review of e-c1 at a1a1a1a")], "e-c1", { ahead: 0, commits: [] }) === null, "deployed: nothing ahead");
+    // the long form, for a message with no engineer of its own
+    has(codRefs("<p>see reyes-c9:lcars_http.h:12 and a.c:5</p>", ""), 'data-cref="reyes-c9|lcars_http.h|12|"', "<name>:path:line links to that engineer");
+    ok((codRefs("<p>see reyes-c9:a.c:12 and a.c:5</p>", "").match(/codref/g) || []).length === 1, "no name, no engineer of its own: no link");
+    has(codRefs("<p>reyes-c9:a/b.c:3-9</p>", "own-c1"), 'data-cref="reyes-c9|a/b.c|3|9"', "the name wins over the thread's");
+    ok(!/codref/.test(codRefs("<p>note:a.c:3</p>", "")), "a word that cannot be an engineer is no link");
+    // Follow's compare (the design's 2.3): what a hunk changed, never where it is
+    var dA = "@@ -1,2 +1,2 @@\n a\n-b\n+B\n@@ -9,2 +9,2 @@\n c\n-d\n+D\n";
+    var hsA = codHunksOf(codParseDiff(dA, "a.c"));
+    ok(hsA.length === 2 && hsA[0].at === 0 && hsA[0].end === 4 && hsA[1].end === 8, "a diff's hunks, each to the next");
+    var moved = codHunksOf(codParseDiff("@@ -1,2 +1,2 @@\n a\n-b\n+B\n@@ -30,2 +30,2 @@\n other\n-d\n+D\n", "a.c"));
+    ok(codLanded(hsA.map(function (h) { return h.key; }), moved).length === 0, "moved down, its context another: nothing landed");
+    var more = codHunksOf(codParseDiff(dA + "@@ -20,1 +20,1 @@\n-e\n+E\n", "a.c"));
+    var fresh = codLanded(hsA.map(function (h) { return h.key; }), more);
+    ok(fresh.length === 1 && fresh[0].at === 8, "a new hunk is the only one landed");
+    var twice = codHunksOf(codParseDiff("@@ -1 +1 @@\n-b\n+B\n@@ -5 +5 @@\n-b\n+B\n", "a.c"));
+    ok(codLanded([twice[0].key], twice).length === 1, "the same words again are a hunk more");
+    cod.fol = codFol(true);
+    var rA = codParseDiff(dA, "a.c");
+    ok(codFollowSee("a.c", rA) === 0 && !rA.some(function (r) { return r.l; }), "a file first seen: nothing to compare, nothing lit");
+    var rB = codParseDiff(dA + "@@ -20,1 +20,1 @@\n-e\n+E\n", "a.c");
+    ok(codFollowSee("a.c", rB) === 1 && rB[8].l && rB[10].l && !rB[0].l, "the hunk that landed lit, header to end");
+    has(codRowHtml(rB[8], 8), "Just landed", "said in words, not by a bar alone");
+    var rC = codParseDiff(dA + "@@ -20,1 +20,1 @@\n-e\n+E\n", "a.c");
+    ok(codFollowSee("a.c", rC) === 0 && rC[8].l, "read again unchanged, it stays lit");
+    var rD = codParseDiff("@@ -1,2 +1,2 @@\n a\n-b\n+Bb\n@@ -9,2 +9,2 @@\n c\n-d\n+D\n@@ -20,1 +20,1 @@\n-e\n+E\n", "a.c");
+    ok(codFollowSee("a.c", rD) === 1 && rD[0].l && !rD[8].l, "until the next change");
+    var rE = codParseDiff("@@ -1,2 +1,2 @@\n a\n-b\n+Bbb\n@@ -9,2 +9,2 @@\n c\n-d\n+Dd\n@@ -20,1 +20,1 @@\n-e\n+E\n", "a.c");
+    ok(codFollowSee("a.c", rE) === 2 && rE[0].l && rE[4].l && !rE[8].l, "two read at once, after a pause: both lit");
+    cod.fol = codFol(true);
+    codFollowSee("b.c", codParseDiff("@@ -1 +1 @@\n-b\n+B\n", "b.c"));
+    var rF = codParseDiff("@@ -1 +1 @@\n-b\n+B\n@@ -5 +5 @@\n-b\n+B\n", "b.c");
+    ok(codFollowSee("b.c", rF) === 1 && !rF[0].l && rF[3].l, "the same words again: the new one lit, not its old twin");
+    cod.fol = codFol(false);
+    ok(codFollowSee("a.c", rA) === 0 && !cod.fol.seen.size, "off: nothing compared, nothing held");
+    var q = codQuote("a/b.c", 12, 14, "abcdef012345", true, ["int a;", "", "int c;"]);
+    ok(q === "> a/b.c:12-14 at abcdef0, not committed\n> int a;\n>\n> int c;", "a quote: the reference first, then the lines");
+    ok(codQuote("a.c", 7, 7, "", false, ["x"]) === "> a.c:7\n> x", "one line, nothing else said");
+    ok(codQuote("a.c", 1, 13, "", false, new Array(13).fill("x")) === "> a.c:1-13", "over 12 lines: the reference alone");
+    ok(codQuote("a.c", 1, 1, "", false, ["y".repeat(1300)]).endsWith("…"), "over 1200 characters: cut");
+    ok(chatQuoteRuns(q + "\n\nA question: answer it, change nothing. Why?").length === 2, "it reads as a quote and words");
+    var hostile = '<img src=x onerror="alert(1)"> </script><script>alert(2)</script>';
+    ["js", "c", "py", "sh", "css", "md", "html", ""].forEach(function (l) {
+      var h = codPaint(hostile, codState(l, l));
+      ok(!/<(?!\/?span\b)/.test(h), "code is inert in " + (l || "plain text") + ": only the colouriser's spans are markup");
+      ok(h.replace(/<\/?span[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'") === hostile, "and every character is there, in " + (l || "plain text"));
+    });
+    var s = codState("js", "js");
+    has(codPaint("const a = 'b'; // c", s), 'class="codsk">const', "a keyword coloured");
+    var c = codState("c", "c");
+    has(codPaint("/* one", c), 'class="codsc"', "a comment opened");
+    ok(c.w === "c", "and carried to the next line");
+    has(codPaint("two */ int a;", c), 'class="codsk">int', "and closed on it");
+    ok(codState("js t", "html").w === "t" && codState("js t", "html").b === "html", "ctx names the state, the file its language");
+    var h = codState("html", "html");
+    codPaint("<script>", h);
+    ok(h.l === "js", "<script> hands the line to JS");
+    codPaint("</script>", h);
+    ok(h.l === "html", "and back");
+    var rows = codParseDiff("diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -3,3 +3,3 @@ fn\n a\n-b\n+c\n d\n\\ No newline at end of file\n", "x.js");
+    ok(rows.map(function (r) { return r.k; }).join("") === "h da ", "a diff's rows, git's own lines left out");
+    ok(rows[1].n === 3 && rows[2].o === 4 && rows[3].n === 4 && rows[4].n === 5, "each with its numbers");
+    ok(KEYMAP.get("I") && /openCode/.test(String(KEYMAP.get("I").fn)), "I is the code");
+    [["show the code", "show the code"], ["show the code of mendez", "show the code of {*}"], ["show mendez changes", "show the code of {*}"],
+     ["next file", "next file"], ["previous change", "previous change"], ["go to line 120", "go to line {n}"], ["find in file engPoll", "find in file {*}"],
+     ["select lines 120 to 130", "select lines {*}"], ["ask about this", "ask about this"], ["ask about line 120", "ask about line {n}"],
+     ["change this", "change this"], ["change line 120", "change line {n}"], ["copy the reference", "copy the reference"]].forEach(function (x) {
+      var m = vMatch(vWords(x[0]), 0);
+      ok(m && m.cmd.say === x[1], "“" + x[0] + "” is the code's order (" + (m && m.cmd.say) + ")");
+    });
+    ok(pushes("code/x", "code/x/diff?f=a") && pushes("code/x/diff?f=a", "code/x/talk"), "a file is a step over the list, the thread over a file");
+    ok(!pushes("code/x/diff?f=a", "code/x/file?f=a") && !pushes("code/x/file", "code/x"), "a diff to its file is none, nor going back");
+  })();
+  /* ---------- the guarded change (patch, code-rules.md [guarded]) ----------
+     The fresh read, the guard, the retry, the 412 thrown with the row it was
+     built on, null writing nothing, a check that throws, the read-back into
+     the page's row, and offline the outbox in the guard's place, said. */
+  await (async function () {
+    var pe = await plant({ kind: "personal_log", title: "guard zebra", content: "one" });
+    var pRow = dbFind(pe.id), seen = [], mark = DBLOG.length;
+    var pw = await patch(pe.id, function (fresh) { seen.push(fresh.content); return { content: fresh.content + " two" }; });
+    var pLog = DBLOG.slice(mark).filter(function (l) { return l.indexOf("PATCH /entries/" + pe.id + " ") === 0; });
+    eq(pLog.length, 1, "one PATCH");
+    ok(pLog[0].indexOf('"if_modified"') > 0, "guarded with if_modified");
+    ok(DBLOG.slice(mark)[0].indexOf("GET /entries/" + pe.id) === 0, "the row read fresh before it");
+    eq(pRow.content, "one two", "written");
+    eq(st.byId.get(pe.id).content, "one two", "and read back into the page's row");
+    ok(pw.wrote && !pw.queued && pw.row === st.byId.get(pe.id) && pw.fresh.content === "one", "it says written, online, the row and the read");
+    // a write lands between the read and the PATCH: a 412, read again, built again
+    var realApi = api, moves = 0, movesWanted = 1, stamps = 0;
+    api = async function (path, opts) {
+      var r = await realApi(path, opts);
+      if (path === "/entries/" + pe.id && !opts && moves < movesWanted) { moves++; pRow.content += " x"; pRow.last_modified_at_utc = "2099-01-0" + (++stamps) + " 00:00:00"; }
+      return r;
+    };
+    seen = [];
+    pw = await patch(pe.id, function (fresh) { seen.push(fresh.content); return { content: fresh.content + " three" }; }, 1);
+    eq(seen.length, 2, "a 412 reads again and builds the fields again, once");
+    eq(pRow.content, "one two x three", "on the row as it is now, nothing written over");
+    // no retry: the 412 thrown, with the row it was built on, nothing written
+    moves = 0; seen = [];
+    var pErr = null;
+    try { await patch(pe.id, function (fresh) { seen.push(fresh.content); return { content: "lost" }; }); } catch (e) { pErr = e; }
+    ok(pErr && pErr.http === 412, "with no retry the 412 is thrown");
+    ok(pErr && pErr.fresh && pErr.fresh.content === "one two x three", "carrying the row the fields were built on");
+    eq(seen.length, 1, "built once");
+    ok(pRow.content.indexOf("lost") < 0, "nothing written");
+    // the retry spent: two moves, one more try
+    moves = 0; movesWanted = 2; pErr = null;
+    try { await patch(pe.id, function () { return { content: "lost" }; }, 1); } catch (e) { pErr = e; }
+    ok(pErr && pErr.http === 412 && pRow.content.indexOf("lost") < 0, "a second 412 after its one more try is thrown too");
+    api = realApi;
+    // null: nothing to write; a check of the caller's: thrown as it is
+    mark = DBLOG.length;
+    pw = await patch(pe.id, function () { return null; });
+    ok(!pw.wrote && pw.fresh && pw.fresh.id === pe.id, "null writes nothing, and gives the read");
+    ok(!DBLOG.slice(mark).some(function (l) { return /^PATCH/.test(l); }), "no PATCH sent");
+    pErr = null;
+    try { await patch(pe.id, function () { throw new Error("already ticked off elsewhere"); }); } catch (e) { pErr = e; }
+    ok(pErr && pErr.message === "already ticked off elsewhere" && !DBLOG.slice(mark).some(function (l) { return /^PATCH/.test(l); }),
+       "a check that throws is the caller's error, nothing sent");
+    // offline: the write goes into the outbox, the guard dropped, and patch says so
+    var was = st.byId.get(pe.id).content, wasSrv = pRow.content;
+    ob.offline = true;
+    pw = await patch(pe.id, function (fresh) { return { content: fresh.content + " offline" }; });
+    var pOp = ob.ops.get(pe.id);
+    ok(pw.wrote && pw.queued, "offline it says queued");
+    ok(pOp && pOp.row.content === was + " offline" && pOp.fields.indexOf("content") >= 0,
+       "the outbox holds the change (" + (pOp && JSON.stringify([pOp.row.content, was, pOp.fields])) + ")");
+    ok(pOp && !("if_modified" in pOp.row), "with no guard: the merge stands in");
+    eq(pRow.content, wasSrv, "the server untouched");
+    ob.ops.delete(pe.id);
+    obSave();
+    ob.offline = false;
+    obPaint();
+    // landed, then the read-back fails: err.wrote, with the read it was built on
+    var gets = 0;
+    api = function (path, opts) {
+      if (path === "/entries/" + pe.id && !opts && gets++ === 1) return Promise.reject(Object.assign(new Error("offline"), { http: 0 }));
+      return realApi(path, opts);
+    };
+    pErr = null;
+    try { await patch(pe.id, function (fresh) { return { content: fresh.content + " landed" }; }); } catch (e) { pErr = e; }
+    api = realApi;
+    ok(pErr && pErr.wrote === true && pErr.message === "offline", "a read-back failing after the PATCH is thrown with err.wrote");
+    ok(pErr && pErr.fresh && / landed$/.test(pRow.content) && pErr.fresh.content + " landed" === pRow.content, "carrying the read it was built on; the write on the server");
+    pErr = null;
+    try { await patch(pe.id, function () { throw Object.assign(new Error("refused"), { http: 500 }); }); } catch (e) { pErr = e; }
+    ok(pErr && !pErr.wrote, "a failure before the write has no err.wrote");
+    unplant(pe);
+  })();
+  console.log("-- the dialog frame (rule:frames): heading, footer, Close, the chats pane --");
+  (function () {
+    closeOv(); runTimers();
+    var ovOn = function () { return $("#ov").classList.contains("on"); };
+    var key = function () {};
+    var dlg = frame("A <b>made</b> title", '<div class="sscroll" id="frrows"></div>',
+      { wide: true, cls: "frt", onkey: key, footer: '<button class="pill" id="fr_a">Another</button>', close: "fr_close" });
+    eq(dlg, $("#dlg"), "frame gives back the element openDialog does");
+    eq(dlg.className, "dlg wide frt", "wide and cls go through to openDialog");
+    eq(dlg.onkeydown, key, "and onkey");
+    var kids = dlg.children;
+    eq(kids[0].tagName + "#" + kids[0].id, "H2#dlgh", "the heading first, h2#dlgh (the focus ring and the tests read it)");
+    eq(kids[0].textContent, "A made title", "with the caller's html");
+    eq(kids[1].id, "frrows", "the body next, the scroller in it");
+    var row = kids[kids.length - 1];
+    ok(row.classList.contains("row") && /flex-end/.test(row.getAttribute("style")) && /flex-wrap:wrap/.test(row.getAttribute("style")),
+       "the footer last: one row, at the end, wrapping");
+    eq(row.children.length, 2, "holding the caller's buttons and the Close");
+    eq(row.children[0].id, "fr_a", "the caller's first");
+    var cl = row.children[1];
+    eq(cl.id + "|" + cl.className + "|" + cl.textContent, "fr_close|pill go|Close", "the default Close: its id, pill go, Close");
+    eq(cl.onclick, shutOv, "wired to shutOv, as every plain Close was");
+    openOv();
+    eq(document.activeElement, $("#fr_a"), "openOv focuses the first control, as before");
+    ok(ovOn(), "the dialog is up");
+    click(cl); runTimers();
+    ok(!ovOn(), "Close reaches shutOv: the morph, then closeOv");
+
+    frame("Bare", "<p>words</p>", { footer: false, close: "fr_none" });
+    ok(!$("#dlg").querySelector(".row") && !$("#fr_none"), "footer: false is no footer row, and no Close");
+    eq($("#dlg").className, "dlg", "and no option is a plain dialog");
+    frame("Own buttons", "<p>words</p>", { footer: '<button class="pill" id="fr_no">Cancel</button>' });
+    ok($("#fr_no") && $("#dlg").querySelectorAll(".row button").length === 1, "a footer of the caller's own: no Close added");
+    var fn = featNote("reports");
+    frame("Noted", "<p id=\"frp\">x</p>", { note: "reports" });
+    eq($("#dlgh").nextElementSibling.id === "frp" ? "" : "note", fn ? "note" : "", "note: the feature's note under the heading, when it is off");
+
+    var went = 0;
+    frame("Made pane", '<div class="chrows" id="frpane"></div>',
+      { cls: "qview", back: { id: "frback", stat: "frstat", extra: '<button type="button" class="chnew" id="frx">+</button>', go: function () { went++; } } });
+    var sec = $("#dlg").children[0];
+    eq(sec.tagName + "." + sec.className + "|" + sec.getAttribute("aria-label"), "SECTION.chpane|made pane",
+       "back: the chats pane, labelled by its title in lower case");
+    var hd = sec.children[0];
+    eq(hd.className, "chhdr", "its header first");
+    eq(hd.children[0].id + "|" + hd.children[0].className + "|" + hd.children[0].getAttribute("aria-label"), "frback|chback|Close",
+       "the chback, Close when not from the chats");
+    eq(hd.children[1].className + ">" + hd.children[1].children[0].id + "+" + hd.children[1].children[1].id, "chwho>dlgh+frstat",
+       "then .chwho: h2#dlgh and the status span");
+    eq(hd.children[2].id, "frx", "then the header's own buttons");
+    eq(sec.children[1].id, "frpane", "the body under the header, inside the pane");
+    click($("#frback"));
+    eq(went, 1, "a tap on it is the caller's go");
+    frame("Made pane", "", { back: { id: "frback", from: true, statText: "some words" } });
+    eq($("#frback").getAttribute("aria-label"), "Back to the chats", "from the chats: Back to the chats");
+    eq($("#dlg").querySelector(".chstat").textContent + "|" + $("#dlg").querySelector(".chstat").id, "some words|", "statText: a status with words and no id");
+    frame("Made pane", "", { back: { id: "frback" } });
+    openOv();
+    click($("#frback")); runTimers();
+    ok(!ovOn(), "with no go and not from the chats, the back closes");
+
+    // every moved site: its heading is h2#dlgh, and its Close is the frame's
+    var some = st.all.find(function (e) { return !e.deleted; }).id;
+    var moved = [["openReports", "rp_close", function () { openReports(); }], ["openStats", "s_close", function () { openStats(); }],
+                 ["openWhatsNew", "wn_close", function () { openWhatsNew(); }], ["openApps", "cap_close", function () { openApps(); }],
+                 ["openShares", "sh_close", function () { openShares(); }], ["openFeatOff", "fo_close", function () { openFeatOff([]); }],
+                 ["openExplore", "x_close", function () { openExplore(); }],
+                 ["openShareSheet", "soc_close", function () { openShareSheet(some); }]];
+    moved.forEach(function (m) {
+      m[2]();
+      runTimers();
+      ok($("#dlg").querySelector("h2#dlgh") && $("#" + m[1]) && $("#" + m[1]).onclick === shutOv,
+         m[0] + ": h2#dlgh, and #" + m[1] + " the frame's Close on shutOv");
+      closeOv(); runTimers();
+    });
+    // group 2: the dialogs with buttons of their own, in one footer row after the body
+    [["openCounter", function () { openCounter(); }, ["cnt_cancel", "cnt_ok"]],
+     ["openMore", function () { openMore(); }, ["moreClose"]],
+     ["openQuick", function () { openQuick(); }, ["quickDef", "quickDone"]],
+     ["lcarsConfirm", function () { lcarsConfirm({ title: "A made question", ok: "Do it" }); }, ["lcNo", "lcOk"]],
+     ["lcarsPrompt", function () { lcarsPrompt({ title: "Name it", value: "a made name" }); }, ["lcNo", "lcOk"]],
+     ["openDefine", function () { openDefine("zzrate"); }, ["vdNo", "vdOk"]],
+     ["openCfg", function () { openCfg(); }, ["c_cancel", "c_ok"]],
+     ["openCourse", function () { openCourse(); }, ["crsListClose"]],
+     ["openCapture", function () { openCapture(); }, []]].forEach(function (m) {
+      m[1]();
+      runTimers();
+      var d = $("#dlg"), last = d.children[d.children.length - 1];
+      ok(d.children[0].id === "dlgh" && m[2].every(function (id) { return $("#" + id) && $("#" + id).parentNode === last; }) &&
+         (m[2].length ? last.classList.contains("row")
+          : !Array.prototype.some.call(d.children, function (c) { return c.classList.contains("row"); })),
+         m[0] + ": h2#dlgh first, its own buttons (" + (m[2].join(", ") || "none") + ") in the footer row last");
+      closeOv(); runTimers();
+    });
+    // a dialog that wires the panel itself leaves nothing for the next
+    openShareSheet(some); runTimers();
+    ok($("#dlg").onclick === socTap && $("#dlg").oninput === socInput, "the share sheet wires the panel's click and input");
+    closeOv(); runTimers();
+    openFeatOff([]); runTimers();
+    ok($("#dlg").onclick === null && $("#dlg").oninput === null && $("#dlg").onkeydown === null,
+       "the next dialog inherits none of its handlers (openDialog clears them)");
+    closeOv(); runTimers();
+    var wasShown = alrt.shown, wasWhy = alrt.why;
+    alrt.shown = "yellow"; alrt.why = "a made reason";
+    // the sheet is drawn only when it has more than one row: a journal with
+    // exactly one overdue task and nothing else toasts and opens that task
+    // instead (the nightly's backup on 11-23 had one, and #al_close was
+    // null). A save under way is a second reason whatever the journal holds;
+    // alertReasons reads it inside the call, so it is put back at once.
+    var wasSave = document.body.dataset.save;
+    document.body.dataset.save = "saving";
+    openAlert();
+    if (wasSave === undefined) delete document.body.dataset.save; else document.body.dataset.save = wasSave;
+    runTimers();
+    ok($("#dlgh") && $("#al_close").onclick === shutOv && $("#dlg").classList.contains("aldlg"), "openAlert: h2#dlgh, its Close the frame's");
+    closeOv(); runTimers();
+    alrt.shown = wasShown; alrt.why = wasWhy;
+  })();
+  // the ladder (docs/design/iphone-duo.md 6): one constant, the queries by
+  // their words, three readers and one way to follow a crossing
+  await (async function () {
+    ok(typeof isMobile === "undefined" && typeof deskHead === "undefined" && typeof codDeskMQ === "undefined",
+       "the ladder: isMobile, deskHead and codDeskMQ are gone (phoneLay, deskLay, coarse)");
+    eq(LAD_Q.phone, "(max-width:" + LADDER.phone + "px), (max-width:" + LADDER.below + "px) and (max-height:" + LADDER.short + "px)",
+       "the ladder: the phone's query is LADDER's (under 600, or a short screen up to 1099)");
+    eq(LAD_Q.desk, "(min-width:" + LADDER.desk + "px)", "the ladder: the desk's from 1100");
+    ok(LADDER.two === LADDER.phone + 1 && LADDER.desk === LADDER.below + 1 && LADDER.tall === LADDER.short + 1,
+       "the ladder: each line starts a px over the one below it");
+    eq(LAD_Q.tablet, "(min-width:" + LADDER.two + "px) and (min-height:" + LADDER.tall + "px) and (max-width:" + LADDER.below + "px)",
+       "the ladder: the tablet's query is LADDER's");
+    var mobWas = TEST.mobile;
+    TEST.mobile = true;
+    ok(phoneLay() && !deskLay() && coarse(), "the ladder: a phone is the phone's, with a finger");
+    TEST.mobile = false;
+    ok(!phoneLay() && deskLay() && !coarse(), "the ladder: read at the call, never cached");
+    TEST.coarse = true;
+    ok(deskLay() && coarse(), "the ladder: a finger at the desk's width is still a finger");
+    // the focus guards follow the pointer, not the width (C3, iphone-duo.md 8)
+    ok(kbShy(), "the focus guards: a finger at the desk's width keeps its keyboard down");
+    TEST.tablet = true; TEST.coarse = false;
+    ok(tabLay() && !coarse() && !kbShy(), "the focus guards: a mouse at the tablet's width gets the focus");
+    delete TEST.tablet;
+    delete TEST.coarse;
+    ok(deskLay() && !kbShy(), "the focus guards: a mouse at the desk's width gets the focus");
+    TEST.tablet = true;
+    ok(!phoneLay() && !deskLay() && tabLay() && coarse(), "the ladder: the tablet is neither the phone nor the desk, a finger's");
+    // the tablet's split (iphone-duo.md 7): an entry opened from the list
+    // stands beside it - the phone's data-pane, the list kept as it was,
+    // the editor not slid over it; Close gives the full list back
+    var tbRow = $("#list .item"), tbId = tbRow && +tbRow.dataset.id, tbN = $("#list").querySelectorAll(".item").length;
+    ok(tbRow, "the tablet: the list has rows");
+    if (tbRow) {
+      openRow(tbId); runTimers();
+      eq(document.body.dataset.pane, "edit", "the tablet: an entry opened, the pane is the split's");
+      ok(st.sel && st.sel.id === tbId && !!$("#list").querySelector('.item[data-id="' + tbId + '"]'), "the tablet: the list kept beside it, its row there");
+      eq($("#editpane").style.transition, "", "the tablet: no slide over the list (the phone's)");
+      eq($("#bClose").onclick, closeRow, "the tablet: ✕ closes the entry");
+      showAs("tasks"); runTimers();
+      ok(st.sel && st.sel.id === tbId && document.body.dataset.pane === "edit", "the tablet: Tasks beside the open entry, as the List");
+      showAs("list"); runTimers();
+      closeRow(); runTimers();
+      ok(!st.sel && document.body.dataset.pane === "list" && !!$("#list").querySelector('.item[data-id="' + tbId + '"]'),
+         "the tablet: Close gives the full list again");
+    }
+    delete TEST.tablet;
+    // a crossing flips the phone's and the desk's queries together: each
+    // onLadder function runs once, after both
+    var runs = 0;
+    onLadder(function () { runs++; });
+    ok(TEST.mqFns.length >= 4, "the ladder: its queries' changes are listened to");
+    TEST.mobile = true;
+    TEST.mqFns.forEach(function (fn) { fn({}); });
+    eq(runs, 0, "the ladder: nothing runs inside the change event");
+    await Promise.resolve();
+    eq(runs, 1, "the ladder: one crossing, one run");
+    TEST.mobile = mobWas;
+    TEST.mqFns.forEach(function (fn) { fn({}); });
+    await Promise.resolve();
+    eq(runs, 2, "the ladder: and back");
+  })();
+  // Number One waiting while the captain is elsewhere (engAskWatch): the list
+  // fetched off the chats lights the Chats count, a new wait is a toast with
+  // Answer once, not again while it lasts, and again after it ends
+  await (async function () {
+    var engWas = engApi, keyWas = lsGet("lcars.deck.engkey", ""), no1 = "idle";
+    var told = function () { return $("#toast").classList.contains("on") && /is waiting on your answer/.test($("#toast").textContent); };
+    lsSet("lcars.deck.engkey", "w".repeat(40));
+    engApi = function (path) {
+      if (path === "") return Promise.resolve({ engineers: [{ name: NO1, title: NO1_TITLE, status: no1 }], deploy: {}, seat: null });
+      return engWas.apply(null, arguments);
+    };
+    closeOv(); hideToast(); eng.no1Blocked = undefined;
+    await engListFetch(true);
+    ok(!told(), "the watch: Number One idle, no toast");
+    no1 = "blocked";
+    await engListFetch(true);
+    ok(told() && /^Number One is waiting/.test($("#toast").textContent), "the watch: a new wait on a question is a toast");
+    eq(($("#toast").querySelector("button.tact") || {}).textContent, "Answer", "the watch: with Answer");
+    ok(/\d/.test($("#bChat").textContent) && $("#bChat").classList.contains("hot"), "the watch: and the Chats count lit");
+    hideToast();
+    await engListFetch(true);
+    ok(!told(), "the watch: the same wait is told once");
+    no1 = "working"; await engListFetch(true);
+    no1 = "blocked"; await engListFetch(true);
+    ok(told(), "the watch: the next wait is told again");
+    // never over his own thread (Uhura's final verdict, 3a): the page's route
+    // naming it counts, as on a cold load before #ov is up; and a toast up
+    // already goes when his thread comes up (placeToast's tick)
+    var at = location.pathname + location.search;
+    hideToast(); no1 = "working"; await engListFetch(true);
+    history.replaceState(history.state, "", BASE + "chats/eng-" + NO1);
+    no1 = "blocked"; await engListFetch(true);
+    ok(!told(), "the watch: no toast while his thread is the page's route");
+    history.replaceState(history.state, "", at);
+    no1 = "working"; await engListFetch(true);
+    no1 = "blocked"; await engListFetch(true);
+    ok(told(), "the watch: told elsewhere");
+    history.replaceState(history.state, "", BASE + "chats/eng-" + NO1);
+    placeToast();
+    ok(!told(), "the watch: a toast up goes when his thread comes up");
+    history.replaceState(history.state, "", at);
+    hideToast(); no1 = "idle"; await engListFetch(true);
+    engApi = engWas; lsSet("lcars.deck.engkey", keyWas); eng.list = null; eng.no1Blocked = undefined;
+  })();
+  // the variables' journal half (vars.js, appended after this file)
+  if (typeof varsDom === "function") await varsDom();
+  // the routines' (routines.js, appended after this file)
+  if (typeof routinesDom === "function") await routinesDom();
+  // the chat's orders and doors (chatorders.js, appended after this file)
+  if (typeof chatOrdersDom === "function") await chatOrdersDom();
+  // the crew's acts' requests and sheets (crewacts.js, appended after this file)
+  if (typeof crewActsDom === "function") await crewActsDom();
   console.log("\n-- the real database was never touched --");
   ok(TEST.fetches.every(function (f) { return f.indexOf("http") < 0; }), "all traffic was mocked");
 

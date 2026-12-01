@@ -1,0 +1,19 @@
+# Drains deferred and retried crew runs (`crew.py tick`), started every five
+# minutes by lcars-crew-queue.timer and installed by `crew.py install`.
+# Same resource limits as lcars-crew@.service: a caught-up run executes here.
+[Unit]
+Description=LCARS crew: catch-up queue
+After=lcars.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/lcars
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/lcars/scripts/crew.py tick
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+MemoryHigh=1G
+MemoryMax=1500M
+TimeoutStartSec=95min
+SuccessExitStatus=75

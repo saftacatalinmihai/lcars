@@ -7,8 +7,9 @@ each engineer a voice of their own (`SAY_PERSONAS` in `index.html`, the
 for the ten, and `scripts/voices.py` is how. Nothing is made until Number
 One says so: `design` costs credits, `create` takes a voice slot.
 
-**Done (the captain, 2026-10-28):** the ten voices in `SAY_PERSONAS` are as
-the captain tested them. Moreau's designed voice and a voice chooser in
+**Done (the captain, 2026-10-28):** the ten voices (in the `voices`
+entry since 2026-12-01; `SAY_PERSONAS` ships premade ones) are as the
+captain tested them. Moreau's designed voice and a voice chooser in
 the chat are not planned.
 
 ## The account (2026-10-27, `voices.py account`)
@@ -51,22 +52,25 @@ The 24 previews, playable side by side: the Reports page, "Engineer
 voices: eight designs, three previews each". The files are in Data's
 research folder (`research/data-lqj/voices/`, each label's JSON with the
 three ids), so a swap is `voices.py create <the 2nd or 3rd id>` after a
-delete on the account, and the new id into `SAY_PERSONAS`.
+delete on the account, and the new id into the `voices` entry.
 
-| key | voice on the account | voice_id |
-|---|---|---|
-| `obrien` | LCARS O'Brien | `6ijMa1V79cSgKFajQ1MJ` |
-| `jake` | LCARS Jake Sisko | `D5jX9uNN2gWmpGT5wjgu` |
-| `zimmerman` | LCARS Zimmerman | `NW8z12mbEc5OMACVQnTn` |
-| `mendez` | LCARS Mendez | `maqNAqQFaOeQR9UiWrYj` |
-| `sato` | LCARS Hoshi Sato | `MvvRmmFIVfFYwEMPohl9` |
-| `kim` | LCARS Harry Kim | `jXGs9HQNLAMsGHceIqAi` |
-| `okafor` | LCARS Okafor | `yIsaMLKSEBHinbKOp2v3` |
-| `laforge` | LCARS La Forge | `e5RaTgzIYa1kZn0EPWCj` |
-| `esposito` | LCARS Esposito | `YiahGdOf4Xvr3BfPfcKM` |
-| `data` | LCARS Data | `F878ZnHzQZOEg8lM1EYW` (preview 3; preview 1, `6RTULwJNrTgTXBqcMfQk`, kept first and swapped on the captain's word) |
+| key | voice on the account |
+|---|---|
+| `obrien` | LCARS O'Brien |
+| `jake` | LCARS Jake Sisko |
+| `zimmerman` | LCARS Zimmerman |
+| `mendez` | LCARS Mendez |
+| `sato` | LCARS Hoshi Sato |
+| `kim` | LCARS Harry Kim |
+| `okafor` | LCARS Okafor |
+| `laforge` | LCARS La Forge |
+| `esposito` | LCARS Esposito |
+| `data` | LCARS Data (preview 3; preview 1 kept first and swapped on the captain's word) |
 
-In `SAY_PERSONAS` (index.html) with the styles and backups below.
+Their ids are the account's, and live in the captain's `voices` settings
+entry with the styles and backups below; they spoke from `SAY_PERSONAS`
+until the public release took them out (2026-12-01): the page now ships
+premade voices, which every account has, and the entry wins over them.
 
 Later the same day, on the captain's word: "Narator" and "Ro FE" deleted
 (`voices.py delete`, the name checked first), freeing two slots; three
@@ -87,7 +91,7 @@ Their previews: "Engineer voices: Data, Esposito, Moreau" in Reports.
 
     voices.py design LABEL --description "..." --text "..."   # 3 previews, research/<name>/voices/
     voices.py create GENERATED_ID --name NAME --description "..."   # the voice_id
-    # then the `voices` settings entry (or SAY_PERSONAS):
+    # then the `voices` settings entry (never SAY_PERSONAS: the page is public):
     # {"LABEL": {"elevenlabs": VOICE_ID, "deepgram": AURA, "stability": S, "speed": V}}
 
 The key is the engineer's name's first word (`obrien` for `obrien-c33`),

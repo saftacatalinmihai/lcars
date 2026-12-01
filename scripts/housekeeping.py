@@ -21,7 +21,9 @@ What it may delete, and nothing else:
   guard below; and Claude sessions' scratch, ended or an idle engineer's,
   which reap_scratch takes itself (the regenerable deleted, the rest moved
   to the owner's research folder: docs/design/job-queue.md, "As built:
-  the scratchpads");
+  the scratchpads"). Past the swap or /tmp threshold (`relieve`) it asks
+  reap_scratch again with a lower size, for what is 100MB or more and
+  untouched for two hours, before it measures and alarms;
 - deploy logs older than DEPLOY_LOG_KEEP_DAYS and job logs older than the
   job line's JOB_KEEP_DAYS (engineer.py's state dir);
 - Playwright browser builds no installed Playwright names (its .links), and
@@ -67,6 +69,9 @@ MEM_LOW_MB = 2048
 SWAP_HIGH_PCT = 60
 DISK_HIGH_PCT = 80
 TMP_UNKNOWN_HIGH_MB = 1024
+# /tmp's whole use, for `relieve` alone: sessions' scratch is known, so the
+# alarm above never counts it, and unknown files are part of this too.
+TMP_USED_HIGH_MB = 1024
 DB_RE = re.compile(r".*\.db(-wal|-shm|-journal|\.gz|\.prev.*)?$")
 CORE_RE = re.compile(r"core(\.\d+)?|.*\.dmp")
 
@@ -362,17 +367,18 @@ def sweep(dry, now=None):
     return {"freed": freed, "kept": kept, "bytes": sum(s for _, s, _ in freed), "moved": moved}
 
 
-def scratch(dry, now, freed):
+def scratch(dry, now, freed, big_mb=None):
     """Claude sessions' scratch, taken by engineer.py's reap_scratch itself
     rather than deleted here: it splits a session's files (the regenerable
     deleted, the rest moved to the owner's research folder), which the
     guard's whole-tree delete cannot, and its own rules keep what a
     process, a job or an engineer's turn still needs. Each taken directory
-    goes on `freed`; returns [(from, to, bytes)] for the files moved."""
+    goes on `freed`; returns [(from, to, bytes)] for the files moved.
+    `big_mb`: reap_scratch's, the size that need not wait its usual hours."""
     import engineer as E
     moved, why, sizes = [], {}, {}
     try:
-        gone, _ = E.reap_scratch(now, dry=dry, moved=moved, why=why, sizes=sizes)
+        gone, _ = E.reap_scratch(now, dry=dry, moved=moved, why=why, sizes=sizes, big_mb=big_mb)
     except OSError:
         return []
     for g in gone:
@@ -382,6 +388,49 @@ def scratch(dry, now, freed):
                       else why.get(g, "taken").replace("taken: ", "a Claude session's scratch, ")
                       + (f"; {n} files moved to research" if n else "")))
     return moved
+
+
+def pressure():
+    """What is past the swap or /tmp threshold, in words, or "". Read
+    before the full measure, which is slow and is what the alarms judge."""
+    mem, t = meminfo(), disk(TMP) or {}
+    out = []
+    if mem and mem["swap_pct"] > SWAP_HIGH_PCT:
+        out.append(f"swap {mem['swap_pct']}%")
+    if t.get("used_mb", 0) > TMP_USED_HIGH_MB:
+        out.append(f"/tmp {t['used_mb']}MB")
+    return " and ".join(out)
+
+
+def relieve(s, dry, now=None):
+    """Short of room: reap_scratch again at the pressed size, its rules
+    otherwise whole, so the alarm that follows is about what no reap could
+    take (2026-11-05: Number One removed a 585MB scratch by hand at swap
+    95%). What it takes joins the sweep `s`; a dry sweep took nothing, so
+    what that already names is left out here, not counted twice. Returns
+    None with no pressure, else {"why", "freed", "bytes", "text"}, and
+    logs the text: the run may have nothing left to alert about."""
+    import engineer as E
+    why = pressure()
+    if not why:
+        return None
+    now = now or time.time()
+    seen = {path for path, _, _ in s["freed"]}
+    got, moved = [], []
+    for m in scratch(dry, now, got, big_mb=E.SCRATCH_PRESSED_MB):
+        if not any(within(m[0], path) for path in seen):
+            moved.append(m)
+    got = [g for g in got if g[0] not in seen]
+    s["freed"] += got
+    s["moved"] = s.get("moved", []) + moved
+    n = sum(size for _, size, _ in got)
+    s["bytes"] += n
+    who = ", ".join(f"{E.scratch_owner(os.path.basename(os.path.dirname(path)))} {size / MB:.0f}MB"
+                    for path, size, _ in sorted(got, key=lambda g: -g[1])[:5])
+    text = (f"{why}: {'would take' if dry else 'took'} {n / MB:.0f}MB of big idle scratch early ({who})" if got
+            else f"{why}: no big idle scratch to take")
+    print(f"housekeeping: {text}", file=sys.stderr)
+    return {"why": why, "freed": got, "bytes": n, "text": text}
 
 
 # ---- the measurements -------------------------------------------------------------
@@ -549,6 +598,8 @@ def measure(p, known):
     except OSError:
         pass
     m["logs"] = {"count": len(logs), "mb": round(sum(size_of(x) for x in logs) / MB, 1)}
+    import engineer as E
+    m["pinned"] = sorted(E.pinned_names())
     return m
 
 
@@ -560,7 +611,8 @@ def alarms(m):
     # reading is the work's, not a leak, and is only reported
     at_rest = m["load"][0] < m["cpus"] / 2
     if mem and mem["available_mb"] < MEM_LOW_MB and at_rest:
-        out.append(f"memory at rest {mem['available_mb']}MB available, under {MEM_LOW_MB}MB")
+        out.append(f"memory at rest {mem['available_mb']}MB available, under {MEM_LOW_MB}MB"
+                   + (f"; pinned, each kept running: {', '.join(sorted(m['pinned']))}" if m.get("pinned") else ""))
     if mem and mem["swap_pct"] > SWAP_HIGH_PCT:
         who = ", ".join(f"{g} {mb}MB" for g, mb in m["swap"]["cgroups"][:3])
         rest = mem["swap_used_mb"] - m["swap"]["process_mb"]
@@ -577,11 +629,13 @@ def alarms(m):
 
 
 def run(dry):
-    """One pass: the sweep first, so the numbers are what is left."""
+    """One pass: the sweep, and past a threshold the early reap, first, so
+    the numbers and the alarms are what is left."""
     s = sweep(dry)
+    early = relieve(s, dry)
     p = paths()
     m = measure(p, [x for x, _, _ in s["freed"]] if dry else [])
-    return {"dry": dry, "sweep": s, "m": m, "alarms": alarms(m)}
+    return {"dry": dry, "sweep": s, "m": m, "alarms": alarms(m), "early": early}
 
 
 def report(r):
@@ -591,6 +645,8 @@ def report(r):
     verb = "Would free" if r["dry"] else "Freed"
     lines = [f"**{verb} {s['bytes'] / MB:.0f}MB** in {len(s['freed'])} item{'s' if len(s['freed']) != 1 else ''}."
              if s["freed"] else "Nothing old enough to delete.", ""]
+    if r.get("early"):
+        lines += [f"**Short of room:** {r['early']['text']}.", ""]
     if r["alarms"]:
         lines += ["**Past a threshold:**"] + [f"- {a}" for a in r["alarms"]] + [""]
     if mem:

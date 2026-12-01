@@ -74,6 +74,44 @@ for name in ("soft", "txt2", "red-light", "red-lighter"):
     rr = ratio(fg, "0d0d10") if fg else 0
     chk(rr >= 4.5, f"2.6 --{name} on panel is AA ({rr:.2f}:1)")
 
+# the pane's layouts: a filter's bar gone grey is --soft on --line3, flat (ui-rules.md, "The pane's layouts")
+_tok = lambda n: (lambda m: m and (m.group(1) if len(m.group(1)) == 6 else "".join(c * 2 for c in m.group(1))))(
+    re.search(r"--%s:\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\b" % re.escape(n), style))
+rr = ratio(_tok("soft"), _tok("line3")) if _tok("soft") and _tok("line3") else 0
+chk(rr >= 4.5, f"2.6 --soft on --line3, an unread filter's bar, is AA ({rr:.2f}:1)")
+chk("#side .grp.layoff .lbl{background:var(--line3);color:var(--soft);box-shadow:none}" in style,
+    "2.6 and that bar is flat: no sheen over its letters")
+rr = ratio(_tok("dim") or dim, _tok("panel3")) if _tok("panel3") else 0
+chk(rr >= 4.5, f"2.6 --dim on --panel3, a filter's control put out, is AA ({rr:.2f}:1)")
+# rule:layouts - a task's row in the pane is --panel2, and its kind is named in the kind's colour on it
+for name in ("amber", "orange", "purple", "blue", "green", "red", "sky"):
+    rr = ratio(_tok(name), _tok("panel2")) if _tok(name) and _tok("panel2") else 0
+    chk(rr >= 4.5, f"2.6 --{name} on --panel2, a kind's name on a task's row in the pane, is AA ({rr:.2f}:1)")
+chk("#lay .tkrow{--segbg:var(--panel2)}" in style, "2.6 and that is the row's fill in the pane")
+
+# the code view's text tokens: each names a palette colour, checked on the black field
+for name in ("syn-kw", "syn-str", "syn-com", "syn-num"):
+    m = re.search(r"--%s:\s*var\(--([a-z0-9-]+)\)" % name, style)
+    h = m and re.search(r"--%s:\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\b" % m.group(1), style)
+    fg = h and (h.group(1) if len(h.group(1)) == 6 else "".join(c * 2 for c in h.group(1)))
+    rr = ratio(fg, "000000") if fg else 0
+    chk(rr >= 4.5, f"2.6 --{name} on the black field is AA ({rr:.2f}:1)")
+
+# a field being typed in is a brighter fill (ui-rules.md, "No glow"): the
+# mix its :focus-visible names, worked out from :root's hexes, keeps the
+# field's text (--txt) and its placeholder (--dim) at AA
+def _hex(name):
+    h = re.search(r"--%s:\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\b" % re.escape(name), style).group(1)
+    return h if len(h) == 6 else "".join(c * 2 for c in h)
+fm = re.search(r"input:focus-visible,[^{]*\{[^}]*background:color-mix\(in srgb,var\(--([\w-]+)\) (\d+)%,var\(--([\w-]+)\)\)", style)
+chk(fm is not None, "2.6 a focused field's fill is a mix of two tokens")
+if fm:
+    a, pc, b = _hex(fm.group(1)), int(fm.group(2)) / 100, _hex(fm.group(3))
+    fill = "".join("%02x" % round(int(a[i:i+2], 16) * pc + int(b[i:i+2], 16) * (1 - pc)) for i in (0, 2, 4))
+    for name in ("txt", "dim"):
+        rr = ratio(_hex(name), fill)
+        chk(rr >= 4.5, f"2.6 --{name} on a focused field (#{fill}) is AA ({rr:.2f}:1)")
+
 # --- bleeding section bars are not clipped by their own scroller ---
 # .shead/.kh reach past the dialog's padding with a negative margin; the
 # scroller they sit in has to give that back, or overflow-y clips them
@@ -149,7 +187,7 @@ chk(re.search(r"[\"'][0-9a-f]{32,}[\"']", src) is None,
     "voice: no api key is baked into the page")
 chk("encoding: \"linear16\"" in src,
     "voice: deepgram is sent raw pcm, which every browser can produce")
-chk('new WebSocket(dgUrl(rate), pttProto(token))' in src,
+chk('new WebSocket(o.url, pttProto(o.token))' in src and "function dgStream(o)" in src,
     "voice: the key travels as a websocket subprotocol, the only header a browser has")
 chk("m.speech_final" in src and 'm.type === "UtteranceEnd"' in src,
     "voice: an utterance is flushed on an end of speech, not on every final fragment")
@@ -182,7 +220,9 @@ chk('TASK_WORDS.join("|")' in src.split("const TASK_LINE")[1][:200],
 chk(".tkrow" in style and ".tkage.old" in style and ".tktick" in style, "tasks: the board has its tick and its staleness colour")
 
 # --- new since the last visit ---
-chk(".item.fresh" in style and ".newtag" in style,
+# its green "new" tag is the colour and the words both (the green edge down
+# the row went with the outlines: ui-rules.md, "No outlines on rounded elements")
+chk(".newtag" in style and 'fresh ? `<span class="newtag">new</span>`' in src,
     "fresh: a new row is marked in colour and in words")
 
 # --- reading aloud ---
@@ -223,18 +263,24 @@ for layout, want in [("calYearHtml", 1), ("calCellHtml", 1), ("calWeekHtml", 1),
 chk('closest("[data-drop]")' in src,
     "calendar: the drag finds its target by that attribute and nothing else")
 
-# --- the calendar and the filter bar ---
-# One answer to "does this row pass the filters", shared by the list and the
-# calendar; the two having separate copies is how they would quietly diverge.
-chk("st.all.filter(makeRowFilter(false))" in src, "filters: the list builds st.view with it")
-chk(src.count("makeRowFilter(true)") == 2,
-    "filters: and both calendar indexes ask the same question")
-chk("if (skipDates && c.byDate) continue;" in src,
-    "filters: the calendar skips the date range, whose axis it already is")
-chk(src.count("byDate: true") == 2,
-    "filters: which is marked on the two date controls themselves")
-chk("function calFilterCount(" in src and "!c.byDate" in src,
+# --- the views and the filter bar ---
+# One answer to "does this row pass the filters" (rowFilter), shared by the
+# list, the calendar, the planner, the task board and the media view; a view
+# having a copy of its own is how they would quietly diverge. What a view
+# leaves out is a list of names (SKIPS), read by the test and by the count.
+chk("st.all.filter(rowFilter())" in src, "filters: the list builds st.view with it")
+chk(src.count("rowFilter(SKIPS.month)") == 2 and src.count("rowFilter(SKIPS.plan)") == 1,
+    "filters: both calendar indexes and the planner ask the same question, by their lists")
+chk("test: rowFilter(skips)," in src and src.count("function rowFilter(") == 1,
+    "filters: and so do the task board and the media view (taskNarrow's test is the one rule)")
+chk("if (skip.has(c.name)) continue;" in src,
+    "filters: a control a view names is not asked of the row")
+chk('const SKIPS_DATED = ["since", "until", "sort"];' in src,
+    "filters: the calendar and the planner leave out the date range, whose axis it already is")
+chk("function calFilterCount() { return filterCount(SKIPS.month); }" in src,
     "filters: a narrowed grid says so, counting only the filters it applied")
+chk("makeRowFilter" not in src and "byDate" not in src,
+    "filters: no second way to say what a view skips")
 
 # --- moving an entry ---
 # A drag is a write, and it is held to the same manners the editor's Save is.
@@ -276,10 +322,21 @@ chk("CAL_HOLD" in src and 'pointerType === "touch"' in src,
     "move: a finger has to hold still before it is carrying anything")
 chk('addEventListener("touchmove", calNoScroll, { passive: false })' in src,
     "move: and only then is the page's own scrolling taken off it")
-chk("calRepaint = null" in src.split("function closeOv(")[1][:500],
+# the calendar's leaving is its own (calLeave), run by closeOv while it is a sheet
+cal_leave = src.split("function calLeave(")[1].split("\n}")[0]
+chk("calRepaint = null" in cal_leave and "calLeave();" in src.split("function closeOv(")[1][:700],
     "calendar: closing the overlay takes its repaint with it")
-chk("calDragDrop(false)" in src.split("function closeOv(")[1][:500],
+chk("calDragDrop(false)" in cal_leave,
     "calendar: and puts down anything still in mid-air")
+# the pane's layouts (docs/design/views-as-layouts.md): closeOv is the
+# overlay's alone, and the list's drawing is apart from its rows
+close_ov = src.split("function closeOv(")[1].split("\n}")[0]
+chk('viewLeft("ov")' in close_ov and "layLeave" not in close_ov and "st.lay" not in close_ov,
+    "layouts: closing a dialog lets go of the sheet's view and leaves the pane's layout alone")
+chk("function listPaint(keep)" in src and 'if (st.lay === "list") listPaint(keep);' in src and "else listWait(same, keep);" in src,
+    "layouts: the list is drawn only while it shows; its rows are built at every refresh")
+chk("if (listStale || !st.view.length || !l.scrollHeight) return false;" in src and "if (listStale) return;" in src,
+    "layouts: the list's window stands down while it waits")
 
 # --- possibly related ---
 chk("#rd_rel:empty{display:none}" in style.replace(" ", ""),
@@ -314,13 +371,13 @@ chk("STACK_MAX" in src, "stack: the shelf has a depth")
 for bid in ["bStackClear"]:
     m = re.search(r'id="%s"[^>]*' % bid, src)
     chk(m and "aria-label" in m.group(0), f"stack: #{bid} has an aria-label")
-# in the phones' own block: the first max-width:820px query in the style
-# is any one-line rule (0.183.5's version mark made it one)
-chk(re.search(r'#stackpane\{[^}]*\}', style.split("phones / small tablets")[1]) is not None,
+# in the block below the desk (the phone's and the tablet's): the stack has
+# no third column there
+chk(re.search(r'#stackpane\{[^}]*\}', style.split("below the desk: the phone and the tablet")[1]) is not None,
     "stack: on a phone it docks to the bottom edge instead of taking a column")
 
 # --- templates ---
-chk("TPL_KIND_LINE" in src and "kind::" in src, "templates: a kind:: header sets the new entry's kind")
+chk("TPL_SETTERS" in src and "kind::" in src, "templates: a kind:: header sets the new entry's kind")
 chk("TPL_CURSOR" in src and "setSelectionRange" in src, "templates: {cursor} places the caret")
 
 # --- quick capture ---
@@ -340,7 +397,7 @@ chk('body[data-amb="on"] #amb{' in style.replace("\n", "").replace("  ", ""),
 chk("if (ambOn) { ev.preventDefault(); ambStop(); return; }" in src,
     "ambient: any key hands the console straight back")
 amb = src.split("function idleArm(")[1][:700]
-chk('classList.contains("dirty")' in amb and "vx.on" in amb and "tts.on" in amb,
+chk("isDirty()" in amb and "vx.on" in amb and "tts.on" in amb,
     "ambient: unsaved work, a dialog, the microphone and a voice all hold it back")
 chk('id="ambexit"' in src and "aria-label" in re.search(r'id="ambexit"[^>]*', src).group(0),
     "ambient: the way out has an aria-label")

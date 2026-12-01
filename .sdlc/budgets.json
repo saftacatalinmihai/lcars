@@ -1,0 +1,18 @@
+{
+  "_doc": "The growth gate's budgets (docs/design/sdlc-agents.md 8): the captain's, edited by hand in an editor or git; every Claude session's protect-gates hook refuses an edit, his own too. Numbers only tighten. null: that line is not checked.",
+  "enforce": false,
+  "warnFeatures": 5,
+  "prodPathspecs": ["lcars*.h", "lcars.c", "lcars_cli.c", "lcars-ui/index.html", "lcars-ui/deck.html",
+                    "scripts/*.py", "scripts/*/*.py"],
+  "excludeGlobs": ["scripts/test_*.py", "scripts/*/test_*.py"],
+  "maxNetLocPerFeature": 123,
+  "maxNetLocPerCriterion": 60,
+  "maxRefactorNetLoc": 0,
+  "maxDuplicationPct": 2.0,
+  "maxDupIncreasePct": 0.05,
+  "trendWindow": 3,
+  "trendTolerance": 1.25,
+  "dup": {"minLines": 6, "minChars": 3},
+  "maxLoops": {"critique": 2, "review": 3, "bugfix": 3, "visual": 2},
+  "maxSubagentCalls": 30
+}

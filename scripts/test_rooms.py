@@ -422,6 +422,22 @@ class Turns(Base):
         self.assertEqual(R.title_parse(self.j.msgs()[-1]["title"])["room"], "deck")
         self.assertEqual(E.slip_turn("kim", self.j.inbox()[-1])[:2], ("no1", "deck"))
 
+    def test_a_refresh_from_the_inbox_keeps_the_order_s_room(self):
+        """laforge-c34, 2026-11-01: a refresh queued in the inbox is a slip
+        of the captain's; delivered, it made the turn the captain's 1:1, and
+        the reports after the clear went to his own room, never to No.1."""
+        self.write(me("room:: deck\nGet obrien on the chairs"))
+        self.say("obrien", "[No.1] Fix the chairs")
+        self.deliver("obrien", ("captain", E.refresh_text("obrien", int(time.time())), None))
+        self.assertEqual(self.turn("obrien"), {"from": "no1", "room": "deck"})
+        self.end("obrien", "Report: the chairs are done.")
+        slip = self.no1_slips()[-1]
+        self.assertTrue(slip["title"].startswith("number-one ← crew#deck: [crew] obrien"), slip["title"])
+        # the captain's own word in the same delivery still owns the turn
+        self.deliver("obrien", ("captain", E.refresh_text("obrien", int(time.time())), None),
+                     ("captain", "And the lights", None))
+        self.assertEqual(self.turn("obrien"), {"from": "captain", "room": "obrien"})
+
     def test_room_check(self):
         """What crew say --room accepts: main or an open project room; a
         closed one, an unknown one or a crew member's name refused."""

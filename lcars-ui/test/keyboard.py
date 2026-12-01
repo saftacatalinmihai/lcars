@@ -40,6 +40,7 @@ import threading
 import time
 
 import killclean  # its shards end with it when the run is killed
+import code_fake
 from playwright.sync_api import sync_playwright
 
 D = pathlib.Path(__file__).resolve().parent.parent
@@ -60,8 +61,8 @@ ROWS = [{
     ("weight", "weight", "", 80.0),
     ("weight", "weight", "", 79.6),
     # a course, so the navigator (the one chat's pane, in its sheet) is swept
-    ("trip", "Up the Bucegi", json.dumps({"v": 1, "depart": "2026-10-12T08:00", "notes": "",
-     "points": [{"name": "Busteni", "lat": 45.41, "lon": 25.53, "stay": 0}, {"name": "Omu", "lat": 45.445, "lon": 25.457, "stay": 0}],
+    ("trip", "Up the Crests", json.dumps({"v": 1, "depart": "2026-10-12T08:00", "notes": "",
+     "points": [{"name": "Lowfield", "lat": 45.41, "lon": 5.53, "stay": 0}, {"name": "Highcrest", "lat": 45.445, "lon": 5.457, "stay": 0}],
      "legs": [{"mode": "foot_hiking"}]}), 0),
 ])]
 ENGS = [{"name": "moreau-abc", "title": "Ilse Moreau", "task": "a task", "status": "idle",
@@ -133,7 +134,7 @@ CHECK_JS = """([i]) => {
     const mx = Math.min(Math.max(f.left + Math.min(f.width / 2, 40), vv.offsetLeft + 1), vv.offsetLeft + vv.width - 2);
     const top2 = document.elementFromPoint(mx, (top + bot) / 2);
     if (top2 && !(top2 === el || el.contains(top2) || top2.contains(el)))
-      covered = 'under ' + (top2.id ? '#' + top2.id : top2.tagName.toLowerCase() + '.' + top2.className).slice(0, 40);
+      covered = 'under ' + (top2.id ? '#' + top2.id : top2.tagName.toLowerCase() + '.' + top2.className).slice(0, 40) + ' saying ' + JSON.stringify((top2.textContent || '').slice(0, 80));
   }
   return { font: parseFloat(getComputedStyle(el).fontSize), focused: document.activeElement === el, covered };
 }"""
@@ -151,6 +152,9 @@ def stub(route):
     url = route.request.url.split("?")[0]
     if url.endswith("/engineer"):
         return route.fulfill(json={"engineers": ENGS, "deploy": {}})
+    code = code_fake.answer(route.request.url)
+    if code is not None:
+        return route.fulfill(json=code)
     if "/engineer/" in url:
         return route.fulfill(json={"name": "moreau-abc", "title": "Ilse Moreau", "status": "idle",
                                    "session": "s", "past": [], "git": {}, "deploy": {}, "preview": "",
@@ -223,6 +227,10 @@ def run(shard, nshards):
                   if (typeof setFocus === 'function') setFocus(false);
                   if (typeof ambStop === 'function') ambStop();
                   if (typeof vx !== 'undefined' && vx.on) voiceStop();
+                  // an earlier step's toast is not this one's view: "page places"
+                  // opened with no trip says "no such trip" for seconds, and on
+                  // the live journal's timing it still lay over "page share"'s field
+                  if (typeof hideToast === 'function') hideToast();
                   if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }""")
                 page.wait_for_timeout(150)
 
@@ -313,6 +321,8 @@ def run(shard, nshards):
                 calm(400)
                 if not page.evaluate("!!document.querySelector('#soc_cards [data-f=at]')"):
                     fail(["socsched", "missing"], "the Share sheet: Schedule… shows no reminder row")
+                # an earlier step's toast, still up on a slow run, lies over this field
+                page.evaluate("hideToast()")
                 sweep("the Share sheet, a reminder row out")
 
             # an engineer's conversation
@@ -322,56 +332,73 @@ def run(shard, nshards):
                 calm(500)
                 sweep("an engineer")
 
-            # Number One's threads: the sheet's New fields, and a chip's Rename
-            def no1_threads():
-                home()
-                page.evaluate("chatsOpen(engThread(NO1, NO1_TITLE).id)")
-                calm(500)
-                ths = "[{id: 'main', name: 'Main'}, {id: 'deck', name: 'Deck redesign'}]"
-                page.evaluate(f"() => {{ clearTimeout(chat.eng.timer); chat.eng.st = Object.assign({{}}, chat.eng.st, {{threads: {ths}}}); "
-                              "chatSheet('threads'); }")
-                calm(300)
-                sweep("Number One's threads sheet")
-                page.evaluate("chatSheet('thread', {id: 'deck'})")
-                calm(300)
-                sweep("a thread's sheet (rename)")
+            # Number One's question by data (no1-questions-in-chat, AC-2): the
+            # card's own field (Other) and the message box under it
+            def an_ask():
+                for n, js in (("a question by data", code_fake.QUESTION), ("an approval by data", code_fake.APPROVAL)):
+                    home()
+                    page.evaluate(js)
+                    calm(500)
+                    if not page.evaluate("!!document.querySelector('.chqcard:not([hidden]) .oqc')"):
+                        fail(["oqc", "missing"], f"{n}: no card of choices over the box")
+                    sweep(n)
+                    # Other… arms the message box for the answer (chat-rebuild 5.4, CO-4)
+                    if page.evaluate("(() => { const b = document.querySelector('.chqcard:not([hidden]) [data-k=other]'); if (b) b.click(); return !!b; })()"):
+                        calm(300)
+                        sweep(n + ", the box armed by Other…")
 
-            # the Rooms page (rooms.md 6): New room's fields behind +, a
-            # room's box, and a project room's Rename behind its ⋯
+            # the code view: the file tab's filter, and Ask's sheet
+            def the_code():
+                home()
+                page.evaluate(code_fake.script("codTab('file');"))
+                calm(500)
+                sweep("the code's filter")
+                page.evaluate(code_fake.SHEET)
+                calm(500)
+                sweep("the code's sheet")
+                page.evaluate("codSheetClose(); closeOv()")
+
+            # the rooms (rooms.md 6, in the chats since chat-rebuild 5.6's
+            # 6b): + 's New room asking its heading, a room's box, and a
+            # project room's Rename behind its ⋯ (a prompt of its own)
             def the_rooms():
                 home()
                 page.evaluate("openRooms()")
                 calm(500)
-                page.evaluate("document.querySelector('#rmplus').click()")
+                page.evaluate("document.querySelector('#chnew').click(); document.querySelector('#chnewsc [data-new=room]').click()")
                 calm(300)
-                if not page.evaluate("!!document.querySelector('#rmnewhead') && !document.querySelector('#rmnew').hidden"):
-                    fail(["rmnew", "missing"], "the Rooms page: + shows no New room fields")
-                sweep("the Rooms page, New room")
+                if not page.evaluate("!!document.querySelector('#lcIn')"):
+                    fail(["lcIn", "missing"], "the chats' + › Room…: no heading asked")
+                sweep("the chats' + › New room")
                 page.evaluate("""() => {
+                  closeOv();
                   const top = st.all.reduce((m, e) => Math.max(m, e.id), 0) + 1, at = st.all[0].created_at_utc;
                   const r = { id: top, kind: 'crew_room', title: 'Deck redesign', content: 'id:: deck\\nby:: captain', done_bool: 0,
                               created_at_utc: at, last_modified_at_utc: at, deleted: 0 };
                   st.all.unshift(r); st.byId.set(r.id, r); rm.gen++;
-                  rmShow('deck'); document.querySelector('#rmmore').click(); }""")
+                  openRooms('deck'); }""")
+                calm(500)
+                if not page.evaluate("rmOn() === 'deck' && !!document.querySelector('.chth .chbox')"):
+                    fail(["chbox", "missing"], "a room: no box")
+                sweep("a room, its box")
+                page.evaluate("document.querySelector('.chth .chmore').click(); document.querySelector('.chth .chsheet [data-act=rename]').click()")
                 calm(300)
-                if not page.evaluate("!!document.querySelector('#rmbox') && !!document.querySelector('#rmren')"):
-                    fail(["rmroom", "missing"], "a room: no box, or its ⋯ shows no Rename field")
-                sweep("a room, its box and Rename")
+                if not page.evaluate("!!document.querySelector('#lcIn')"):
+                    fail(["lcIn", "missing"], "a room's ⋯ Rename…: no heading asked")
+                sweep("a room's Rename")
 
-            # Tasks' filters, folded to one line on a phone (the review's
-            # finding 7): the search is behind the line's button
+            # Tasks, a layout of the pane (views-as-layouts.md): it has no
+            # field of its own, the page's one search box searches its lines
             def the_task_filters():
                 home()
-                page.evaluate("taskFiltersOpen = false; openTasks()")
+                page.evaluate("showAs('tasks')")
                 calm(300)
-                if page.evaluate("!!document.querySelector('#tkq').getClientRects().length"):
-                    fail(["tkq", "unfolded"], "Tasks: the search is on screen before the filters are unfolded")
-                page.evaluate("document.querySelector('#tkfold').click()")
-                calm(300)
-                if not page.evaluate("!!document.querySelector('#tkq').getClientRects().length"):
-                    fail(["tkq", "missing"], "Tasks: the filters' button shows no search")
-                sweep("Tasks, the filters unfolded")
-                page.evaluate("taskFiltersOpen = false")
+                if page.evaluate("!!document.querySelector('#lay input, #layown input')"):
+                    fail(["tasks", "field"], "Tasks: the layout has a field of its own (the search is the page's one box)")
+                if not page.evaluate("!!document.querySelector('#q').getClientRects().length && document.querySelector('#q').placeholder === 'Search the tasks'"):
+                    fail(["q", "missing"], "Tasks: the page's search box is not on screen over the board, or does not say what it searches")
+                sweep("Tasks in the pane")
+                page.evaluate("showAs('list', { quiet: true })")
 
             # the navigator: the one chat's pane in the course sheet
             def the_navigator():
@@ -463,7 +490,7 @@ def run(shard, nshards):
             labels = page.evaluate("paletteRows().map(r => r.label)")
             jobs = [the_list, the_editor, the_reader]
             jobs += [lambda n=n: a_page(n) for n in routes]
-            jobs += [an_engineer, no1_threads, the_rooms, the_task_filters, a_long_thread, the_navigator, a_crew_note, the_share_sheet]
+            jobs += [an_engineer, an_ask, the_code, the_rooms, the_task_filters, a_long_thread, the_navigator, a_crew_note, the_share_sheet]
             jobs += [lambda n=n: the_race(n) for n in routes + ["engineer"]]
             jobs += [lambda l=l: a_row(l) for l in labels if not any(s in l.lower() for s in SKIP_ROWS)]
             for i, job in enumerate(jobs):

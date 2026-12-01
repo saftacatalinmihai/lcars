@@ -350,7 +350,7 @@ class Rule(unittest.TestCase):
         self.assertEqual(N.fnv("a"), "e40c292c")
 
     def test_kinds_never_read(self):
-        for k in ("crew_note", "crew_yeoman", "no1_log", "task_crew", "task_crew_x", "task_no1",
+        for k in ("crew_note", "crew_yeoman", "crew_instruction", "no1_log", "task_crew", "task_crew_x", "task_no1",
                   *T.IMPORTED_KINDS):
             self.assertFalse(N.eligible({"kind": k}), k)
         for k in ("journal", "sleep", "task", "task_home", "crewx", ""):
@@ -400,7 +400,7 @@ class Roles(Base):
     def test_the_repos_note_roles(self):
         with mock.patch.object(C, "CREW_DIR", os.path.join(REPO, "crew")):
             got = C.note_roles()
-            self.assertEqual(sorted(got), ["counselor", "historian", "ops", "science", "yeoman"])
+            self.assertEqual(sorted(got), ["counselor", "historian", "ops", "review", "science", "yeoman"])
             for n in got:
                 fm, _ = C.load(n)
                 self.assertNotIn("post", fm["notes"].split())
@@ -521,6 +521,27 @@ class Watch(Base):
         w.ripen()
         self.assertEqual(self.srv.threads(), [])
         self.assertEqual(w.pending, {})
+
+    def test_a_review_takes_its_own_roles_notes_and_no_other(self):
+        """weekly-review.md 3: the captain answers the review's prompts in the
+        entry. Only @review, and only there: not in another crew report, and
+        the write path's rule (eligible) does not move."""
+        w = self.watcher()
+        w.roles["review"] = "Review"
+        self.tick(1)
+        e = self.srv.add(kind="crew_review", content="Wins:\n@review the gym, all three days")
+        other = self.srv.add(kind="crew_review", content="@yeoman do it\n> @review quoted")
+        crew = self.srv.add(kind="crew_yeoman", content="@review do it")
+        gone = self.srv.add(kind="crew_review", content="@review gone", deleted=1)
+        self.tick(25)
+        w.sync()
+        w.ripen()
+        th = self.srv.threads()
+        self.assertEqual([N.parse_thread(r["content"])["role"] for r in th], ["review"])
+        self.assertEqual(th[0]["value_int"], e["id"])
+        for r in (other, crew, gone):
+            self.assertEqual(N.note_scan(r["content"], N.note_roles_in(r, w.roles)), [], r["id"])
+        self.assertFalse(N.eligible(e))
 
     def test_a_reply_or_retry_from_the_page_queues_the_thread(self):
         w = self.watcher()
@@ -946,6 +967,31 @@ class Turn(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(N.parse_thread(self.srv.rows[tid]["content"])["status"], "answered")
 
+    def test_a_turn_reads_the_standing_instructions(self):
+        e, tid = self.thread()
+        seen = {}
+        rows = [{"id": 1, "kind": "crew_instruction", "title": "@yeoman", "content": "Stop mentioning sleep", "deleted": 0},
+                {"id": 2, "kind": "crew_instruction", "title": "@crew", "content": "Say the date first", "deleted": 0},
+                {"id": 3, "kind": "crew_instruction", "title": "@ops", "content": "Not yours", "deleted": 0}]
+        with mock.patch.object(C, "claude_once", lambda fm, argv, s: seen.update(argv=argv) or answer()(fm, argv, s)), \
+                mock.patch.object(T, "entries", lambda **q: rows):
+            rc, _ = self.go(tid)
+        self.assertEqual(rc, 0)
+        b = seen["argv"][seen["argv"].index("--append-system-prompt") + 1]
+        self.assertIn("- Stop mentioning sleep", b)
+        self.assertIn("- Say the date first", b)
+        self.assertNotIn("Not yours", b)
+        self.assertLess(b.index("Answer in plain Markdown"), b.index("The captain's standing instructions:"))
+
+    def test_a_note_in_an_entry_is_no_instruction(self):
+        # the note's own words stay the thread's: nothing of them reaches the section
+        e, tid = self.thread()
+        seen = {}
+        with mock.patch.object(C, "claude_once", lambda fm, argv, s: seen.update(argv=argv) or answer()(fm, argv, s)), \
+                mock.patch.object(T, "entries", lambda **q: []):
+            self.go(tid)
+        self.assertNotIn("standing instructions:", seen["argv"][seen["argv"].index("--append-system-prompt") + 1])
+
     def test_a_turn_answers_in_the_thread(self):
         e, tid = self.thread()
         seen = {}
@@ -1130,6 +1176,8 @@ class Changes(unittest.TestCase):
                 ("restore #4", "needs at"), ("set #4 at=y", "needs a field"), ('set #4 at=y content="x"', "not content"),
                 ("set #4 at=y text=x", "not text"), ("set #4 at=y deleted=1", "not deleted"),
                 ('set #4 at=y kind="Bad Kind"', "not a kind"), ("set #4 at=y kind=crew_yeoman", "not a kind of the"),
+                ("set #4 at=y kind=crew_instruction", "not a kind of the"),
+                ('create kind=crew_instruction title="@ops" text="x"', "not a kind of the"),
                 ("set #4 at=y kind=task_no1", "not a kind of the"), ("set #4 at=y kind=logseq_journal", "not a kind of the"),
                 ("set #4 at=y done=2", "0 or 1"), ("set #4 at=y value_int=1.5", "whole number"),
                 ("set #4 at=y value_float=lots", "not a number"), ('set #4 at=y start="soon"', "not a time"),

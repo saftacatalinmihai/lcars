@@ -35,10 +35,10 @@ Journal = test_seat.Journal
 # `agent read` shows an empty input box, so submit_if_left sleeps its 1.5s
 # and returns: the window a stop used to fall into
 HERDR = """#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 a = sys.argv[1:]
 if a[:2] == ["agent", "get"]:
-    print(json.dumps({"result": {"agent": {"agent_status": "idle"}}}))
+    print(json.dumps({"result": {"agent": {"agent_status": os.environ.get("HERDR_STATUS", "idle")}}}))
 elif a[:2] == ["agent", "prompt"]:
     with open(%r, "a") as f:
         f.write(json.dumps(a[3]) + "\\n")
@@ -76,6 +76,12 @@ class Inbox(unittest.TestCase):
         self.j = Journal()
         self.env = dict(os.environ, LCARS_ENG_STATE=self.state, LCARS_ENG_ROOT=os.path.join(self.tmp, "eng"),
                         LCARS_URL=self.j.url, LCARS_CREW_ENV=os.path.join(self.tmp, "env"),
+                        # no1-send ends by spawning a flusher in a unit of its
+                        # own, which outlived tearDown and failed in the user
+                        # journal once the env file was gone; the tests run
+                        # their flushers themselves (test_outlives' unit gets
+                        # only the keys it lists, so its spawn still happens)
+                        LCARS_ENG_SPAWN="0",
                         PATH=self.bin + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"))
 
     def tearDown(self):
@@ -116,6 +122,22 @@ class Inbox(unittest.TestCase):
         self.assertEqual(json.loads(o), {"ok": True, "sent": 2, "left": 0})
         self.assertEqual(self.prompts(), ["one", "two"])
         self.assertEqual(self.inbox(), [])
+
+    def test_an_answer_waits_out_a_turn_and_other_notes_pass_it(self):
+        answer = "[captain] ticked off your question #7: Pins. No notes."
+        self.queue(answer, "[crew] a report")
+        self.j.rows[0]["created_at_utc"] = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+        self.env["HERDR_STATUS"] = "working"
+        o, e = self.flush().communicate(timeout=30)
+        self.assertEqual(json.loads(o), {"ok": True, "sent": 1, "left": 1}, e)
+        self.assertEqual(self.prompts(), ["[crew] a report"])
+        self.assertTrue(os.path.exists(os.path.join(self.state, "no1-answer-held")), "the Stop hook's cue")
+        # the Stop hook's flush: herdr may still read working
+        p = subprocess.Popen([sys.executable, ENG, "no1-flush", "turn-over"], env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        o, e = p.communicate(timeout=30)
+        self.assertEqual(json.loads(o)["sent"], 1, e)
+        self.assertEqual(self.prompts(), ["[crew] a report", answer])
 
     def test_every_thread_s_notes_go_at_once_tagged(self):
         # threads are tags (no1-threads.md section 13), now rooms (rooms.md):

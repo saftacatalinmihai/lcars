@@ -40,6 +40,8 @@ echo "== structure (ids, balance, markup) =="
 python3 "$T/check.py" index.html
 # its AutoFill Contact rule, on made-up pages (a second)
 python3 "$T/test_check_contact.py"
+# every view the router opens named in LCARS_ROUTE_ARGS and g_ui_pages (a cold load)
+python3 "$T/routes.py"
 
 # the selector itself, on sample diffs (a second)
 echo "== --changed picks the stages (test/test_changed.py) =="
@@ -92,7 +94,10 @@ behaviour() {
   "$T/qjs" "$T/run.js" > "$tmp/qjs.out" 2>&1 || rc=$?
   # the bundle embeds real journal rows as a fixture; it is rebuilt every run
   rm -f "$T/run.js"
-  grep -E "^(section|TOTAL|RESULT|  FAIL|  xfail|SUITE|TIMED)" "$tmp/qjs.out" || :
+  # a suite's throw with its stack ("    at" lines): the deploy's run on the
+  # live journal's copy is deleted with its output, and "SUITE F THREW" alone
+  # (11-03, not seen again on two runs after) named no line to look at
+  grep -E "^(section|TOTAL|RESULT|  FAIL|  xfail|SUITE|TIMED|    at )" "$tmp/qjs.out" || :
   [ $rc = 0 ] || { echo "   FAIL: qjs exited $rc"; tail -5 "$tmp/qjs.out"; return 1; }
   grep -q "^RESULT: PASS" "$tmp/qjs.out" || { echo "   FAIL: no RESULT: PASS line"; return 1; }
   ! grep -qE "^(  FAIL|SUITE .* THREW|TIMED)" "$tmp/qjs.out"
@@ -119,7 +124,8 @@ keyboard() {
 
 # Every view at a phone's size, as a finger and a screen reader meet it:
 # test/targets.py (the 44px hit areas, the rendered rules, 320px reflow) and
-# test/axe.py (axe-core, WCAG 2.2 AA, the desk's views too), the two at once
+# test/axe.py (axe-core, WCAG 2.2 AA, the desk's views too) and test/duo.py
+# --gate (the iPhone Duo's phone-sized screens, "Fits 368"), the three at once
 # against perf.py's fake API. SCREENS=0 skips them while iterating.
 screens() {
   if [ "$SEL_SCREENS" = 0 ]; then
@@ -132,22 +138,28 @@ screens() {
     # each one's own exit status is the verdict
     python3 "$T/targets.py" > "$tmp/targets.out" 2>&1 & tp=$!
     python3 "$T/axe.py" > "$tmp/axe.out" 2>&1 & ap=$!
-    rt=0; ra=0
+    # the short phone (ui-rules.md, "Fits 368"): the iPhone Duo's three
+    # phone-sized screens, its outer display on its side first
+    python3 "$T/duo.py" --gate > "$tmp/duo.out" 2>&1 & dp=$!
+    rt=0; ra=0; rd=0
     wait $tp || rt=$?
     wait $ap || ra=$?
+    wait $dp || rd=$?
     grep -E "^(FAIL|xfail|targets:)" "$tmp/targets.out" | cut -c1-200 || :
     [ $rt = 0 ] || grep -E "^       " "$tmp/targets.out" | head -12
     grep -E "^(FAIL|       |axe:)" "$tmp/axe.out" | head -30 || :
+    grep -E "^(FAIL|duo:)" "$tmp/duo.out" | cut -c1-200 || :
+    [ $rd = 0 ] || grep -E "^       " "$tmp/duo.out" | head -12
     # a crash (a traceback, Chromium not starting) prints no FAIL line: its
     # last lines are the only word of it
-    for x in targets:$rt axe:$ra; do
+    for x in targets:$rt axe:$ra duo:$rd; do
       n=${x%%:*} r=${x#*:}
       if [ "$r" != 0 ] && ! grep -q "^FAIL" "$tmp/$n.out"; then
         echo "   FAIL: $n.py exited $r with no failed check; its last lines:"
         tail -n 15 "$tmp/$n.out"
       fi
     done
-    [ $rt = 0 ] && [ $ra = 0 ]
+    [ $rt = 0 ] && [ $ra = 0 ] && [ $rd = 0 ]
   fi
 }
 
@@ -198,6 +210,20 @@ echo "== ui rules (docs/design/ui-rules.md, test/rules.py) =="
 if [ "$SEL_AUDIT" = 0 ]; then
   off
 elif out=$(python3 "$T/rules.py"); then
+  echo "$out" | grep "^  xfail" || :
+  echo "$out" | tail -1
+else
+  echo "$out" | grep "FAIL"
+  echo "$out" | tail -1
+  exit 1
+fi
+
+# docs/design/code-rules.md's census (the redesign's step 5): counts that
+# may only go down, each pinned, a static read of the script (under a second)
+echo "== code rules (docs/design/code-rules.md, test/code_rules.py) =="
+if [ "$SEL_AUDIT" = 0 ]; then
+  off
+elif out=$(python3 "$T/code_rules.py"); then
   echo "$out" | grep "^  xfail" || :
   echo "$out" | tail -1
 else

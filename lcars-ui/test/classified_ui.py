@@ -44,6 +44,17 @@ WRONG = "not the password at all"
 S_TITLE = "Zanzibar ledger"           # the Secret entry's words, sent nowhere
 S_BODY = "quixotic marmalade protocol"
 S_EDIT = "offline xylophone amendment"
+S_VAR = "periwinkle sextant murmur"       # a Secret entry's global's value (variables.md 4)
+S_Q = "cobalt lantern orchard"            # a Secret row's title in a queried kind (variables.md 5)
+S_TPL = "saffron compass meridian"        # a Secret global a Secret template's fill reads (variables.md 7)
+# a Secret template a plain entry's button uses (template-calls.md 5): its
+# title, an input's name, its label and its options, in no plain place
+S_CALL = ("zz vermilion trellis", "zzmarzipan", "Halcyon quarry", "obsidianfork", "quillfeather")
+# a Secret row a plain template's change:: names (template-writes.md 6): its
+# title is the template's own words (plain on the server, so not scanned in
+# the requests); its text is in no plain place, and neither is in the sheet
+S_WT = "zz tamarind bellows"
+S_W = "plover gazette sundial"
 R_TEXT = "ordinary raise subject"     # the raised entry's: plain until raised
 
 
@@ -71,7 +82,7 @@ def run(binary, tmp, check):
     finally:
         s.stop()
     found = [n for n in ("lcars.db", "lcars.db-wal") if (d / n).exists() and
-             any(w.encode() in (d / n).read_bytes() for w in (S_TITLE, S_BODY, S_EDIT))]
+             any(w.encode() in (d / n).read_bytes() for w in (S_TITLE, S_BODY, S_EDIT, S_VAR, S_Q, S_TPL, S_W) + S_CALL)]
     check(found == [], f"no Secret word in lcars.db or its WAL ({found})")
 
 
@@ -129,6 +140,234 @@ def page_run(b, s, rid, check):
     check(row.get("classification") == 2 and row.get("title") == "" and row.get("content") == ""
           and str(row.get("sealed", "")).startswith("lcs1."), "the server holds an envelope and empty columns")
     check(p.evaluate(f"st.byId.get({sid}).content") == S_BODY, "the page holds its text, in memory")
+
+    print("a Secret entry's global, read from a plain entry and from a Secret one")
+    p.evaluate("startNew({kind: 'note', title: 'zz hush', content: ''}, 'New entry')")
+    p.fill("#content", "global.zzhush:: " + S_VAR)
+    p.click("#edcls")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => clsSecret(e) && e.title === 'zz hush')", timeout=10000)
+    p.evaluate("startNew({kind: 'note', title: 'zz plain reader', content: ''}, 'New entry')")
+    p.fill("#content", "the word is {=zzhush}")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => !clsSecret(e) && e.title === 'zz plain reader')", timeout=10000)
+    pid = p.evaluate("st.all.find(e => e.title === 'zz plain reader').id")
+    p.evaluate(f"select({pid}); setRead(true)")
+    p.wait_for_selector("#rd_content button.var", timeout=5000)
+    rd = p.inner_html("#rd_content")
+    check("not defined" in rd and S_VAR not in rd, "a plain entry cannot read a Secret entry's global, nor learn it is there")
+    p.evaluate("startNew({kind: 'note', title: 'zz secret reader', content: ''}, 'New entry')")
+    p.fill("#content", "the word is {=zzhush}")
+    p.click("#edcls")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => clsSecret(e) && e.title === 'zz secret reader')", timeout=10000)
+    qid = p.evaluate("st.all.find(e => e.title === 'zz secret reader').id")
+    p.evaluate(f"select({qid}); setRead(true)")
+    p.wait_for_selector("#rd_content button.var", timeout=5000)
+    check(S_VAR in p.inner_text("#rd_content"), "a Secret one reads it, unlocked")
+
+    print("a query over a kind holding a Secret row, from a plain entry and a Secret one")
+    p.evaluate("startNew({kind: 'zzexpq', title: '', content: ''}, 'New entry')")
+    p.fill("#e_head", S_Q)
+    p.fill("#content", "a Secret row of a queried kind")
+    p.click("#edcls")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => clsSecret(e) && e.title === %s)" % json.dumps(S_Q), timeout=10000)
+    p.evaluate("startNew({kind: 'zzexpq', title: 'zz plain row', content: 'plain'}, 'New entry')")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => e.title === 'zz plain row')", timeout=10000)
+    qsrc = "{=count(q(kind: zzexpq))} rows\n{=table(q(kind: zzexpq), title as \"T\")}\n{=list(q(kind: zzexpq))}"
+    p.evaluate("startNew({kind: 'note', title: 'zz plain query', content: ''}, 'New entry')")
+    p.fill("#content", qsrc)
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => !clsSecret(e) && e.title === 'zz plain query')", timeout=10000)
+    pq = p.evaluate("st.all.find(e => e.title === 'zz plain query').id")
+    p.evaluate(f"select({pq}); setRead(true)")
+    p.wait_for_selector("#rd_content .varblk", timeout=5000)
+    rd = p.inner_html("#rd_content")
+    check(S_Q not in rd and "zz plain row" in rd and ">1</button> rows" in rd,
+          "a plain entry's query leaves a Secret row out: its table, its list and its count")
+    p.evaluate("startNew({kind: 'note', title: 'zz secret query', content: ''}, 'New entry')")
+    p.fill("#content", qsrc)
+    p.click("#edcls")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => clsSecret(e) && e.title === 'zz secret query')", timeout=10000)
+    sq = p.evaluate("st.all.find(e => e.title === 'zz secret query').id")
+    p.evaluate(f"select({sq}); setRead(true)")
+    p.wait_for_selector("#rd_content .varblk", timeout=5000)
+    check(S_Q in p.inner_text("#rd_content") and ">2</button> rows" in p.inner_html("#rd_content"),
+          "a Secret one reads it, unlocked")
+    print("a Secret template makes a Secret draft (variables.md 7)")
+    p.evaluate("startNew({kind: 'note', title: 'zz tpl hush', content: ''}, 'New entry')")
+    p.fill("#content", "global.zztplhush:: " + S_TPL)
+    p.click("#edcls")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => clsSecret(e) && e.title === 'zz tpl hush')", timeout=10000)
+    tbody = ("kind:: note\ninput:: n number \"N\"\ntitle:: zz filled {=n} {=zztplhush}\n\n"
+             "word {=zztplhush} rows {=count(q(kind: zzexpq))}\n{=table(q(kind: zzexpq), title as \"T\")}\n")
+    p.evaluate("startNew({kind: kindOf('template'), title: 'zz secret template', content: ''}, 'New entry')")
+    p.fill("#content", tbody)
+    p.click("#edcls")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => clsSecret(e) && e.title === 'zz secret template')", timeout=10000)
+    check(p.evaluate("varCompute('zztplhush', st.all.find(e => e.title === 'zz secret template')).show") == S_TPL,
+          "the Secret template itself reads the Secret global")
+    p.evaluate("closeEditor(); setClean(); useTemplate(st.all.find(e => e.title === 'zz secret template'))")
+    p.wait_for_selector("#tplIn0", timeout=5000)
+    p.fill("#tplIn0", "4")
+    p.click("#tplOk")
+    p.wait_for_function("st.isNew && /^zz filled 4/.test($('#e_head').value)", timeout=5000)
+    drafted = p.evaluate("$('#e_head').value + '\\n' + $('#content').value")
+    check(p.evaluate("clsHere()") and p.get_attribute("#edcls", "data-s") == "on" and
+          p.get_attribute("#edcls", "aria-pressed") == "true", "the draft is Secret from the first moment: the chip on")
+    check(S_TPL in drafted and S_Q in drafted and "rows 2" in drafted,
+          "its fill reads the Secret global and the query's Secret row")
+    check("a Secret entry from template" in p.text_content("#toast"), "the toast says it is a Secret entry")
+    p.wait_for_timeout(900)            # saveDraft's debounce: a Secret draft is never written down
+    check(S_TPL not in p.evaluate("localStorage.getItem('lcars.draft') || ''"), "no draft of it in localStorage")
+    print("the chip cannot untick it")
+    p.click("#edcls")
+    check(p.evaluate("clsHere()"), "a tap on the chip leaves it Secret")
+    check("filled from a Secret template" in p.text_content("#toast"), "and the toast says why")
+    p.evaluate("VCMDS.find(c => c.say === 'declassify').fn()")
+    check(p.evaluate("clsHere()"), "so does the spoken declassify")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => clsSecret(e) && /^zz filled 4/.test(e.title))", timeout=10000)
+    fid = p.evaluate("st.all.find(e => /^zz filled 4/.test(e.title)).id")
+    st_, frow = s.req("GET", f"/entries/{fid}")
+    check(frow.get("classification", 0) == 2 and frow.get("sealed", "").startswith("lcs1.") and
+          S_TPL not in json.dumps(frow) and S_Q not in json.dumps(frow),
+          "saved Secret: the server's row is an envelope, neither word in it")
+    p.evaluate("closeEditor(); setClean()")
+
+    print("a plain template still fills a plain draft")
+    p.evaluate("startNew({kind: kindOf('template'), title: 'zz plain template', content: ''}, 'New entry')")
+    p.fill("#content", "kind:: note\ntitle:: zz plainfill\n\nword {=zztplhush} rows {=count(q(kind: zzexpq))}\n")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => !clsSecret(e) && e.title === 'zz plain template')", timeout=10000)
+    p.evaluate("closeEditor(); setClean(); useTemplate(st.all.find(e => e.title === 'zz plain template'))")
+    p.wait_for_function("st.isNew && $('#e_head').value === 'zz plainfill'", timeout=5000)
+    drafted = p.evaluate("$('#e_head').value + '\\n' + $('#content').value")
+    check(not p.evaluate("clsHere()") and S_TPL not in drafted and "{=zztplhush}" in drafted and "rows 1" in drafted,
+          "plain: the Secret global left as written, the query without the Secret row")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => !clsSecret(e) && e.title === 'zz plainfill')", timeout=10000)
+    pfid = p.evaluate("st.all.find(e => e.title === 'zz plainfill').id")
+    st_, frow = s.req("GET", f"/entries/{pfid}")
+    check(frow.get("classification", 0) == 0 and S_TPL not in json.dumps(frow) and S_Q not in json.dumps(frow),
+          "saved plain, and the server's row holds neither")
+    p.evaluate("closeEditor(); setClean()")
+
+    print("a Secret template with the vault locked")
+    p.evaluate("clsLock(false)")
+    p.wait_for_function("!clsOn()", timeout=5000)
+    p.evaluate("useTemplate(st.all.find(e => clsSecret(e) && e.kind === kindOf('template')))")
+    check(not p.evaluate("st.isNew") and not p.is_visible("#tplIn0"), "nothing opens: no sheet, no draft")
+    check("unlock classified entries to use it" in p.text_content("#toast") and
+          p.text_content("#toast .tact") == "Unlock", "the toast says so, with Unlock")
+    p.evaluate(f"clsUnlock({json.dumps(PW)})")
+    p.wait_for_function("clsOn()", timeout=10000)
+    p.evaluate("useTemplate(st.all.find(e => e.title === 'zz secret template'))")
+    p.wait_for_selector("#tplIn0", timeout=5000)
+    p.fill("#tplIn0", "5")
+    p.evaluate("clsLock(false)")
+    p.wait_for_function("!clsOn()", timeout=5000)
+    p.click("#tplOk")
+    p.wait_for_timeout(200)
+    check(not p.evaluate("st.isNew") and "unlock classified entries to use it" in p.text_content("#toast"),
+          "locked while the sheet was open: Fill refuses, nothing made")
+    p.evaluate(f"clsUnlock({json.dumps(PW)})")
+    p.wait_for_function("clsOn()", timeout=10000)
+
+    print("a plain entry's button uses a Secret template (template-calls.md 5)")
+    p.evaluate("closeEditor(); setClean(); startNew({kind: kindOf('template'), title: '', content: ''}, 'New entry')")
+    p.fill("#e_head", S_CALL[0])
+    p.fill("#content", f"input:: {S_CALL[1]} choice({S_CALL[3]}|{S_CALL[4]}) \"{S_CALL[2]}\"\nkind:: note\n\nx {{={S_CALL[1]}}}\n")
+    p.click("#edcls")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => clsSecret(e) && e.title === %s)" % json.dumps(S_CALL[0]), timeout=10000)
+    ctid = p.evaluate("st.all.find(e => e.title === %s).id" % json.dumps(S_CALL[0]))
+    p.evaluate("closeEditor(); setClean(); startNew({kind: 'note', title: 'zz caller', content: ''}, 'New entry')")
+    p.fill("#content", f'go {{=use(#{ctid} as "zz press me")}}\n')
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => !clsSecret(e) && e.title === 'zz caller')", timeout=10000)
+    cid = p.evaluate("st.all.find(e => e.title === 'zz caller').id")
+    p.evaluate(f"closeEditor(); setClean(); select({cid}); setRead(true)")
+    p.wait_for_selector("#rd_content button.varcall", timeout=5000)
+    check(not p.evaluate("$('#rd_content button.varcall').classList.contains('locked')"), "unlocked: the button is not locked")
+    p.click("#rd_content button.varcall")
+    p.wait_for_selector("#tplIn0", state="attached", timeout=5000)
+    check(S_CALL[2] in p.text_content("#dlg"), "a tap: the Secret template's sheet")
+    p.keyboard.press("Escape")
+    p.wait_for_function("!$('#ov').classList.contains('on')", timeout=5000)
+    p.evaluate("clsLock(false)")
+    p.wait_for_function("!clsOn()", timeout=5000)
+    p.evaluate(f"select({cid}); setRead(true)")
+    p.wait_for_selector("#rd_content button.varcall.locked", timeout=5000)
+    html = p.inner_html("#rd_content")
+    attrs = p.evaluate("JSON.stringify([...$('#rd_content button.varcall').attributes].map(a => [a.name, a.value]))")
+    cache = p.evaluate(f"JSON.stringify([...((varCache.get({cid}) || {{m: new Map()}}).m.entries())])")
+    check("zz press me" in html and p.get_attribute("#rd_content button.varcall", "aria-label") == "button: zz press me, locked",
+          "locked: the button says the caller's words, marked locked")
+    check(not any(w in html + attrs + cache for w in S_CALL),
+          f"the reader, the button's attributes and the value cache hold nothing of the Secret template")
+    p.click("#rd_content button.varcall")
+    p.wait_for_timeout(200)
+    toast = p.text_content("#toast")
+    check(not p.evaluate("st.isNew") and not p.is_visible("#tplIn0") and "unlock classified entries" in toast and
+          not any(w in toast for w in S_CALL), "a tap: the Unlock toast, nothing of it in it, nothing made")
+    # template-calls.md 8.3: the locked Secret template used in a plain
+    # template's body - Fill makes nothing; the requests and the stores are
+    # scanned for S_CALL at the end, as every other word here
+    p.evaluate("hideToast(); closeEditor(); setClean(); startNew({kind: kindOf('template'), title: 'zz body caller', content: ''}, 'New entry')")
+    p.fill("#content", f"kind:: note\n\nthen {{=use(#{ctid})}}\n")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => !clsSecret(e) && e.title === 'zz body caller')", timeout=10000)
+    p.evaluate("closeEditor(); setClean(); useTemplate(st.all.find(e => e.title === 'zz body caller'))")
+    p.wait_for_timeout(200)
+    toast = p.text_content("#toast")
+    body = p.evaluate("st.isNew ? $('#content').value + $('#e_head').value : ''")
+    check(not p.evaluate("st.isNew") and "unlock classified entries" in toast and
+          not any(w in toast + body for w in S_CALL), "locked, in a plain template's body: the Unlock toast, nothing of it, nothing made")
+    p.evaluate("hideToast(); closeEditor()")
+    p.evaluate(f"clsUnlock({json.dumps(PW)})")
+    p.wait_for_function("clsOn()", timeout=10000)
+
+    print("a plain template's change:: names a Secret row (template-writes.md 6)")
+    p.evaluate("closeEditor(); setClean(); startNew({kind: 'zzexpq', title: '', content: ''}, 'New entry')")
+    p.fill("#e_head", S_WT)
+    p.fill("#content", S_W)
+    p.click("#edcls")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => clsSecret(e) && e.title === %s)" % json.dumps(S_WT), timeout=10000)
+    wid = p.evaluate("st.all.find(e => clsSecret(e) && e.title === %s).id" % json.dumps(S_WT))
+    p.evaluate("closeEditor(); setClean(); startNew({kind: kindOf('template'), title: 'zz plain changer', content: ''}, 'New entry')")
+    p.fill("#content", f"make:: no\nchange:: [[{S_WT}]], done: yes, title: \"zz renamed\"\nchange:: latest(kind: zzexpq), done: yes\n")
+    p.evaluate("save()")
+    p.wait_for_function("st.all.some(e => !clsSecret(e) && e.title === 'zz plain changer')", timeout=10000)
+    for state in ("unlocked", "locked"):
+        if state == "locked":
+            p.evaluate("clsLock(false)")
+            p.wait_for_function("!clsOn()", timeout=5000)
+        p.evaluate("hideToast(); closeEditor(); setClean(); useTemplate(st.all.find(e => e.title === 'zz plain changer'))")
+        p.wait_for_selector("#dlg.tplsave", timeout=5000)
+        html = p.inner_html("#dlg")
+        rows = p.evaluate("tplRun.rows.map(r => [r.e ? r.e.id : null, r.err, r.tick])")
+        check(not any(w in html for w in (S_WT, S_W, S_Q)) and "not found" in html,
+              f"{state}: the sheet says “not found” and holds no word of the Secret row ({rows})")
+        check(rows[0][0] is None and not rows[0][2] and rows[1][0] is not None,
+              f"{state}: its row unticked; latest() of its kind finds the plain row, never the Secret one")
+        p.click("#tplSave")
+        p.wait_for_function("!$('#ov').classList.contains('on')", timeout=10000)
+        toast = p.text_content("#toast")
+        check("1 changed" in toast and not any(w in toast for w in (S_WT, S_W, S_Q)), f"{state}: the toast holds none of it ({toast!r})")
+        st_, row = s.req("GET", f"/entries/{wid}")
+        check(row.get("done_bool", 0) == 0, f"{state}: the Secret row not changed")
+        p.evaluate("tplUndo()")
+        p.wait_for_function("$('#toast').textContent.indexOf('put back') >= 0", timeout=10000)
+    p.evaluate("hideToast()")
+    p.evaluate(f"clsUnlock({json.dumps(PW)})")
+    p.wait_for_function("clsOn()", timeout=10000)
     p.fill("#q", "marmalade")
     p.wait_for_function(f"st.view.some(e => e.id === {sid})", timeout=5000)
     check(True, "local search finds its words while unlocked")
@@ -238,10 +477,10 @@ def page_run(b, s, rid, check):
     print("what left the page, and what it kept")
     sent = "\n".join(m + " " + u + " " + h + " " + d for m, u, h, d in reqs)
     check(PW not in sent and WRONG not in sent, f"no request carries the password ({len(reqs)} recorded)")
-    leaks = [w for w in (S_TITLE, S_BODY, S_EDIT) if w in sent]
+    leaks = [w for w in (S_TITLE, S_BODY, S_EDIT, S_VAR, S_Q, S_TPL, S_W) + S_CALL if w in sent]
     check(leaks == [], f"no request carries a Secret entry's words ({leaks})")
     ls = p.evaluate("JSON.stringify(Object.assign({}, localStorage))")
-    check(not any(w in ls for w in (S_TITLE, S_BODY, S_EDIT, PW)), "localStorage holds none of them")
+    check(not any(w in ls for w in (S_TITLE, S_BODY, S_EDIT, S_VAR, S_Q, S_TPL, S_W, PW) + S_CALL), "localStorage holds none of them")
     idb = p.evaluate("""async () => {
       const out = [];
       const dbs = indexedDB.databases ? await indexedDB.databases() : [];
@@ -255,7 +494,7 @@ def page_run(b, s, rid, check):
       }
       return out.join("\\n");
     }""")
-    check(len(idb) > 0 and not any(w in idb for w in (S_TITLE, S_BODY, S_EDIT, PW)),
+    check(len(idb) > 0 and not any(w in idb for w in (S_TITLE, S_BODY, S_EDIT, S_VAR, S_Q, S_TPL, S_W, PW) + S_CALL),
           f"IndexedDB (the mirror, the outbox) holds none of them ({len(idb)} bytes read)")
     check(errs == [], f"no page errors ({errs[:2]})")
     sent_all.extend(reqs)
@@ -424,7 +663,7 @@ def passkey_run(b, s, sid, code, check):
 
     print("what left the page (phase 5)")
     sent = "\n".join(m + " " + u + " " + h + " " + d for m, u, h, d in reqs + sent_all)
-    secrets_ = [PW, NEWPW, WRONG, code, code.replace("-", ""), S_TITLE, S_BODY, S_EDIT] + mk
+    secrets_ = [PW, NEWPW, WRONG, code, code.replace("-", ""), S_TITLE, S_BODY, S_EDIT, S_VAR, S_Q, S_TPL] + mk
     leaks = [x[:12] for x in secrets_ if x and x in sent]
     check(leaks == [], f"no request carries a password, the code, the master key or a Secret word ({leaks}; "
                        f"{len(reqs) + len(sent_all)} requests)")

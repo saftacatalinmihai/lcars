@@ -896,6 +896,13 @@ static int HandleMediaUpload(int client_fd, Arena *arena, int entry_id,
   // ?tape=<token>: no body, the file is what POST /tapes/<token> staged.
   char tape[MEDIA_TAPE_TOKEN_MAX + 8] = {0};
   bool from_tape = query_get(query, "tape", tape, sizeof(tape));
+  char name[256] = {0};
+  query_get(query, "name", name, sizeof(name));
+  // both read before anything is drained or written: a cut name would be
+  // stored as its own start (a cut token is refused by its check anyway)
+  if (g_conn_query_cut) {
+    return QueryCutRefuse(client_fd);
+  }
   if (from_tape && !MediaTapeTokenValid(tape)) {
     return SendJSONError(client_fd, 400, "tape is not a tape token");
   }
@@ -925,8 +932,6 @@ static int HandleMediaUpload(int client_fd, Arena *arena, int entry_id,
 
   char content_type[128];
   MediaRequestType(req_buf, content_type, sizeof(content_type));
-  char name[256] = {0};
-  query_get(query, "name", name, sizeof(name));
 
   const MediaType *type = ResolveMediaType(content_type, name);
   // Anything else is a plain file. The buffers outlive every use of `type`.
@@ -1253,6 +1258,9 @@ static int HandleChatMediaUpload(int client_fd, Arena *arena, const char *query,
   MediaRequestType(req_buf, content_type, sizeof(content_type));
   char name[256] = {0};
   query_get(query, "name", name, sizeof(name));
+  if (g_conn_query_cut) { // a cut name would be stored as its own start
+    return QueryCutRefuse(client_fd);
+  }
   char mime[128];
   char ext[16];
   const MediaType *type = ResolveMediaType(content_type, name);
@@ -1498,6 +1506,19 @@ static bool MediaPeerIsLoopback(int client_fd) {
   assert(client_fd >= 0);
   struct sockaddr_storage ss;
   socklen_t len = sizeof(ss);
+  // A connection accepted on LCARS_STRICT_PORT's listener earns nothing by
+  // being local (g_strict_port, lcars_http.h): asked of the socket's own
+  // end, as the peer is below, so no flag travels with the fd.
+  if (g_strict_port > 0) {
+    if (getsockname(client_fd, (struct sockaddr *)&ss, &len) != 0) {
+      return false;
+    }
+    if (ss.ss_family == AF_INET &&
+        ntohs(((const struct sockaddr_in *)&ss)->sin_port) == g_strict_port) {
+      return false;
+    }
+    len = sizeof(ss);
+  }
   if (getpeername(client_fd, (struct sockaddr *)&ss, &len) != 0) {
     return false;
   }

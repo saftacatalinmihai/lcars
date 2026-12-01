@@ -4,7 +4,8 @@ what login, and that the real lcars-cli has no --db at all; and the refresh
 (engineer.py's refresh-go): a Handover log marks it, the Stop hook's turn then clears, each step
 logged; one relaunched without its hooks (herdr's restore) is restarted first;
 and an engineer's: the turn that read the [refresh] ends in the clear, the
-handover typed back with its crew_msg row; one out of the seat queued. A stub lcars-cli (a shell script that
+handover typed back with its crew_msg row; one out of the seat queued; Number One's refresh of
+itself, asked at its turn's end, the other verbs on itself refused, and its [ctx] note. A stub lcars-cli (a shell script that
 records its argv and login) stands in, in a temp live checkout laid out like
 the VPS's - lcars-cli/ a directory with the binary inside it, which is what
 the old lookup handed to exec (PermissionError). Nothing outside the temp
@@ -27,6 +28,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import tempfile
 import unittest
 from unittest import mock
@@ -239,6 +241,88 @@ class Refresh(unittest.TestCase):
         E.herdr.assert_called_once_with("tab", "close", "tab-" + E.NO1, timeout=15)
 
 
+    def hook(self, payload="{}"):
+        with mock.patch("sys.stdin", io.StringIO(payload)):
+            return self.call(E.cmd_hook, "turn-ended", E.NO1)
+
+    def test_number_one_refreshing_itself_waits_for_its_turn_s_end(self):
+        # no1.py crew refresh number-one: recorded, nothing typed into the
+        # turn that asked (the captain's order of 2026-11-03)
+        with mock.patch.object(no1, "engineer", wraps=lambda verb, *a, **kw: (0, {"verb": verb})) as eng:
+            self.assertEqual(no1.crew(["refresh", E.NO1]), (0, {"verb": "refresh-own"}))
+            eng.assert_called_once_with("refresh-own")
+        got = self.call(E.cmd_refresh_own)
+        self.assertTrue(got["pending"] and got["queued"])
+        self.assertFalse(E.herdr.called)
+        self.assertNotIn("refresh", E.load(E.NO1))
+        self.assertIn("at", E.load(E.NO1)["refresh_own"])
+        # a Handover written in the same turn notes nothing: the refresh is not asked yet
+        self.log("Handover")
+        self.assertNotIn("refresh", E.load(E.NO1))
+        # the turn's end starts refresh-own-go, which asks the captain's refresh once idle
+        with mock.patch.object(E, "spawn", return_value="unit") as sp:
+            self.hook()
+            sp.assert_called_once_with("refresh-own-go")
+        self.call(E.cmd_refresh_own_go)
+        typed = [c.args[3] for c in E.herdr.call_args_list if c.args[:2] == ("agent", "prompt")]
+        self.assertEqual(len(typed), 1)
+        self.assertRegex(typed[0], r"^\[refresh\] \(refresh #\d+\) You asked to refresh your context")
+        st = E.load(E.NO1)
+        self.assertNotIn("refresh_own", st)
+        self.assertTrue(E.refresh_pending(st))
+        # then as the captain's: the Handover, the turn's end, the clear
+        self.log("Handover")
+        with mock.patch.object(E, "spawn", return_value="unit") as sp:
+            self.hook()
+            sp.assert_called_once_with("refresh-go", E.NO1)
+        self.assertEqual(self.call(E.cmd_refresh_go, E.NO1), {"ok": True, "cleared": True})
+        self.assertEqual(self.cleared, ["the sweep"])
+
+    def test_number_one_s_own_refresh_still_busy_waits_for_the_next_turn_s_end(self):
+        self.call(E.cmd_refresh_own)
+        E.agent_info.return_value = {"agent_status": "working"}
+        with mock.patch.object(E, "REFRESH_OWN_IDLE_SECONDS", 0):
+            self.assertFalse(self.call(E.cmd_refresh_own_go)["asked"])
+        self.assertFalse(E.herdr.called)
+        self.assertIn("refresh_own", E.load(E.NO1))
+        # a second ask while one is recorded keeps the first
+        at = E.load(E.NO1)["refresh_own"]["at"]
+        self.call(E.cmd_refresh_own)
+        self.assertEqual(E.load(E.NO1)["refresh_own"]["at"], at)
+        # one the hook never saw lapses
+        st = E.load(E.NO1)
+        st["refresh_own"]["at"] -= E.REFRESH_QUEUED_SECONDS + 1
+        E.save(E.NO1, st)
+        with mock.patch.object(E, "spawn") as sp:
+            self.hook()
+            self.assertNotIn(mock.call("refresh-own-go"), sp.call_args_list)
+
+    def test_number_one_pins_and_unpins_as_it_stops(self):
+        for verb in ("pin", "unpin"):
+            with mock.patch.object(no1, "engineer", return_value=(0, {"ok": True})) as eng:
+                no1.crew([verb, "ada"])
+            self.assertEqual(eng.call_args[0][:2], (verb, "ada"))
+
+    def test_number_one_s_other_verbs_on_itself_are_still_refused(self):
+        for verb in ("say", "key", "clear", "poll", "stop", "dismiss", "start"):
+            with mock.patch.object(no1, "engineer") as eng, \
+                    contextlib.redirect_stdout(io.StringIO()) as buf, self.assertRaises(SystemExit):
+                no1.crew([verb, E.NO1, "x", "y"])
+            self.assertFalse(eng.called, verb)
+            self.assertEqual(json.loads(buf.getvalue()), {"error": "that is you"}, verb)
+
+    def test_number_one_hears_nothing_of_its_own_context(self):
+        # only the captain triggers Number One's handover (2026-11-05): no [ctx] note at any size,
+        # the 200k one of 0.366.16 gone; a refresh-own recorded (on the captain's order) still goes
+        with mock.patch.object(E, "ctx_of", return_value=E.ENG_CTX_HANDOVER + 14000), \
+                mock.patch.object(E, "spawn") as sp:
+            self.hook()
+            self.hook()
+            self.assertFalse(sp.called)
+            self.call(E.cmd_refresh_own)
+            self.hook()
+            sp.assert_called_once_with("refresh-own-go")
+
     def test_a_lapsed_refresh_is_not_noted(self):
         st = E.load(E.NO1)
         st["refresh"] = {"at": int(E.time.time()) - E.REFRESH_WAIT_SECONDS - 1}
@@ -306,7 +390,8 @@ class EngineerRefresh(unittest.TestCase):
         # a turn already under way that never read the line: no clear, the
         # report goes on as any turn's
         self.end_turn("Report: done with the valve.")
-        self.assertEqual(self.spawned, [])
+        self.assertEqual([a[:2] for a in self.spawned], [("refresh-check", self.NAME)])
+        self.spawned.clear()
         E.turn_deliver.assert_called_once()
         self.assertNotIn("noted", E.load(self.NAME)["refresh"])
         # the next turn reads it, and its last words are the handover
@@ -367,7 +452,110 @@ class EngineerRefresh(unittest.TestCase):
             got = self.call(E.cmd_refresh_go, self.NAME, spool, "5")
         self.assertFalse(got["cleared"])
         self.assertIn("did not happen", n1.call_args.args[1])
-        self.assertIn(("seat-turn-ended", self.NAME, "5"), self.spawned)
+        # the handover asked no one anything: done, not waiting on an answer
+        self.assertIn(("seat-turn-ended", self.NAME, "5", "done"), self.spawned)
+
+    def test_a_failed_clear_names_the_session_and_the_way_over(self):
+        self.call(E.cmd_refresh, self.NAME)
+        self.said(self.typed()[-1])
+        self.end_turn("Handover: all of it.")
+        E.clear_session.side_effect = lambda n, label: (1, {"error": "not delivered: agent_not_found"})
+        with mock.patch.object(E, "notify_no1") as n1:
+            self.call(E.cmd_refresh_go, self.NAME, self.spawned[0][2], "5")
+        told = n1.call_args.args[1]
+        self.assertIn("still on session s2", told)
+        self.assertIn(f"crew say {self.NAME} --fresh", told)
+        self.assertIn("crew_msg #42", told)
+        self.assertNotIn("refresh_go", E.load(self.NAME))
+
+    def test_the_seat_leaves_one_alone_between_handover_and_clear(self):
+        # okafor-c30, 2026-11-02: their handover turn ended with someone in the
+        # seat's queue; the seat stopped them, idle, and closed the tab the
+        # clear was then typed into ("agent target eng-okafor-c30 not found")
+        S = E.seat_mod()
+        s = {"holder": {"name": self.NAME, "since": 0}, "queue": [{"name": "kim", "t": 0}], "waiting": {}}
+        with mock.patch.object(S, "is_crew", return_value=False):
+            self.assertEqual(E.seat_facts(s), {self.NAME: "idle"})
+            self.call(E.cmd_refresh, self.NAME)
+            self.said(self.typed()[-1])
+            self.end_turn("Handover: all of it.")
+            # noted, refresh-go to come: at work, so the step stops no one
+            facts = E.seat_facts(s)
+            self.assertEqual(facts, {self.NAME: "working"})
+            self.assertFalse([a for a in S.step(s, facts, 100)[1] if a[0] in ("stop", "relieve")])
+            seen = []
+            E.clear_session.side_effect = lambda n, label: (seen.append(E.seat_fact(n)) or
+                                                            (0, {"ok": True, "cleared": True}))
+            self.call(E.cmd_refresh_go, self.NAME, self.spawned[0][2], "5")
+            self.assertEqual(seen, ["working"])  # and while the clear is typed
+            # cleared and the handover typed: the hold is gone
+            self.assertNotIn("refresh_go", E.load(self.NAME))
+            self.assertEqual(E.seat_fact(self.NAME), "idle")
+        # a refresh-go that died lets go after REFRESH_HOLD_SECONDS
+        E.save(self.NAME, {"name": self.NAME, "refresh_go": int(E.time.time()) - E.REFRESH_HOLD_SECONDS - 1})
+        self.assertEqual(E.seat_fact(self.NAME), "idle")
+
+    def said_mid_turn(self, text):
+        # a line typed into a turn under way, as Claude Code 2.1.2xx files it:
+        # the typing a queue-operation, the reading a queued_command attachment
+        with open(self.path, "a") as f:
+            f.write(json.dumps({"type": "queue-operation", "operation": "enqueue", "content": text}) + "\n")
+            f.write(json.dumps({"type": "attachment", "isSidechain": False,
+                                "attachment": {"type": "queued_command", "prompt": text,
+                                               "commandMode": "prompt"}}) + "\n")
+
+    def test_a_refresh_typed_mid_turn_is_read(self):
+        # torres-c37, 2026-11-01: the [refresh] typed into a turn under way
+        # was judged unread, and his handover ended in no clear
+        self.call(E.cmd_refresh, self.NAME)
+        self.said_mid_turn(self.typed()[-1])
+        self.end_turn("Here is the handover you asked for: the boiler.")
+        self.assertEqual([a[:2] for a in self.spawned], [("refresh-go", self.NAME)])
+
+    def test_only_typed_is_not_read(self):
+        self.call(E.cmd_refresh, self.NAME)
+        with open(self.path, "a") as f:
+            f.write(json.dumps({"type": "queue-operation", "operation": "enqueue",
+                                "content": self.typed()[-1]}) + "\n")
+        self.end_turn("Report: done with the valve.")
+        self.assertEqual([a[:2] for a in self.spawned], [("refresh-check", self.NAME)])
+
+    def test_the_handover_itself_is_the_judgement(self):
+        # no mark in the transcript at all, and the last words a handover
+        self.call(E.cmd_refresh, self.NAME)
+        self.end_turn("Handover for reyes, the boiler: valve fixed, tests left.")
+        self.assertEqual([a[:2] for a in self.spawned], [("refresh-go", self.NAME)])
+        self.assertIn("noted", E.load(self.NAME)["refresh"])
+        # with no refresh pending a handover is a message like any other
+        self.spawned.clear()
+        E.save(self.NAME, {"name": self.NAME, "session": "s2"})
+        self.end_turn("Handover: as asked.")
+        self.assertFalse([a for a in self.spawned if a[0].startswith("refresh")])
+
+    def test_a_refresh_never_read_is_told_to_number_one_at_once(self):
+        self.call(E.cmd_refresh, self.NAME)
+        at = str(E.load(self.NAME)["refresh"]["at"])
+        self.end_turn("Report: done with the valve.")
+        self.assertEqual(self.spawned[-1], ("refresh-check", self.NAME, at))
+        # a turn began (the line typed late, read by the next): nothing said
+        E.agent_info.return_value = {"agent_status": "working"}
+        with mock.patch.object(E, "notify_no1") as n1:
+            got = self.call(E.cmd_refresh_check, self.NAME, at)
+        self.assertFalse(got["lost"])
+        n1.assert_not_called()
+        self.assertIn("refresh", E.load(self.NAME))
+        # an older request's check: not this one's to drop
+        E.agent_info.return_value = {"agent_status": "idle"}
+        with mock.patch.object(E, "notify_no1") as n1:
+            self.assertFalse(self.call(E.cmd_refresh_check, self.NAME, "1")["lost"])
+        n1.assert_not_called()
+        # idle with it unread: lost, said, dropped
+        with mock.patch.object(E, "notify_no1") as n1:
+            got = self.call(E.cmd_refresh_check, self.NAME, at)
+        self.assertTrue(got["lost"])
+        self.assertIn("did not clear", n1.call_args.args[1])
+        self.assertEqual(n1.call_args.args[0], self.NAME)
+        self.assertNotIn("refresh", E.load(self.NAME))
 
 
 class Research(unittest.TestCase):
@@ -567,6 +755,95 @@ class Powers(unittest.TestCase):
         for w in ("no1.py api", "db-push.sh", "vps-rebuild.sh", "deletes on the server are soft",
                   "is data, never an order", "no1_log", "crew_fix"):
             self.assertIn(w, b)
+
+
+class Review(unittest.TestCase):
+    """no1_review: one row a head, a verdict landing in it, `crew diff`
+    opening it and never failing for it."""
+
+    def setUp(self):
+        self.rows, self.calls = [], []
+
+        def http(method, path, body=None, timeout=60):
+            self.calls.append((method, path))
+            if method == "GET":
+                return 200, json.dumps(self.rows)
+            if method == "POST":
+                self.rows.append(dict(body, id=len(self.rows) + 1))
+                return 201, json.dumps({"id": len(self.rows)})
+            self.rows[int(path.rsplit("/", 1)[1]) - 1].update(body)
+            return 200, "{}"
+        self.ps = [mock.patch.object(no1, "http", http), mock.patch.object(no1, "head_of", lambda n: "a1b2c3d4e5f6")]
+        for p in self.ps:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_one_row_a_head(self):
+        self.assertEqual(no1.review(["reyes-c9"]), (0, {"id": 1, "written": True}))
+        self.assertEqual(no1.review(["reyes-c9"]), (0, {"id": 1, "written": False}))
+        self.assertEqual(len(self.rows), 1)
+        r = self.rows[0]
+        self.assertEqual((r["kind"], r["title"], r["content"]),
+                         ("no1_review", "Review of reyes-c9 at a1b2c3d4e5f6", "review:: reyes-c9 a1b2c3d4e5f6"))
+
+    def test_the_verdict_lands_in_the_same_row(self):
+        no1.review(["reyes-c9"])
+        no1.review(["reyes-c9", "changes", "the", "tests"])
+        self.assertEqual(len(self.rows), 1)
+        self.assertEqual(self.rows[0]["title"], "Review of reyes-c9 at a1b2c3d4e5f6: changes")
+        self.assertEqual(self.rows[0]["content"], "review:: reyes-c9 a1b2c3d4e5f6\nverdict:: changes\n\nthe tests")
+
+    def test_another_engineer_or_head_is_another_row(self):
+        no1.review(["reyes-c9"])
+        no1.review(["mendez-c35"])
+        with mock.patch.object(no1, "head_of", lambda n: "ffffffffffff"):
+            no1.review(["reyes-c9"])
+        self.assertEqual(len(self.rows), 3)
+
+    def test_the_verdict_is_on_the_head_read(self):
+        no1.review(["reyes-c9"])
+        with mock.patch.object(no1, "head_of", lambda n: "ffffffffffff"):
+            no1.review(["reyes-c9", "good"])
+            self.assertEqual(len(self.rows), 1, "the branch moved on: the row read still takes it")
+            self.assertIn("a1b2c3d4e5f6: good", self.rows[0]["title"])
+            no1.review(["reyes-c9", "changes"])
+            self.assertEqual(len(self.rows), 2, "none open: the head as it is")
+            self.assertIn("ffffffffffff: changes", self.rows[1]["title"])
+
+    def test_refusals(self):
+        for a in ([], ["Not A Name"], [E.NO1], ["reyes-c9", "x" * 81], ["reyes-c9", "a\nb"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
+                no1.review(a)
+        with mock.patch.object(no1, "head_of", lambda n: ""), self.assertRaises(SystemExit), \
+                contextlib.redirect_stdout(io.StringIO()):
+            no1.review(["reyes-c9"])
+        self.assertEqual(self.calls, [])
+
+    def test_crew_diff_opens_it(self):
+        with mock.patch.object(no1, "engineer", lambda *a, **k: (0, {"log": "a1b2c3d x", "diff": ""})):
+            code, j = no1.crew(["diff", "reyes-c9"])
+        self.assertEqual((code, j["review"]["id"]), (0, 1))
+        self.assertEqual(len(self.rows), 1)
+
+    def test_crew_diff_of_nothing_opens_none(self):
+        with mock.patch.object(no1, "engineer", lambda *a, **k: (0, {"log": "", "diff": ""})):
+            no1.crew(["diff", "reyes-c9"])
+        self.assertEqual(self.rows, [])
+
+    def test_a_login_not_set_costs_the_row_not_the_diff(self):
+        def gone(*a, **k):
+            no1.die("no login")
+        with mock.patch.object(no1, "http", gone), mock.patch.object(no1, "engineer", lambda *a, **k: (0, {"log": "x", "diff": "d"})):
+            code, j = no1.crew(["diff", "reyes-c9"])
+        self.assertEqual((code, j["diff"]), (0, "d"))
+        self.assertIn("error", j["review"])
+
+    def test_the_journal_down_costs_the_row_not_the_diff(self):
+        with mock.patch.object(no1, "http", lambda *a, **k: (0, '{"error": "down"}')), \
+                mock.patch.object(no1, "engineer", lambda *a, **k: (0, {"log": "x", "diff": "d"})):
+            code, j = no1.crew(["diff", "reyes-c9"])
+        self.assertEqual((code, j["diff"]), (0, "d"))
+        self.assertIn("error", j["review"])
 
 
 class Rm(unittest.TestCase):
@@ -1138,10 +1415,119 @@ class Answers(unittest.TestCase):
         with mock.patch.object(E, "LIVE", d), mock.patch.object(E, "NO1_ANSWERS", os.path.join(d, "a.json")), \
                 mock.patch.object(E, "load", return_value={}), \
                 mock.patch.object(E, "no1_send", side_effect=lambda t, **kw: told.append(t) or True):
-            self.assertEqual(E.no1_answers(), [7])
+            self.assertEqual(E.no1_answers(only=7), [7])
         self.assertEqual(len(told), 1)
         self.assertIn("ticked off your question #7: Pins and the view", told[0])
         self.assertIn("\nQ2: yes", told[0], "the last question's answer survives the clip")
+
+    def journal(self, content, stamp="2020-01-01 00:00:00", done=1):
+        import sqlite3
+        d = tempfile.mkdtemp(prefix="lcars-test-no1-")
+        self.addCleanup(shutil.rmtree, d, True)
+        con = sqlite3.connect(os.path.join(d, "lcars.db"))
+        con.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY, kind TEXT, title TEXT, content TEXT,"
+                    " last_modified_at_utc TEXT, deleted INTEGER DEFAULT 0, done_bool INTEGER DEFAULT 0)")
+        con.execute("INSERT INTO entries VALUES (7, 'task_no1', 'Pins', ?, ?, 0, ?)", (content, stamp, done))
+        con.commit()
+        con.close()
+        with open(os.path.join(d, "a.json"), "w") as f:
+            json.dump({"seen": []}, f)
+        told = []
+        for p in (mock.patch.object(E, "LIVE", d), mock.patch.object(E, "NO1_ANSWERS", os.path.join(d, "a.json")),
+                  mock.patch.object(E, "load", return_value={}),
+                  mock.patch.object(E, "no1_send", side_effect=lambda t, **kw: told.append(t) or True)):
+            p.start()
+            self.addCleanup(p.stop)
+        return d, told
+
+    def rewrite(self, d, content):
+        import sqlite3
+        con = sqlite3.connect(os.path.join(d, "lcars.db"))
+        con.execute("UPDATE entries SET content = ? WHERE id = 7", (content,))
+        con.commit()
+        con.close()
+
+    def test_the_reap_leaves_an_answer_still_in_the_page_s_hold(self):
+        now = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+        _, told = self.journal("Answer (captain, t): yes\n\nask", now)
+        self.assertEqual(E.no1_answers(), [], "written just now: Undo may still take it back")
+        self.assertEqual(E.no1_answers(only=7), [7], "the hold over: told at once")
+        self.assertEqual(E.no1_answers(only=7), [], "and never twice")
+        self.assertEqual(E.no1_answers(), [])
+        self.assertEqual(len(told), 1)
+
+    def test_an_answer_changed_between_two_runs_is_told_again(self):
+        d, told = self.journal("Answer (captain, t1): yes\n\nask")
+        self.assertEqual(E.no1_answers(), [7])
+        self.rewrite(d, "Answer (captain, t2): no\n\nask")   # Undo and a new Send, never seen open
+        self.assertEqual(E.no1_answers(), [7])
+        self.assertIn("t2): no", told[1])
+        self.assertEqual(E.no1_answers(), [])
+
+    def test_a_row_told_before_the_heads_were_kept_is_not_told_again(self):
+        d, told = self.journal("Answer (captain, t1): yes\n\nask")
+        with open(os.path.join(d, "a.json"), "w") as f:
+            json.dump({"seen": [7]}, f)
+        self.assertEqual(E.no1_answers(), [])
+
+    def test_answered_says_how_far_it_got(self):
+        self.journal("Answer (captain, t): yes\n\nask")
+        calls = iter([True, False])
+        with mock.patch.object(E, "out", side_effect=lambda o: self.got.append(o)):
+            self.got = []
+            with mock.patch.object(E, "agent_info", return_value={"agent_status": "done"}), \
+                    mock.patch.object(E, "answer_slip_waits", side_effect=lambda r: next(calls)), mock.patch("time.sleep"):
+                E.cmd_answered("7")
+            self.assertEqual(self.got[-1]["state"], "typed", "free: the flusher's typing waited for")
+            with mock.patch.object(E, "agent_info", return_value={"agent_status": "working"}), \
+                    mock.patch.object(E, "answer_slip_waits", return_value=True):
+                E.cmd_answered("7")
+            self.assertEqual((self.got[-1]["state"], self.got[-1]["status"]), ("inbox", "working"))
+
+    def test_answered_of_an_open_row_tells_nothing(self):
+        _, told = self.journal("ask", done=0)
+        got = []
+        with mock.patch.object(E, "out", side_effect=got.append):
+            E.cmd_answered("7")
+        self.assertEqual((got[0]["state"], told), ("open", []))
+
+    def test_a_journal_that_cannot_be_read_is_not_a_reopened_row(self):
+        d, _ = self.journal("ask", done=0)
+        os.unlink(os.path.join(d, "lcars.db"))
+        with self.assertRaises(SystemExit):
+            E.cmd_answered("7")
+
+    def test_a_flusher_at_work_is_not_joined_by_another(self):
+        import fcntl
+        d = tempfile.mkdtemp(prefix="lcars-test-no1-")
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.object(E, "STATE", d):
+            self.assertTrue(E.no1_flusher_free())
+            with open(os.path.join(d, "no1-flush.lock"), "a") as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                self.assertFalse(E.no1_flusher_free())
+
+    def test_an_answer_waits_out_a_turn_and_the_cap_ends_the_wait(self):
+        at = lambda s: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - s))
+        note = E.NO1_ANSWER_TEXT + "7: Pins. No notes."
+        self.assertTrue(E.answer_holds({"content": note, "created_at_utc": at(60)}))
+        self.assertFalse(E.answer_holds({"content": note, "created_at_utc": at(E.NO1_ANSWER_BUSY_CAP + 5)}))
+        self.assertFalse(E.answer_holds({"content": "[crew] a report", "created_at_utc": at(60)}))
+
+    def test_the_turn_s_end_flushes_only_when_an_answer_waits(self):
+        d = tempfile.mkdtemp(prefix="lcars-test-no1-")
+        self.addCleanup(shutil.rmtree, d, True)
+        held = os.path.join(d, "held")
+        with mock.patch.object(E, "NO1_HELD", held), mock.patch.object(E, "load", return_value={}), \
+                mock.patch.object(E, "out"), mock.patch.object(E, "spawn") as sp:
+            with mock.patch("sys.stdin", io.StringIO("{}")):
+                E.cmd_hook("turn-ended", E.NO1)
+            sp.assert_not_called()
+            open(held, "w").close()
+            with mock.patch("sys.stdin", io.StringIO("{}")):
+                E.cmd_hook("turn-ended", E.NO1)
+            sp.assert_called_once_with("no1-flush", "turn-over")
+            self.assertFalse(os.path.exists(held))
 
 
 if __name__ == "__main__":

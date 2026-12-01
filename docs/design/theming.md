@@ -154,12 +154,15 @@ to 4.5:1 by construction.
 - **The LCARS shapes**: the elbows, the bars, the pills, the radii, the
   type (Antonio for the chrome), the grain, the bevel's light (`--bevel`,
   `--sheen`: white and black at low alpha, a light source, not a colour).
-- **The alert colours**: `--alert-red` (#e8573f), `--alert-yellow`, their
-  glows, and `body[data-alert]`'s redefinition of `--orange`, `--amber`,
+- **The alert colours**: `--alert-red` (#e8573f), `--alert-yellow` (their
+  glows went with "No glow", ui-rules.md), and `body[data-alert]`'s redefinition of `--orange`, `--amber`,
   `--gold` and `--salmon`. Red alert is a ship's signal, the one thing that
   must look the same whatever palette is up; it is set on `body`, so it
   wins over a theme's values on `:root` while it lasts, and the theme is
-  back when the alert clears.
+  back when the alert clears. Blue alert, the lesser condition (overdue
+  tasks alone, 0.359.x), is the exception: `--alert-blue` and
+  `--alert-blue-hi` are `var(--sky)` and `var(--blue)`, the theme's own
+  blues, so the calm level reads on a light field as the theme's blues do.
 - (Not the kinds' colours: `kindColor` gives a token, `var(--orange)` and
   seven more, so a kind's label, dot and row edge follow the theme. What
   cannot read a `var()` - the graph's and the star chart's canvases, an

@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LCARS planner: mockup</title>
+<!-- The mockup of docs/design/planner.md. Static: the script below only lays
+     out the sample blocks (fixed, made up; "today" is pinned at 30 Oct 2026)
+     so the packing, the label widths and the today line are drawn as the
+     design says, not placed by hand. The tokens are the console's :root
+     (lcars-ui/index.html), copied; nothing here is shipped. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Antonio:wght@400;600;700&display=swap">
+<style>
+:root{
+  --bg:#000; --panel:#0d0d10; --panel2:#15151b; --line:#2a2a34;
+  --orange:#f90; --amber:#fc6; --purple:#c9c; --blue:#9cf; --red:#c66; --green:#9c6;
+  --salmon:#f96; --sky:#79f; --gold:#fc3;
+  --txt:#e8e6e3; --dim:#9895a3; --ink:#000; --well:#0a0a0d; --panel3:#1c1c24;
+  --line2:#34343f; --line3:#44444f; --mute:#5c5a68; --soft:#b4b1bd; --txt2:#cfccd4;
+  --black-50:rgba(0,0,0,.5); --black-70:rgba(0,0,0,.7); --black-80:rgba(0,0,0,.8);
+  --white-05:rgba(255,255,255,.05); --orange-15:rgba(255,153,0,.15); --amber-25:rgba(255,204,102,.25);
+  --red-15:rgba(204,102,102,.15);
+  --r4:4px; --r6:6px; --r8:8px; --r10:10px; --r12:12px; --r16:16px; --r20:20px; --r28:28px; --rpill:999px;
+  --sans:"Helvetica Neue",Arial,system-ui,sans-serif;
+  --disp:"Antonio","Oswald","Helvetica Neue Condensed","Arial Narrow",var(--sans);
+  --fs-cap:12px; --fs-meta:13px; --fs-body:16px; --fs-lead:17px; --fs-title:22px; --fs-head:28px;
+  --bevel:inset 0 1px 0 rgba(255,255,255,.07),inset 0 -1px 0 rgba(0,0,0,.45);
+  --bevel-lit:inset 0 1px 0 rgba(255,255,255,.34),inset 0 -2px 0 rgba(0,0,0,.2);
+  --sheen:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,0) 50%,rgba(0,0,0,.1));
+  --raised:linear-gradient(180deg,#1d1d25,#121218);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:var(--fs-body)/1.45 var(--sans);padding:28px}
+.intro{max-width:1100px;margin:0 0 24px}
+.intro h1{font:600 var(--fs-head)/1.1 var(--disp);text-transform:uppercase;letter-spacing:.06em;color:var(--orange);margin:0 0 6px}
+.intro p{color:var(--soft);margin:4px 0;max-width:80ch}
+.shelf{display:flex;flex-wrap:wrap;gap:36px;align-items:flex-start;margin-bottom:40px}
+.cap{font:600 var(--fs-meta)/1.2 var(--disp);text-transform:uppercase;letter-spacing:.1em;color:var(--dim);margin:0 0 8px}
+.cap b{color:var(--amber);font-weight:600}
+.note{color:var(--dim);font-size:var(--fs-meta);max-width:393px;margin:8px 0 0}
+
+/* ---- the device frames ---- */
+.phone{width:393px;height:852px;border:1px solid var(--line2);border-radius:44px;overflow:hidden;position:relative;
+  background:var(--bg);box-shadow:0 0 0 8px #111,0 30px 60px var(--black-80)}
+.desk{width:1280px;height:800px;border:1px solid var(--line2);border-radius:var(--r10);overflow:hidden;position:relative;
+  background:var(--bg);box-shadow:0 30px 60px var(--black-80)}
+.notch{position:absolute;top:10px;left:50%;width:120px;height:34px;margin-left:-60px;border-radius:var(--rpill);background:#000;z-index:9}
+
+/* the LCARS frame: an elbow from the header strip down the left edge,
+   orange then purple then blue, turning at the foot into the blue elbow
+   that carries the primary action (ui-rules.md, "The phone's frame") */
+.frame{position:absolute;inset:0;display:grid;grid-template-columns:20px 1fr;grid-template-rows:auto 1fr auto}
+.elbow{grid-column:1/3;position:relative;margin:50px 12px 0 0;height:44px;border-top:14px solid var(--orange);border-left:20px solid var(--orange);
+  border-top-left-radius:var(--r28)}
+.elbow .etag{position:absolute;right:26px;top:-22px;background:var(--bg);padding:0 8px;font:600 var(--fs-title)/30px var(--disp);
+  color:var(--orange);text-transform:uppercase;letter-spacing:.08em}
+.elbow::after{content:"";position:absolute;right:-12px;top:-14px;width:18px;height:14px;background:var(--orange);border-radius:0 var(--rpill) var(--rpill) 0}
+.rail{display:flex;flex-direction:column;gap:4px;padding-top:0}
+.rail i{display:block;background:var(--orange)}
+.rail i:nth-child(1){flex:0 0 120px}
+.rail i:nth-child(2){flex:0 0 220px;background:var(--purple)}
+.rail i:nth-child(3){flex:1;background:var(--blue)}
+.body{min-width:0;padding:0 12px 0 10px;display:flex;flex-direction:column;gap:8px;overflow:hidden;position:relative}
+
+/* the foot: the blue elbow, + Plan in New's place */
+.foot{grid-column:1/3;position:relative;height:96px;padding:0 12px 34px 0;display:flex;flex-direction:column}
+.foot .fel{flex:1;margin-top:4px;border-left:20px solid var(--blue);border-bottom:14px solid var(--blue);border-bottom-left-radius:var(--r28);position:relative}
+.foot .lit{position:absolute;right:0;bottom:-29px;margin:0;box-shadow:0 0 0 6px var(--bg),var(--bevel-lit)}
+.lit{background:var(--sheen),var(--orange);color:var(--ink);border:0;border-radius:var(--rpill);
+  font:600 var(--fs-body)/1 var(--disp);text-transform:uppercase;letter-spacing:.08em;padding:0 20px;height:44px;
+  display:inline-flex;align-items:center;gap:8px;box-shadow:var(--bevel-lit)}
+.lit svg{width:18px;height:18px;stroke:currentColor;stroke-width:2.33;fill:none;stroke-linecap:round}
+
+/* controls, the console's own classes */
+.pill{background:var(--raised);border:1px solid var(--line);color:var(--amber);padding:5px 14px;border-radius:var(--r12);
+  text-transform:uppercase;letter-spacing:.08em;font:600 var(--fs-cap)/1 var(--disp);white-space:nowrap;box-shadow:var(--bevel);
+  height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+.pill svg{width:18px;height:18px;stroke:currentColor;stroke-width:2.33;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.desk .pill{height:30px;min-width:30px}
+.mini{background:var(--raised);border:1px solid var(--line);color:var(--amber);border-radius:var(--r10);padding:0 12px;height:32px;
+  font:600 var(--fs-cap)/1 var(--disp);text-transform:uppercase;letter-spacing:.08em;box-shadow:var(--bevel)}
+.mini:disabled{color:var(--mute)}
+.seg{display:flex;border:1px solid var(--line);border-radius:var(--r12);overflow:hidden;background:var(--well);
+  box-shadow:inset 0 1px 3px var(--black-80)}
+.seg button{flex:1;background:transparent;border:0;color:var(--dim);padding:0 10px;height:36px;
+  font:600 var(--fs-cap)/1 var(--disp);text-transform:uppercase;letter-spacing:.08em;white-space:nowrap}
+.seg button.on{background:var(--orange);color:var(--ink);box-shadow:var(--bevel-lit)}
+.desk .seg button{height:28px;padding:0 14px}
+.hrow{display:flex;align-items:center;gap:8px}
+.hrow h2{flex:1;text-align:center;margin:0;font:600 var(--fs-title)/1 var(--disp);text-transform:uppercase;letter-spacing:.06em;color:var(--txt);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.facts{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--dim);font-size:var(--fs-meta)}
+.facts span b{color:var(--txt2);font-weight:600}
+.chips{display:flex;gap:6px;flex-wrap:nowrap;overflow:hidden}
+.kc{border:1px solid var(--k);border-radius:var(--rpill);background:transparent;color:var(--k);height:28px;padding:0 10px;
+  font:600 var(--fs-cap)/1 var(--disp);text-transform:uppercase;letter-spacing:.08em;display:inline-flex;align-items:center;gap:6px;
+  white-space:nowrap;position:relative}
+.kc.on{background:var(--k);color:var(--ink)}
+.kc i{font-style:normal;font-variant-numeric:tabular-nums;opacity:1}
+.kc.off{border-color:var(--line3);color:var(--dim)}
+
+/* ---- the chart ---- */
+.chart{position:relative;user-select:none;-webkit-user-select:none}
+.axis{position:relative;height:38px;border-bottom:1px solid var(--line2)}
+.axis .mo{position:absolute;top:2px;font:600 var(--fs-meta)/1 var(--disp);text-transform:uppercase;letter-spacing:.1em;color:var(--txt2);
+  padding-left:5px;border-left:1px solid var(--line3);height:36px}
+.axis .wk{position:absolute;bottom:3px;font:400 var(--fs-cap)/1 var(--disp);color:var(--dim);font-variant-numeric:tabular-nums;transform:translateX(-50%)}
+.grid{position:absolute;top:38px;bottom:0;width:1px;background:var(--line)}
+.grid.mo{background:var(--line2)}
+.pastwell{position:absolute;top:38px;bottom:0;left:0;background:var(--well)}
+.today{position:absolute;top:0;bottom:0;width:2px;background:var(--amber);z-index:4;box-shadow:0 0 10px var(--amber-25)}
+.today b{position:absolute;bottom:-1px;left:50%;transform:translateX(-50%);background:var(--amber);color:var(--ink);
+  font:700 var(--fs-cap)/1 var(--disp);letter-spacing:.1em;padding:3px 6px 2px;border-radius:var(--r4)}
+.band{position:relative}
+.blabel{display:flex;align-items:center;gap:6px;height:26px;margin-top:6px;position:relative;z-index:3}
+.blabel span{background:var(--sheen),var(--k);color:var(--ink);font:600 var(--fs-cap)/1 var(--disp);text-transform:uppercase;
+  letter-spacing:.1em;padding:5px 12px 4px 10px;border-radius:var(--r10) var(--rpill) var(--rpill) var(--r10)}
+.blabel i{font-style:normal;color:var(--dim);font:400 var(--fs-cap)/1 var(--disp);letter-spacing:.08em;text-transform:uppercase}
+.rows{position:relative}
+.blk{position:absolute;border:0;padding:0;border-radius:var(--r6);overflow:hidden;cursor:pointer;
+  font:600 var(--fs-meta)/1 var(--sans);text-align:left;z-index:2;-webkit-touch-callout:none}
+.blk .part{position:absolute;top:0;bottom:0;overflow:hidden}
+.blk .lab{position:absolute;top:0;bottom:0;display:flex;align-items:center;padding:0 9px;white-space:nowrap}
+.blk .lab small{font-weight:400;margin-left:8px;opacity:1}
+.blk .ahead{background:var(--sheen),var(--k);color:var(--ink);box-shadow:var(--bevel-lit)}
+.blk .spent{background:var(--panel2);color:var(--txt2);box-shadow:inset 0 0 0 2px var(--k)}
+.blk.cont-r{border-top-right-radius:0;border-bottom-right-radius:0}
+.blk.cont-l{border-top-left-radius:0;border-bottom-left-radius:0}
+.blk.cont-r::after{content:"";position:absolute;right:0;top:0;bottom:0;width:8px;z-index:3;
+  background:repeating-linear-gradient(180deg,var(--bg) 0 3px,transparent 3px 7px)}
+.outlab{position:absolute;display:flex;align-items:center;white-space:nowrap;color:var(--txt2);font:600 var(--fs-meta)/1 var(--sans);
+  pointer-events:none;z-index:2}
+.outlab small{color:var(--dim);font-weight:400;margin-left:6px}
+/* the chosen block: lit edge, grips at both ends */
+.blk.sel{outline:2px solid var(--txt);outline-offset:2px;z-index:5;overflow:visible}
+.grip{position:absolute;top:50%;width:8px;height:22px;margin-top:-11px;background:var(--txt);border-radius:var(--r4);z-index:6;
+  box-shadow:0 0 0 2px var(--bg)}
+.grip::before{content:"";position:absolute;inset:-11px -18px}
+/* a block being planned: striped until the server has it */
+.blk.planning .ahead{background:repeating-linear-gradient(135deg,var(--k) 0 8px,var(--panel3) 8px 14px)}
+.blk.planning .lab:empty{display:none}
+.blk.planning .lab{left:6px!important;top:7px;bottom:7px;background:var(--bg);color:var(--amber);border-radius:var(--r4);padding:0 8px;
+  font:600 var(--fs-cap)/1 var(--disp);text-transform:uppercase;letter-spacing:.08em}
+.ren{position:absolute;z-index:7;height:40px;border:2px solid var(--amber);border-radius:var(--r6);background:var(--panel);color:var(--txt);
+  font:var(--fs-body)/1 var(--sans);padding:0 10px;display:flex;align-items:center;gap:6px}
+.ren span{color:var(--dim)}
+.ren b{display:inline-block;width:2px;height:20px;background:var(--amber)}
+/* failed: red edge, Retry on the block */
+.blk.failed{box-shadow:0 0 0 2px var(--red);}
+.blk.failed .ahead{background:var(--red-15);color:var(--txt);box-shadow:none}
+
+/* ahead list (the phone): the month agenda's rows */
+.sec{display:flex;align-items:center;gap:8px;margin-top:6px}
+.sec span{background:var(--sheen),var(--purple);color:var(--ink);font:600 var(--fs-cap)/1 var(--disp);text-transform:uppercase;letter-spacing:.1em;
+  padding:5px 12px 4px;border-radius:var(--r10) var(--rpill) var(--rpill) var(--r10)}
+.sec i{flex:1;height:6px;background:var(--purple);border-radius:var(--rpill);opacity:1}
+.ag{display:flex;flex-direction:column}
+.agr{display:grid;grid-template-columns:6px 1fr auto;gap:0 12px;align-items:center;min-height:52px;border-bottom:1px solid var(--line);
+  background:none;border-left:0;border-right:0;border-top:0;color:var(--txt);text-align:left;padding:4px 0}
+.agr::before{content:"";grid-row:1/3;width:6px;align-self:stretch;border-radius:var(--rpill);background:var(--k)}
+.agr b{font:600 var(--fs-lead)/1.2 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agr span{grid-column:2;font-size:var(--fs-meta);color:var(--dim);font-variant-numeric:tabular-nums}
+.agr em{grid-row:1/3;grid-column:3;font:600 var(--fs-meta)/1 var(--disp);text-transform:uppercase;letter-spacing:.08em;color:var(--k);font-style:normal}
+
+/* the sheet: bottom on the phone, a side panel on the desk */
+.scrim{position:absolute;inset:0;background:var(--black-50);z-index:10}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:11;background:linear-gradient(180deg,var(--panel2),var(--panel) 120px);
+  border-top:2px solid var(--orange);border-radius:var(--r20) var(--r20) 0 0;padding:10px 18px 34px;display:flex;flex-direction:column;gap:12px;
+  box-shadow:0 -10px 40px var(--black-80)}
+.grab{width:40px;height:5px;border-radius:var(--rpill);background:var(--line3);margin:0 auto 2px}
+.field{background:var(--well);border:1px solid var(--line2);border-radius:var(--r10);padding:0 12px;height:48px;display:flex;align-items:center;
+  font:var(--fs-title)/1 var(--sans);color:var(--txt)}
+.frow{display:grid;grid-template-columns:72px 1fr;align-items:center;gap:10px}
+.frow label{font:600 var(--fs-cap)/1 var(--disp);text-transform:uppercase;letter-spacing:.1em;color:var(--dim)}
+.date{background:var(--well);border:1px solid var(--line2);border-radius:var(--r10);height:44px;display:flex;align-items:center;padding:0 12px;
+  font:var(--fs-body)/1 var(--sans);color:var(--txt);font-variant-numeric:tabular-nums}
+.lens{display:flex;gap:6px;align-items:center}
+.lens .mini{height:36px}
+.lens .mini.on{background:var(--amber);color:var(--ink)}
+.lens em{margin-left:auto;color:var(--txt2);font:var(--fs-meta)/1 var(--sans);font-style:normal}
+.kchip{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:var(--rpill);background:var(--sheen),var(--k);color:var(--ink);
+  font:600 var(--fs-cap)/1 var(--disp);text-transform:uppercase;letter-spacing:.1em;border:0;width:max-content}
+.srow{display:flex;gap:8px;align-items:center}
+.pill.del{color:var(--red);border-color:var(--red)}
+.pill.go{background:var(--sheen),var(--orange);color:var(--ink);border:0;box-shadow:var(--bevel-lit)}
+.grow{flex:1}
+
+.toast{position:absolute;left:14px;right:14px;z-index:12;background:var(--panel3);border:1px solid var(--line3);border-left:4px solid var(--green);
+  border-radius:var(--r10);padding:0 6px 0 12px;height:52px;display:flex;align-items:center;gap:10px;font-size:var(--fs-meta);color:var(--txt);
+  box-shadow:0 10px 30px var(--black-80)}
+.toast span{flex:1}
+.toast .mini{height:40px}
+
+/* the desk's own layout */
+.desk .frame{grid-template-columns:22px 1fr}
+.desk .elbow{margin-top:14px;height:30px}
+.desk .body{padding:0 378px 0 12px}
+.desk .head{display:flex;align-items:center;gap:14px}
+.desk .head h2{text-align:left;flex:0 0 auto;font-size:var(--fs-head)}
+.desk .foot{height:44px;padding-bottom:12px}
+.dchart{display:grid;grid-template-columns:128px 1fr;position:relative}
+.dlab{display:flex;align-items:flex-start;padding-top:4px}
+.dlab span{background:var(--sheen),var(--k);color:var(--ink);font:600 var(--fs-cap)/1 var(--disp);text-transform:uppercase;letter-spacing:.1em;
+  padding:5px 12px 4px 10px;border-radius:var(--r10) var(--rpill) var(--rpill) var(--r10);white-space:nowrap;max-width:118px;overflow:hidden;text-overflow:ellipsis}
+.panel{position:absolute;top:0;right:0;bottom:0;width:360px;z-index:11;background:linear-gradient(180deg,var(--panel2),var(--panel) 120px);
+  border-left:2px solid var(--orange);padding:18px;display:flex;flex-direction:column;gap:12px;box-shadow:-20px 0 40px var(--black-80)}
+.panel .field{font-size:var(--fs-title)}
+.kb{color:var(--dim);font:400 var(--fs-cap)/1.5 var(--sans)}
+.kb kbd{font:600 var(--fs-cap)/1 var(--disp);color:var(--amber);border:1px solid var(--line3);border-radius:var(--r4);padding:2px 5px}
+
+/* the states, one strip */
+.states{display:flex;flex-wrap:wrap;gap:22px 28px;max-width:1280px;padding:18px;border:1px solid var(--line);border-radius:var(--r10);background:var(--panel)}
+.st{width:260px}
+.st .cap{margin-bottom:6px}
+.st .demo{position:relative;height:40px}
+.st p{margin:6px 0 0;color:var(--dim);font-size:var(--fs-meta)}
+</style>
+</head>
+<body>
+
+<div class="intro">
+  <h1>Planner: mockup</h1>
+  <p>docs/design/planner.md, drawn. Today is pinned at Fri 30 Oct 2026; the blocks are made up. A block is an entry with a Start and an End at least a day apart, one band per kind, packed into rows so no two labels meet.</p>
+  <p>Ahead is a solid fill; the spent part of a block is its kind's edge on a panel, so a block under way fills from today on. Nothing is faded by opacity.</p>
+</div>
+
+<div class="shelf">
+  <div>
+    <div class="cap"><b>Phone 1</b> Quarter, the default</div>
+    <div class="phone" id="p1"></div>
+    <p class="note">Today a third in, the past on the darker well. Blocks that run on past the period end in a cut edge. Ahead, under the chart, is the same blocks as rows: the tap target and the screen reader's version.</p>
+  </div>
+  <div>
+    <div class="cap"><b>Phone 2</b> a block tapped: its sheet</div>
+    <div class="phone" id="p2"></div>
+    <p class="note">The chosen block lit, with grips (long press and drag on the chart; the fields here are the tap for every drag). Each field saves as it is left; Delete is undone from the toast.</p>
+  </div>
+  <div>
+    <div class="cap"><b>Phone 3</b> a tap on empty time: planning</div>
+    <div class="phone" id="p3"></div>
+    <p class="note">A tap in the Trip band at 7 Dec: two weeks (the Quarter's length) drawn striped in the same frame, its name asked in place. The toast has Undo before the server has answered.</p>
+  </div>
+</div>
+
+<div class="shelf">
+  <div>
+    <div class="cap"><b>Desk</b> Year, a block chosen, its panel open</div>
+    <div class="desk" id="d1"></div>
+    <p class="note" style="max-width:1280px">The desk: bands' labels in a column, 28px rows, drags direct (body moves, ends stretch, a drag on empty time draws), the dates read out on the block while it moves. The panel holds what the phone's sheet does. No Ahead list: the chart has the room.</p>
+  </div>
+</div>
+
+<div class="cap"><b>The states of a block</b></div>
+<div class="states" id="states"></div>
+
+<script>
+// ---- the sample journal: [kind, title, first day, last day] ----
+const TODAY = "2026-10-30";
+const KINDS = {
+  plan:    { name: "Plan",         c: "var(--orange)" },
+  trip:    { name: "Trip",         c: "var(--blue)" },
+  project: { name: "Project",      c: "var(--purple)" },
+  log:     { name: "Personal log", c: "var(--green)" },
+  work:    { name: "Work log",     c: "var(--salmon)" },
+};
+const BLOCKS = [
+  ["plan", "German B1 course", "2026-09-14", "2026-12-18"],
+  ["plan", "Kitchen renovation", "2026-11-16", "2026-12-06"],
+  ["plan", "Marathon training", "2027-02-01", "2027-04-25"],
+  ["plan", "Tax return", "2027-03-01", "2027-03-14"],
+  ["plan", "Book: first draft", "2027-05-01", "2027-09-30"],
+  ["trip", "Vienna weekend", "2026-10-09", "2026-10-11"],
+  ["trip", "Ski week", "2027-01-09", "2027-01-16"],
+  ["trip", "Lisbon", "2027-04-02", "2027-04-09"],
+  ["trip", "Alps road trip", "2027-07-10", "2027-07-24"],
+  ["project", "Open-source release 1.0", "2026-10-01", "2027-02-28"],
+  ["project", "Website relaunch", "2026-12-01", "2027-01-31"],
+  ["project", "Garden shed", "2027-03-15", "2027-05-15"],
+  ["log", "Parents visit", "2026-12-20", "2027-01-03"],
+  ["log", "A quiet month", "2027-06-01", "2027-06-30"],
+  ["work", "Conference talk", "2026-11-02", "2026-11-20"],
+  ["work", "Annual review", "2027-01-11", "2027-01-22"],
+  ["work", "Team offsite", "2027-03-08", "2027-03-12"],
+  ["work", "Hiring round", "2027-04-12", "2027-06-18"],
+].map(([k, t, a, b], i) => ({ id: i + 1, k, t, a, b }));
+
+const MO = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const day = s => { const [y, m, d] = s.split("-").map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+const iso = n => new Date(n * 864e5).toISOString().slice(0, 10);
+const words = (a, b) => {
+  const da = new Date(day(a) * 864e5), db = new Date(day(b) * 864e5);
+  const sameY = da.getUTCFullYear() === db.getUTCFullYear();
+  return `${da.getUTCDate()} ${MO[da.getUTCMonth()]}${sameY ? "" : " " + da.getUTCFullYear()} to ` +
+         `${db.getUTCDate()} ${MO[db.getUTCMonth()]}${sameY && da.getUTCFullYear() === 2026 ? "" : " " + db.getUTCFullYear()}`;
+};
+const length = (a, b) => {
+  const n = day(b) - day(a) + 1;
+  if (n < 14) return n + (n === 1 ? " day" : " days");
+  if (n < 63) return Math.round(n / 7) + " weeks";
+  return Math.round(n / 30.4) + " months";
+};
+const cvs = document.createElement("canvas").getContext("2d");
+const textW = (s, px) => { cvs.font = `600 ${px}px "Helvetica Neue",Arial,sans-serif`; return cvs.measureText(s).width; };
+
+/* The chart: the period [from, to] (days, inclusive), its width, its row
+   height. Bands by kind, ordered by their earliest block; inside a band a
+   greedy packing whose extent is the bar or its label, whichever is longer. */
+function chart({ from, to, W, rowH, barH, ticks, sel, planning, minW = 6, labels = "above" }) {
+  const a = day(from), b = day(to) + 1, px = W / (b - a);
+  const x = d => (d - a) * px, tday = day(TODAY);
+  const vis = BLOCKS.filter(e => day(e.b) + 1 > a && day(e.a) < b);
+  const bands = new Map();
+  for (const e of vis.sort((p, q) => day(p.a) - day(q.a))) {
+    if (!bands.has(e.k)) bands.set(e.k, []);
+    bands.get(e.k).push(e);
+  }
+  if (planning && !bands.has(planning.k)) bands.set(planning.k, []);
+  let html = "";
+  // axis: month names, then the ticks under them
+  let ax = "";
+  for (let m = new Date(a * 864e5); m.getTime() / 864e5 < b; m = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth() + 1, 1))) {
+    const d0 = Math.max(a, m.getTime() / 864e5);
+    const yr = m.getUTCMonth() === 0 || d0 === a ? " " + String(m.getUTCFullYear()).slice(2) : "";
+    ax += `<div class="mo" style="left:${x(d0)}px">${MO[m.getUTCMonth()]}${ticks === "week" ? "" : yr && m.getUTCMonth() === 0 ? yr : ""}</div>`;
+  }
+  let grid = "";
+  if (ticks === "week") {
+    for (let d = a; d < b; d++) if (new Date(d * 864e5).getUTCDay() === 0) {
+      ax += `<div class="wk" style="left:${x(d)}px">${new Date(d * 864e5).getUTCDate()}</div>`;
+      grid += `<div class="grid" style="left:${x(d)}px"></div>`;
+    }
+  }
+  for (let m = new Date(a * 864e5); m.getTime() / 864e5 < b; m = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth() + 1, 1))) {
+    const d0 = m.getTime() / 864e5;
+    if (d0 > a) grid += `<div class="grid mo" style="left:${x(d0)}px"></div>`;
+  }
+  const bandsHtml = [];
+  for (const [k, list] of bands) {
+    const rows = [];   // each: the x where it is free again
+    let blocks = "";
+    const place = (e, cls, extra) => {
+      const s = Math.max(day(e.a), a), en = Math.min(day(e.b) + 1, b);
+      let L = x(s), R = x(en);
+      if (R - L < minW) R = L + minW;
+      const lw = textW(e.t, 13) + 20;
+      // the name inside, else after the bar, else before it (at the
+      // period's right edge): never past the chart, and the row keeps its room
+      const inside = R - L >= lw;
+      const side = inside ? "in" : R + 6 + lw <= W ? "after" : L - 6 - lw >= 0 ? "before" : "in";
+      const lo = side === "before" ? L - 6 - lw : L, hi = side === "after" ? R + 6 + lw : R;
+      let r = rows.findIndex(free => free <= lo - 4);
+      if (r < 0) { r = rows.length; rows.push(0); }
+      rows[r] = hi + 6;
+      const top = r * rowH + (rowH - barH) / 2;
+      const cut = (day(e.a) < a ? " cont-l" : "") + (day(e.b) + 1 > b ? " cont-r" : "");
+      const w = R - L;
+      // the spent part is the days before today
+      const p = Math.max(0, Math.min(w, x(tday) - L));
+      const lab = `${e.t}`;
+      const sub = w > lw + textW(length(e.a, e.b), 13) + 30 ? `<small>${length(e.a, e.b)}</small>` : "";
+      const label = `<span class="lab" style="left:0">${side === "in" ? lab + sub : ""}</span>`;
+      const parts =
+        (p > 0 ? `<span class="part spent" style="left:0;width:${p}px">${label}</span>` : "") +
+        (p < w ? `<span class="part ahead" style="left:${p}px;width:${w - p}px"><span class="lab" style="left:${-p}px">${side === "in" ? lab + sub : ""}</span></span>` : "");
+      const grips = sel && sel === e.id ? `<i class="grip" style="left:-4px"></i><i class="grip" style="right:-4px"></i>` : "";
+      blocks += `<button class="blk${cut}${cls || ""}" style="--k:${KINDS[k].c};left:${L}px;top:${top}px;width:${w}px;height:${barH}px"` +
+        ` aria-label="${e.t}, ${words(e.a, e.b)}, ${KINDS[k].name}">${parts}${grips}</button>`;
+      if (side !== "in") blocks += `<span class="outlab" style="left:${side === "after" ? R + 6 : lo}px;top:${top}px;height:${barH}px">${e.t}</span>`;
+      if (extra) blocks += extra(L, top, w);
+    };
+    for (const e of list) place(e, sel === e.id ? " sel" : "");
+    if (planning && planning.k === k)
+      place({ t: "", a: planning.a, b: planning.b, k }, " planning",
+        (L, top) => `<div class="ren" style="left:${Math.min(L - 2, W - 210)}px;top:${top - 44}px;width:210px"><b></b><span>what is it?</span></div>`);
+    const h = Math.max(1, rows.length) * rowH;
+    bandsHtml.push({ k, h, blocks, n: list.length });
+  }
+  return { bandsHtml, ax, grid, x, tday, a, b, W };
+}
+
+function phoneBody({ sel, planning, sheet, toast }) {
+  const W = 393 - 20 - 10 - 12;
+  const c = chart({ from: "2026-10-01", to: "2026-12-31", W, rowH: 44, barH: 36, ticks: "week", sel, planning });
+  let bands = "";
+  for (const b of c.bandsHtml)
+    bands += `<div class="band"><div class="blabel" style="--k:${KINDS[b.k].c}"><span>${KINDS[b.k].name}</span><i>${b.n} in view</i></div>` +
+             `<div class="rows" style="height:${b.h}px">${b.blocks}</div></div>`;
+  const tx = c.x(c.tday);
+  const ahead = BLOCKS.filter(e => day(e.b) >= day(TODAY) && day(e.a) <= day("2026-12-31"))
+    .sort((p, q) => day(p.a) - day(q.a)).slice(0, 4)
+    .map(e => `<button class="agr" style="--k:${KINDS[e.k].c}"><b>${e.t}</b><span>${words(e.a, e.b)}, ${length(e.a, e.b)}</span><em>${KINDS[e.k].name}</em></button>`).join("");
+  return `<div class="notch"></div><div class="frame">
+    <div class="elbow"><div class="etag">Planner</div></div>
+    <div class="rail"><i></i><i></i><i></i></div>
+    <div class="body">
+      <div class="hrow">
+        <button class="pill" aria-label="the period before"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h2>Oct – Dec 2026</h2>
+        <button class="pill" aria-label="the period after"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+      </div>
+      <div class="hrow">
+        <div class="seg" style="flex:1"><button>Week</button><button>Month</button><button class="on">Quarter</button><button>Year</button><button>5 yrs</button></div>
+        <button class="mini" disabled>Today</button>
+      </div>
+      <div class="facts"><span><b>7</b> blocks</span><span><b>2</b> under way</span><span>next: Kitchen renovation, 16 Nov</span></div>
+      <div class="chips">
+        <button class="kc on" style="--k:var(--orange)">Plan <i>2</i></button>
+        <button class="kc on" style="--k:var(--blue)">Trip <i>1</i></button>
+        <button class="kc on" style="--k:var(--purple)">Project <i>2</i></button>
+        <button class="kc on" style="--k:var(--green)">Personal log <i>1</i></button>
+      </div>
+      <div class="chart" style="width:${W}px">
+        <div class="pastwell" style="width:${tx}px"></div>
+        ${c.grid}
+        <div class="axis">${c.ax}</div>
+        ${bands}
+        <div class="today" style="left:${tx - 1}px"><b>Today</b></div>
+      </div>
+      <div class="sec"><span>Ahead</span><i></i></div>
+      <div class="ag">${ahead}</div>
+    </div>
+    <div class="foot"><div class="fel">
+      <button class="lit"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Plan</button></div></div>
+  </div>` + (sheet || "") + (toast || "");
+}
+
+document.getElementById("p1").innerHTML = phoneBody({});
+
+const sheet = `<div class="scrim" style="top:430px;background:transparent"></div>
+<div class="sheet" style="--k:var(--orange)">
+  <div class="grab"></div>
+  <div class="field">Kitchen renovation</div>
+  <button class="kchip" style="--k:var(--orange)">Plan &#9662;</button>
+  <div class="frow"><label>Start</label><div class="date">Mon 16 Nov 2026</div></div>
+  <div class="frow"><label>End</label><div class="date">Sun 6 Dec 2026</div></div>
+  <div class="frow"><label>Length</label><div class="lens"><button class="mini">1 wk</button><button class="mini on">3 wks</button><button class="mini">1 mo</button><button class="mini">3 mo</button></div></div>
+  <div class="srow"><button class="pill grow">Open the entry</button><button class="pill grow">Open the day</button></div>
+  <div class="srow" style="margin-top:4px"><button class="pill del">Delete</button><span class="grow"></span><button class="pill go" style="padding:0 26px">Done</button></div>
+</div>`;
+document.getElementById("p2").innerHTML = phoneBody({ sel: 2, sheet });
+
+const toast = `<div class="toast" style="bottom:104px"><span>Planned 7 Dec to 20 Dec</span><button class="mini">Undo</button></div>`;
+document.getElementById("p3").innerHTML = phoneBody({ planning: { k: "trip", a: "2026-12-07", b: "2026-12-20" }, toast });
+
+// ---- the desk: Year, Aug 2026 to Jul 2027 ----
+(function desk() {
+  const W = 1280 - 22 - 12 - 18 - 128 - 360;
+  const c = chart({ from: "2026-08-01", to: "2027-07-31", W, rowH: 30, barH: 24, ticks: "month", sel: 10 });
+  let rows = "";
+  for (const b of c.bandsHtml)
+    rows += `<div class="dlab" style="--k:${KINDS[b.k].c};height:${b.h + 14}px"><span>${KINDS[b.k].name}</span></div>` +
+            `<div class="rows" style="height:${b.h + 14}px;padding-top:7px"><div style="position:relative;height:${b.h}px">${b.blocks}</div></div>`;
+  const tx = c.x(c.tday);
+  document.getElementById("d1").innerHTML = `<div class="frame">
+    <div class="elbow"><div class="etag">Planner</div></div>
+    <div class="rail"><i></i><i></i><i></i></div>
+    <div class="body">
+      <div class="head">
+        <button class="pill" aria-label="the period before"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h2>Aug 2026 – Jul 2027</h2>
+        <button class="pill" aria-label="the period after"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+        <span class="grow"></span>
+        <button class="pill go" style="padding:0 18px;gap:6px"><svg viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M12 5v14M5 12h14"/></svg>Plan</button>
+      </div>
+      <div class="hrow" style="gap:12px">
+        <div class="seg"><button>Week</button><button>Month</button><button>Quarter</button><button class="on">Year</button><button>5 years</button></div>
+        <button class="mini" disabled>Today</button>
+        <div class="facts" style="margin-left:8px"><span><b>18</b> blocks</span><span><b>2</b> under way</span><span>next: Kitchen renovation, 16 Nov</span></div>
+      </div>
+      <div class="chips">
+        <button class="kc on" style="--k:var(--orange)">Plan <i>5</i></button>
+        <button class="kc on" style="--k:var(--blue)">Trip <i>4</i></button>
+        <button class="kc on" style="--k:var(--purple)">Project <i>3</i></button>
+        <button class="kc on" style="--k:var(--green)">Personal log <i>2</i></button>
+        <button class="kc on" style="--k:var(--salmon)">Work log <i>4</i></button>
+        <button class="kc off" style="--k:var(--dim)">Short ones too</button>
+      </div>
+      <div class="dchart">
+        <div style="height:38px"></div>
+        <div class="chart" style="width:${W}px;grid-row:1/${c.bandsHtml.length + 2};grid-column:2;position:relative">
+          <div class="pastwell" style="width:${tx}px"></div>${c.grid}<div class="axis">${c.ax}</div>
+                    <div class="today" style="left:${tx - 1}px"><b>Today</b></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><div class="fel"></div></div>
+  </div>
+  <div class="panel">
+    <div class="field">Open-source release 1.0</div>
+    <button class="kchip" style="--k:var(--purple)">Project &#9662;</button>
+    <div class="frow"><label>Start</label><div class="date">Thu 1 Oct 2026</div></div>
+    <div class="frow"><label>End</label><div class="date">Sun 28 Feb 2027</div></div>
+    <div class="frow"><label>Length</label><div class="lens"><button class="mini">1 wk</button><button class="mini">1 mo</button><button class="mini">3 mo</button><em>5 months</em></div></div>
+    <div class="srow"><button class="pill grow" style="height:36px">Open the entry</button><button class="pill grow" style="height:36px">Open the day</button></div>
+    <div class="kb"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> move a week &nbsp; <kbd>shift</kbd>+<kbd>&rarr;</kbd> its end &nbsp; <kbd>del</kbd> delete &nbsp; <kbd>esc</kbd> close</div>
+    <span class="grow"></span>
+    <div class="srow"><button class="pill del" style="height:36px">Delete</button><span class="grow"></span><button class="pill go" style="height:36px;padding:0 26px">Done</button></div>
+  </div>
+  <div class="toast" style="left:auto;right:378px;width:420px;bottom:52px"><span>Moved Website relaunch to 1 Dec to 31 Jan</span><button class="mini">Undo</button></div>`;
+  // the bands sit in the grid under the axis: label column and chart rows
+  const dc = document.querySelector("#d1 .dchart");
+  const chartEl = dc.querySelector(".chart");
+  let y = 38, lab = "";
+  const holder = document.createElement("div");
+  holder.style.cssText = "position:absolute;left:0;top:38px;right:0";
+  for (const b of c.bandsHtml) {
+    lab += `<div class="dlab" style="--k:${KINDS[b.k].c};height:${b.h + 16}px;position:absolute;left:0;top:${y}px"><span>${KINDS[b.k].name}</span></div>`;
+    holder.insertAdjacentHTML("beforeend", `<div style="position:relative;height:${b.h + 16}px;border-bottom:1px solid var(--line)"><div class="rows" style="position:absolute;left:0;right:0;top:8px;height:${b.h}px">${b.blocks}</div></div>`);
+    y += b.h + 16;
+  }
+  chartEl.appendChild(holder);
+  chartEl.style.height = y + 20 + "px";
+  dc.firstElementChild.outerHTML = `<div style="position:relative;height:${y}px">${lab}</div>`;
+})();
+
+// ---- the states of a block, one at a time ----
+(function states() {
+  const S = [
+    ["Ahead", "the kind's colour, its name in ink inside", "ahead", 0],
+    ["Under way", "spent up to today, ahead after it; the today line through it", "mix", .4],
+    ["Spent", "the kind's edge on a panel, its name in the reading grey", "spent", 1],
+    ["Runs on past the view", "a cut end, never a round one", "cont", 0],
+    ["Planning", "striped until the server has it, named in place", "planning", 0],
+    ["Not saved", "red edge, the block where it was, itself the Retry", "failed", 0],
+    ["Short", "its name after it; the packing keeps that room", "short", 0],
+    ["Chosen", "lit edge, a grip at each end (44px to a finger)", "sel", 0],
+  ];
+  let h = "";
+  for (const [n, d, t, p] of S) {
+    const w = t === "short" ? 30 : 220, L = 10;
+    const pw = t === "mix" ? w * p : t === "spent" ? w : 0;
+    const lab = t === "short" ? "" : t === "failed" ? "Not moved: Retry" : t === "planning" ? "Planning…" : "Kitchen renovation";
+    const inner = (pw > 0 ? `<span class="part spent" style="left:0;width:${pw}px"><span class="lab">${lab}</span></span>` : "") +
+      (pw < w ? `<span class="part ahead" style="left:${pw}px;width:${w - pw}px"><span class="lab" style="left:${-pw}px">${lab}</span></span>` : "");
+    const grips = t === "sel" ? `<i class="grip" style="left:-4px"></i><i class="grip" style="right:-4px"></i>` : "";
+    h += `<div class="st"><div class="cap"><b>${n}</b></div><div class="demo">` +
+      `<button class="blk${t === "cont" ? " cont-r" : ""}${t === "planning" ? " planning" : ""}${t === "failed" ? " failed" : ""}${t === "sel" ? " sel" : ""}"` +
+      ` style="--k:var(--orange);left:${L}px;top:2px;width:${w}px;height:36px">${inner}${grips}</button>` +
+      (t === "mix" ? `<div class="today" style="left:${L + pw - 1}px;top:-4px;bottom:-4px"></div>` : "") +
+      (t === "short" ? `<span class="outlab" style="left:${L + w + 6}px;top:2px;height:36px">Tax return<small>2 weeks</small></span>` : "") +
+      `</div><p>${d}</p></div>`;
+  }
+  document.getElementById("states").innerHTML = h;
+})();
+</script>
+</body>
+</html>

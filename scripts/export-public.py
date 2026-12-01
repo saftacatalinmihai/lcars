@@ -9,9 +9,10 @@ DEST is a clone of the public repo (or any git repo of its own). The
 export refuses a dirty tree here, copies `git ls-files` minus EXCLUDE,
 applies SUBST, writes the public CHANGELOG.md (this release's entry on top
 of DEST's own) and TODO.md (DEST's, else a fresh one), audits every file
-it wrote against the pattern file, builds and runs the public tree's own
-tests in DEST, and commits there as "Release X.Y.Z". Pushing is not its
-job: that is a separate, deliberate `git push` in DEST.
+it wrote against the pattern file, commits there as "Release X.Y.Z", and
+builds and runs the public tree's own tests on that commit in DEST (a
+failure takes the commit back). Pushing is not its job: that is a
+separate, deliberate `git push` in DEST.
 
 --audit-only (or --dry-run) copies, builds and commits nothing: it reads
 the files that would ship (substituted, as they would be written) and
@@ -57,6 +58,9 @@ EXCLUDE = [
     # store (the music, the narration), his shots and his trip; the film
     # itself is what is shown
     "video/", "docs/design/explainer-video.md",
+    # and the films' scripts with it: the shorts' (what was posted, filmed
+    # by video/'s code) and the music video's (the captain's own song)
+    "docs/design/shorts.md", "docs/design/music-video.md",
     # replaced by the public ones (write_changelog, write_todo)
     "CHANGELOG.md", "TODO.md",
 ]
@@ -69,6 +73,10 @@ LOCAL_MARK = ".local."
 SUBST = [
     # the CI badge, and its link, point at the public repo's workflow
     ("README.md", r"github\.com/[\w.-]+/[\w.-]+/actions/workflows/", "github.com/{repo}/actions/workflows/"),
+    # a line of the page's csp block ending "// private host" is a host of
+    # the captain's box alone (CSP_IMG's blog pictures): not in the public
+    # page. Optional (a 4th field): a page with none has nothing to drop.
+    ("lcars-ui/index.html", r"(?m)^[^\n]*// private host\n", "", True),
 ]
 PUBLIC_REPO = "saftacatalinmihai/lcars"
 
@@ -159,12 +167,12 @@ def links(src, files):
 
 
 def substitute(path, data, repo):
-    for where, rx, repl in SUBST:
+    for where, rx, repl, *optional in SUBST:
         if where != path:
             continue
         s = data.decode("utf-8")
         s, n = re.subn(rx, repl.replace("{repo}", repo), s)
-        if not n:
+        if not n and not optional:
             # a rule that matches nothing is a page that changed under it
             sys.exit(f"export: {path} has nothing for the rule {rx!r}: the file changed under the export")
         data = s.encode("utf-8")
@@ -329,7 +337,7 @@ def run_tests(src, dest):
         for cmd in stages:
             print(f"== {' '.join(cmd)}", flush=True)
             if subprocess.run(cmd, cwd=dest, env=env).returncode:
-                sys.exit(f"export: {' '.join(cmd)} failed in {dest}: nothing committed")
+                sys.exit(f"export: {' '.join(cmd)} failed in {dest}: the Release commit taken back, nothing committed")
     finally:
         for p in lent:
             p.unlink()
@@ -353,12 +361,23 @@ def identity(src, dest):
 
 
 def commit(src, dest, version):
+    """The Release commit in DEST: True, or False when DEST already held
+    this tree."""
     git(dest, "add", "-A")
     if not git(dest, "status", "--porcelain").strip():
         print(f"export: {dest} already holds this tree, nothing to commit")
-        return
+        return False
     git(dest, *identity(src, dest), "commit", "-q", "-m", f"Release {version}")
-    print(f"export: committed Release {version} in {dest}; push it with git -C {dest} push")
+    return True
+
+
+def uncommit(dest):
+    """The Release commit taken back, its files left as written: DEST's
+    branch where it was before the export."""
+    if git(dest, "rev-parse", "-q", "--verify", "HEAD~1", check=False).strip():
+        git(dest, "reset", "-q", "--soft", "HEAD~1")
+    else:
+        git(dest, "update-ref", "-d", "HEAD")
 
 
 def main(argv=None):
@@ -412,9 +431,20 @@ def main(argv=None):
     write(dest, files, linked)
     modes(src, dest, files)
     print(f"export: {len(files)} files written to {dest}, the audit clean")
+    # committed before the tests, which then test the commit: the nightly
+    # suite's copy (crew.py's qa_tree, run by test_crew.py) is DEST's
+    # committed HEAD, which before the commit is the last release's tree
+    # (0.434.3's export failed on that); a failure takes it back
+    made = commit(src, dest, version)
     if not a.no_tests:
-        run_tests(src, dest)
-    commit(src, dest, version)
+        try:
+            run_tests(src, dest)
+        except SystemExit:
+            if made:
+                uncommit(dest)
+            raise
+    if made:
+        print(f"export: committed Release {version} in {dest}; push it with git -C {dest} push")
     return 0
 
 

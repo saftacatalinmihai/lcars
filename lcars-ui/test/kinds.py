@@ -76,8 +76,9 @@ ROLES = [("log", "personal_log", False), ("work_log", "work_log", False), ("task
          ("child_vocab", "child_vocab", False), ("drive", "drive", False), ("trip", "trip", False),
          ("workout", "workout", False), ("counter", "counter", False), ("share", "share", False),
          ("page", "page", False), ("person", "person", False), ("project", "project", False),
-         ("meeting", "meeting", False), ("template", "template", False),
-         ("logseq_journal", "logseq_journal", False), ("imported", "logseq_journal", True)]
+         ("meeting", "meeting", False), ("template", "template", False), ("recipe", "recipe", False), ("vars", "vars", False), ("plan", "plan", False),
+         ("logseq_journal", "logseq_journal", False), ("imported", "logseq_journal", True),
+         ("routine", "routine", False)]
 
 fails = []
 checks = [0]
@@ -253,6 +254,7 @@ def refusals(s, eid):
         ({"imported": {"kind": "a, b"}}, "a space in a list"),
         ({"imported": {"kind": "a,settings"}}, "the app's own kind in a list"),
         ({"nosuch": {"kind": "x"}}, "a role the table has not"),
+        ({"routine": {"kind": "journal"}}, "the routine role's kind, fixed (routines.md 4.1)"),
         ({"child_sleep": "naps"}, "a value that is not an object"),
         ({"child_sleep": {"name": "Ada"}}, "no kind"),
         ({"child_sleep": {"kind": 7}}, "a kind that is not a string"),
@@ -338,7 +340,7 @@ def follows(binary, tmp):
     claude.write_text(CLAUDE)
     claude.chmod(0o755)
     stub_out = d / "claude.json"
-    s = Server(binary, d, {"LCARS_CHAT": "1", "LCARS_CLAUDE_BIN": str(claude), "LCARS_CHAT_DIR": str(d / "home"),
+    s = Server(binary, d, {"LCARS_CHAT": "1", "LCARS_TITLER": "0", "LCARS_CLAUDE_BIN": str(claude), "LCARS_CHAT_DIR": str(d / "home"),
                            "STUB_OUT": str(stub_out)})
     try:
         st, row = s.req("POST", "/entries", {"kind": "chores", "title": "sweep"})

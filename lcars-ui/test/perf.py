@@ -70,6 +70,15 @@ BASE = "https://lcars.test"     # the server the file:// page is pointed at (its
 FRAME_BUDGET_MS = 1000 / 60                 # main-thread CPU per frame, at p99
 PHONE = {"width": 390, "height": 844}       # an iPhone's viewport
 DESKTOP = {"width": 1440, "height": 900}
+# the iPhone Duo in Safari 27.1 (WebKit's table; docs/design/iphone-duo.md):
+# width x svh, the height with Safari's controls shown, the least it has
+DUO_OUT = {"width": 382, "height": 580}     # the outer display, upright
+DUO_OUT_L = {"width": 594, "height": 368}   # the outer display, on its side
+DUO_IN = {"width": 669, "height": 867}      # open, upright
+DUO_IN_L = {"width": 951, "height": 585}    # open, on its side: the tablet, as upright
+DUO_SPLIT = {"width": 385, "height": 571}   # open, two windows side by side
+PHONE_SIDE = {"width": 852, "height": 393}  # an iPhone on its side: the short phone (B's bar) since C2
+DUO = ("DUO_OUT", "DUO_OUT_L", "DUO_IN", "DUO_IN_L", "DUO_SPLIT")
 
 # ---------- a synthetic journal ----------
 # Shaped like the real one: dense recent years, a long sparse tail of imported
@@ -82,12 +91,24 @@ BODY = ("- Morning review of the [[LCARS UI]] plan and **arena sizing**\n"
         "> a quote that wraps over a couple of lines on a phone, to make rows tall\n")
 
 
-def journal(n):
+def journal(n, variables=False):
     rows, now = [], datetime.datetime(2026, 9, 25, 14, 0)
     for i in range(n):
         hours = i * 3 if i < n * 0.6 else n * 0.6 * 3 + (i - n * 0.6) * 26
         stamp = (now - datetime.timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
         body = BODY * (1 + i % 4)
+        # values worked out in the reader (docs/design/variables.md): one row
+        # in five reads a field, a global and a sum; one in eighty defines a
+        # global, so the globals' index has a journal's worth to scan
+        if variables and i % 5 == 0:
+            body += "Ordered {=value} each, budget {=budget}, {=round(value * 1.19, 2)} with VAT, {=days(day, deadline)} days to go.\n"
+        # and one in twenty a month's table (slice 2): every kind's rows from
+        # a month before the newest, a few hundred, through q() and table()
+        if variables and i % 20 == 10:
+            body += ('{=table(q(since: 2026-08-26), day as "Day", title as "Item", value as "Amount")}\n'
+                     'Total {=round(sum(q(since: 2026-08-26).value), 1)}.\n')
+        if variables and i % 80 == 0:
+            body += f"global.g{i}:: {i}\n"
         rows.append({
             "id": n + 1000 - i, "kind": KINDS[i % len(KINDS)],
             "title": f"Entry {i} about arena sizing and the garden",
@@ -96,6 +117,15 @@ def journal(n):
             "done_bool": 1 if i % 11 == 0 else 0, "deleted": 0,
             "created_at_utc": stamp, "last_modified_at_utc": stamp,
             "start_date": "", "end_date": "",
+        })
+    vars_body = "budget:: 100\ndeadline:: 2027-04-12\nclient:: Acme Ltd\n"
+    # the newest row, so rows[0] stays the highest id and the latest stamp
+    if variables:
+        rows.insert(0, {
+            "id": n + 1001, "kind": "vars", "title": "Vars", "content": vars_body,
+            "content_length": len(vars_body.encode()), "value_int": 0, "value_float": 0,
+            "done_bool": 0, "deleted": 0, "created_at_utc": "2026-09-25 14:30:00",
+            "last_modified_at_utc": "2026-09-25 14:30:00", "start_date": "", "end_date": "",
         })
     return rows
 
@@ -398,7 +428,7 @@ def s_morph(page):
     # the view transitions (docs/design/motion.md): a row tapped open, the
     # pane growing out of it; closed again (its row lit); a dialog swept
     # in and sunk away by Escape - the frames counted through the motion
-    close = "#bBack" if page.viewport_size["width"] <= 820 else "#bClose"
+    close = "#bBack" if page.viewport_size["width"] < 600 or page.viewport_size["height"] <= 420 else "#bClose"
     page.evaluate("__perf.start()")
     for i in range(6):
         page.click(f"#list .item >> nth={i % 4}")
@@ -409,6 +439,18 @@ def s_morph(page):
         page.keyboard.press("p")
         page.wait_for_timeout(300)
         page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
+
+
+def s_split(page):
+    # the tablet's two panes (iphone-duo.md 7) at the Duo opened on its side:
+    # a row tapped, the list narrowing to --splitw and the entry beside it;
+    # ✕, the list full width again - the width change relays the list's rows
+    page.evaluate("__perf.start()")
+    for i in range(6):
+        page.click(f"#list .item >> nth={i % 4}")
+        page.wait_for_timeout(350)
+        page.click("#bClose")
         page.wait_for_timeout(300)
 
 
@@ -438,7 +480,7 @@ def s_palette(page):
 def s_stars_chart(page):
     # the star chart laid out from scratch over the whole journal: the layout
     # works a slice a frame, and the half-settled stars are drawn every frame
-    page.evaluate("openStars()")
+    page.evaluate("sc.mode = '2d'; openStars()")
     page.wait_for_function("sc.job", timeout=60000)
     page.evaluate("__perf.start()")
     t0 = page.evaluate("performance.now()")
@@ -451,7 +493,7 @@ def s_stars_chart(page):
 
 def s_stars_pan(page):
     # a finger dragging the finished chart about, then pinch-free zooming
-    page.evaluate("openStars()")
+    page.evaluate("sc.mode = '2d'; openStars()")
     page.wait_for_function("!sc.job && sc.lay && sc.lay.labels.length", timeout=120000,
                            polling=100)
     page.wait_for_timeout(300)
@@ -469,6 +511,95 @@ def s_stars_pan(page):
     })""")
 
 
+# the star chart in depth (stars3.js, docs/design/star-chart-3d.md A6):
+# Chromium's WebGL here is software (swiftshader), so its GPU time is not a
+# phone's - what is judged is the main thread's, as everywhere. The page is a
+# file:// one, so these run with --allow-file-access-from-files (ARGS3D):
+# three.js is a module, refused from file:// without it.
+ARGS3D = ["--allow-file-access-from-files", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"]
+
+
+def s_stars3d_setup(page):
+    page.evaluate("sc.mode = '3d'; openStars()")
+    page.wait_for_function("sc.v3 && sc.lay && sc.lay.z && !sc.job", timeout=180000, polling=200)
+    page.wait_for_timeout(300)
+    NOTES.append(f"       {page.evaluate('sc.lay.ids.length')} stars in depth")
+
+
+def s_stars3d_orbit(page):
+    # a finger turning the chart, a pinch in and out, two fingers moving the
+    # focus, a tap now and then (the pick projects every star): a frame each,
+    # as the pointer handlers do it
+    s_stars3d_setup(page)
+    page.evaluate("__perf.start()")
+    page.evaluate("""() => new Promise(done => {
+      let n = 0;
+      const step = () => {
+        if (n < 120) sc.v3.orbit(5, 1.5 * Math.sin(n / 11));
+        else if (n < 180) sc.v3.dolly(n < 150 ? 0.97 : 1 / 0.97);
+        else if (n < 220) sc.v3.pan(3, n < 200 ? 2 : -2);
+        else return done();
+        if (n % 30 === 15) starSelect(sc.v3.pick(sc.w / 2, sc.h / 2, i => !!starEntry(sc.lay.ids[i])));
+        n++;
+        starRun();
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    })""")
+
+
+def s_stars3d_fly(page):
+    # Fly to six stars across the chart, Fit between: the card's flight
+    s_stars3d_setup(page)
+    page.evaluate("__perf.start()")
+    for k in range(6):
+        page.evaluate("i => { starSelect(i); star3Fly(i); }", (k * 977) % 4000)
+        page.wait_for_timeout(750)
+        if k % 2:
+            page.click("#sfit")
+            page.wait_for_timeout(200)
+
+
+# the chart in time (docs/design/star-chart-time.md, section 3): the clock
+# played at 4x for three seconds (in depth, the orbit turning), then the
+# scrubber dragged across the whole play a frame a step. Starting it (the
+# births worked out, the groups sorted) is in the measure, as a tap's frame.
+GROW_PLAY = """starTime(true); sc.tm.speed = 4; starTimeChrome()"""
+GROW_SCRUB = """() => new Promise(done => {
+  let n = 0;
+  sc.tm.drag = { was: true };
+  const step = () => {
+    if (n > 90) { sc.tm.drag = null; sc.tm.last = 0; starRun(); return done(); }
+    starTimeSeek(n / 90 * STAR_T_PLAY);
+    n++;
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+})"""
+
+
+def s_stars_grow(page):
+    page.evaluate("sc.mode = '2d'; openStars()")
+    page.wait_for_function("!sc.job && sc.lay && sc.lay.labels.length", timeout=120000, polling=100)
+    page.wait_for_timeout(300)
+    page.evaluate("__perf.start()")
+    page.evaluate(GROW_PLAY)
+    page.wait_for_timeout(3000)
+    page.evaluate(GROW_SCRUB)
+    page.wait_for_timeout(300)
+
+
+def s_stars3d_grow(page):
+    s_stars3d_setup(page)
+    page.evaluate("__perf.start()")
+    page.evaluate(GROW_PLAY)
+    page.wait_for_timeout(3000)
+    page.evaluate(GROW_SCRUB)
+    page.wait_for_timeout(300)
+    NOTES.append(f"       the clock at {page.evaluate('sc.tm.t').__round__(1)} s of {page.evaluate('STAR_T_PLAY')}, "
+                 f"the orbit {'on' if page.evaluate('sc.tm.orbit') else 'off'}")
+
+
 def s_course_zoom_setup(page):
     # the course map with stops and places heaped on a few spots, zoomed out
     # (the stops overlap and are spread, crsSpread; the places stay on their
@@ -482,7 +613,7 @@ def s_course_zoom_setup(page):
     page.evaluate("""() => {
       const pts = [];
       for (let i = 0; i < 12; i++)
-        pts.push({ name: "P" + i, lat: 45.6 + (i % 4) * 0.0004, lon: 25.5 + (i >> 2) * 0.0004, stay: 0 });
+        pts.push({ name: "P" + i, lat: 45.6 + (i % 4) * 0.0004, lon: 5.5 + (i >> 2) * 0.0004, stay: 0 });
       pts.push(Object.assign({}, pts[0], { name: "back" }));
       crsOpen({ id: 987654, kind: "trip", title: "perf", deleted: 0,
                 content: JSON.stringify({ v: 1, depart: "2026-10-12T08:00", points: pts,
@@ -493,10 +624,10 @@ def s_course_zoom_setup(page):
       crsPoiS.on.clear();
       const found = [];
       for (let i = 0; i < 40; i++)
-        found.push({ lat: 45.6 + (i % 7) * 0.0003 + (i % 3) * 0.00001, lon: 25.5 + (i % 5) * 0.0003,
+        found.push({ lat: 45.6 + (i % 7) * 0.0003 + (i % 3) * 0.00001, lon: 5.5 + (i % 5) * 0.0003,
                      name: "place " + i, c: CRS_POI[i % CRS_POI.length] });
       crsPoiDraw(found);
-      crs.map.setView([45.6006, 25.5006], 15, { animate: false });
+      crs.map.setView([45.6006, 5.5006], 15, { animate: false });
     }""")
     page.wait_for_timeout(500)
 
@@ -650,7 +781,8 @@ def s_eng_thread(page):
 
 
 def s_rooms_room(page):
-    # the Rooms page (docs/design/rooms.md 6): a room of 2000 crew_msg rows,
+    # a room (docs/design/rooms.md 6; in the chats' mount since chat-rebuild
+    # 5.6's 6b, #rmlog before it, kept for main's page): 2000 crew_msg rows,
     # a third of them long reports folded at 12 lines, opened and scrolled
     # through and back; then a poll's rows landing every few frames, and
     # Earlier pressed twice (main's page has no rooms: there it only waits)
@@ -682,14 +814,14 @@ def s_rooms_room(page):
     page.wait_for_timeout(800)
     page.evaluate("__perf.start()")
     page.evaluate("""() => new Promise(done => {
-      const l = document.querySelector('#rmlog'); l.scrollTop = 0; let n = 0;
+      const l = document.querySelector('#rmlog') || document.querySelector('.chth .chlog'); l.scrollTop = 0; let n = 0;
       const step = () => {
         if (n++ < 240) { l.scrollTop += n <= 120 ? 160 : -160; requestAnimationFrame(step); } else done();
       };
       requestAnimationFrame(step);
     })""")
     page.evaluate("""() => new Promise(done => {
-      const l = document.querySelector('#rmlog'); l.scrollTop = l.scrollHeight; let n = 0, id = st.all[0].id;
+      const l = document.querySelector('#rmlog') || document.querySelector('.chth .chlog'); l.scrollTop = l.scrollHeight; let n = 0, id = st.all[0].id;
       const step = () => {
         if (n++ < 200) {
           if (n % 10 === 0) {
@@ -697,7 +829,7 @@ def s_rooms_room(page):
                       done_bool: 1, deleted: 0, created_at_utc: '2026-10-20 10:00:00', last_modified_at_utc: '2026-10-20 10:00:00' }]);
             rmPaint();
           }
-          if (n === 80 || n === 140) { const b = document.querySelector('[data-rmearlier]'); if (b) b.click(); }
+          if (n === 80 || n === 140) { const b = document.querySelector('[data-rmearlier], .chth .chlog [data-earlier]'); if (b) b.click(); }
           requestAnimationFrame(step);
         } else done();
       };
@@ -705,93 +837,107 @@ def s_rooms_room(page):
     })""")
 
 
-# the chat dock (docs/design/chat-dock.md 1.11): three windows up at a desk -
-# two computer threads of 200 messages and an engineer's 200-message
-# transcript. deb's page before the dock has none: there only the page part runs.
-DOCK_SETUP = """() => {
-  if (typeof dockOpen !== 'function' || !dockAllowed()) return false;
-  const md = i => 'Here is **what you logged** on day ' + i + ':\\n\\n- a run of ' + (i % 9 + 2) + ' km (#' + (1000 + i) +
-    ')\\n- `lcars-cli` found ' + i + ' rows\\n\\nAnd a closing sentence, a little longer.';
-  const mk = () => {
-    const t = chatNewThread();
-    for (let i = 0; i < 100; i++) {
-      t.msgs.push({ role: 'user', text: 'what did I do on day ' + i + '?' });
-      t.msgs.push({ role: 'asst', parts: [{ t: 'text', s: 'Let me look.' },
-        { t: 'tool', id: 't' + i, name: 'Bash', input: { command: 'lcars-cli search day ' + i }, state: 'ok' },
-        { t: 'text', s: md(i) }], meta: 'claude-sonnet-5 · 4.2s · $0.012' });
-    }
-    t.at = Date.now();
-    return t;
-  };
-  const a = mk(), b = mk(), e = engThread('perf-a1b', 'Lieutenant Perf'), evs = [];
-  for (let i = 0; i < 100; i++) {
-    evs.push({ r: 'me', t: 'change number ' + i + ', please' });
-    evs.push({ r: 'text', t: 'Done: **change ' + i + '** is in, built clean.\\n\\n- the list\\n- the thread' });
-  }
-  engFold(e.eng, evs);
-  e.eng.off = 1; e.eng.st = { status: 'working' };
-  dock.wins = [{ id: a.id, min: false }, { id: b.id, min: false }, { id: e.id, min: false }];
-  dock.focus = [a.id, b.id, e.id];
-  dockSave(); dockSync(); dockRender();
-  engStop();          // no server here: the frames below are the polls'
-  window.__dock = { a, b, e };
-  return document.querySelectorAll('#dock .dkwin').length;
-}"""
-
-PAGE_SCROLL = """() => new Promise(done => {
-  const l = $("#list"); let n = 0;
-  const step = () => {
-    if (n++ < 360) { l.scrollTop += 90; requestAnimationFrame(step); } else done();
-  };
-  requestAnimationFrame(step);
-})"""
-
-
-def s_dock_stream(page):
-    # 300 deltas into each computer window, interleaved, the engineer's
-    # repainted by three polls, and the page under the dock scrolled
-    n = page.evaluate(DOCK_SETUP)
-    NOTES.append("       dock windows up: %s" % (n or "none (no dock on this page)"))
-    page.wait_for_timeout(600)
-    page.evaluate("__perf.start()")
-    page.evaluate("""() => new Promise(done => {
-      const l = $("#list"), d = window.__dock;
-      const ms = d ? [d.a, d.b].map(t => {
-        t.msgs.push({ role: 'user', text: 'and the whole month?' });
-        const m = { role: 'asst', parts: [], live: true };
-        t.msgs.push(m); t.busy = true;
-        chatEvent(m, { type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'text', text: '' } } }, t);
-        return [t, m];
-      }) : [];
-      let n = 0;
-      const step = () => {
-        if (n++ < 300) {
-          for (const [t, m] of ms) {
-            for (let k = 0; k < 3; k++)
-              chatEvent(m, { type: 'stream_event', event: { type: 'content_block_delta',
-                             delta: { type: 'text_delta', text: (n % 40 ? 'word ' : '\\n\\n- a point ') } } }, t);
-            chatPaint(t);
-          }
-          if (d && n % 100 === 50) { engFold(d.e.eng, [{ r: 'text', t: 'a line ' + n }, { r: 'tool', t: '$ step ' + n }]); chatDraw(d.e); dockPaint(); }
-          l.scrollTop += n <= 150 ? 60 : -60;
-          requestAnimationFrame(step);
-        } else {
-          for (const [t, m] of ms) { m.live = false; t.busy = false; chatPaint(t); }
-          done();
-        }
-      };
-      requestAnimationFrame(step);
-    })""")
+def s_planner(page):
+    # the planner (docs/design/planner.md 8): its blocks given to 400 rows here
+    # (the synthetic journal has none), then opened, paged a year on and back,
+    # through its five zooms, a block dragged, and a kind's chip off and on:
+    # each a whole paint but the drag, one element per snap.
+    # A page without one (main's, before it shipped) has nothing to measure.
+    if not page.evaluate("typeof openPlanner === 'function'"):
+        page.wait_for_timeout(4000)
+        return
+    page.evaluate("""() => { const td = calToday();
+        st.all.slice(0, 400).forEach((e, i) => { const a = calShiftDays(td, (i * 37) % 900 - 300);
+          e.start_date = fmtUtc(calDate(a)); e.end_date = fmtUtc(new Date(calDate(calShiftDays(a, 1 + i % 60)).getTime() + 86399e3)); }); }""")
+    page.evaluate("openPlanner('quarter')")
+    page.wait_for_timeout(400)
+    for k in ("]", "]", "]", "]", "[", "[", "[", "[", "1", "2", "4", "5", "3", "t"):
+        page.keyboard.press(k)
+        page.wait_for_timeout(250)
+    # a block held and dragged (slice 3): one element drawn per snap, nothing
+    # written; Escape lets it go where it was
+    bb = page.evaluate("""(() => { const b = [...document.querySelectorAll('#plbody .plb')].find(b => {
+        const r = b.getBoundingClientRect(); return r.width > 20 && r.top > 0 && r.bottom < innerHeight
+          && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; });
+      if (!b) return null; const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()""")
+    # main's page before the drags (the comparison's) has none to measure: a press there is a tap
+    if not page.evaluate("typeof planDragEnd === 'function'"):
+        bb = None
+    if bb:
+        page.mouse.move(*bb)
+        page.mouse.down()
+        for i in range(1, 25):
+            page.mouse.move(bb[0] + i * 5, bb[1])
+            page.wait_for_timeout(16)
+        page.keyboard.press("Escape")
+        page.mouse.up()
+        page.wait_for_timeout(250)
+    for _ in range(2):
+        page.click("#plkinds .kc[data-k]")
+        page.wait_for_timeout(250)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
 
 
-def s_dock_scroll(page):
-    # the scroll scenario with the three windows up and idle: the dock's
-    # layer must not be repainted by it
-    n = page.evaluate(DOCK_SETUP)
-    NOTES.append("       dock windows up: %s" % (n or "none (no dock on this page)"))
-    page.wait_for_timeout(600)
-    page.evaluate("__perf.start()")
-    page.evaluate(PAGE_SCROLL)
+def s_planner_pan(page):
+    # the planner's time pan (docs/design/planner.md 4, 6): a finger on the
+    # chart, real touches through the compositor (CDP), dragging time slowly
+    # back and forth - the tracks moved by a transform, nothing laid out -
+    # then a flick each way, gliding to the edge of what is drawn, laid out
+    # again at rest. The same 400 blocks as "planner". A page without the
+    # pan (main's before it) has only a still chart to measure.
+    if not page.evaluate("typeof openPlanner === 'function'"):
+        page.wait_for_timeout(4000)
+        return
+    page.evaluate("""() => { const td = calToday();
+        st.all.slice(0, 400).forEach((e, i) => { const a = calShiftDays(td, (i * 37) % 900 - 300);
+          e.start_date = fmtUtc(calDate(a)); e.end_date = fmtUtc(new Date(calDate(calShiftDays(a, 1 + i % 60)).getTime() + 86399e3)); }); }""")
+    page.evaluate("openPlanner('quarter'); $('#plbody').scrollTop = 0")
+    page.wait_for_timeout(400)
+    c = page.evaluate("""(() => { const r = document.querySelector('#plbody .plband .plclip, #plbody .plband .pltrack').getBoundingClientRect();
+      return [r.left + r.width * 0.75, r.top + 12, r.left + r.width * 0.25]; })()""")
+    cdp = page.context.new_cdp_session(page)
+    def tp(kind, x=None):
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [] if x is None else [{"x": x, "y": c[1]}]})
+        page.wait_for_timeout(16)
+    x = c[0]
+    tp("touchStart", x)
+    for i in range(60):                 # 4px a frame, left then right, held to what is drawn
+        x += -4 if i < 30 else 4
+        tp("touchMove", x)
+    page.wait_for_timeout(120)
+    tp("touchEnd")
+    page.wait_for_timeout(300)
+    for x0, d in ((c[0], -30), (c[2], 30)):     # a flick each way: a glide, laid out again at rest
+        tp("touchStart", x0)
+        for i in range(1, 7):
+            tp("touchMove", x0 + d * i)
+        tp("touchEnd")
+        page.wait_for_timeout(2600)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+
+
+def s_layout_switch(page):
+    # the pane's switch (docs/design/views-as-layouts.md 6): Tasks drawn in the
+    # pane and the List again, Month's and Media's sheets from their segments
+    # and shut, twice (the first the cold one: the task index, the calendar's).
+    # A page without the switch (main's, before it shipped) opens the same
+    # views by their keys, as sheets, so the two are measured doing the same
+    # work: a sheet that was slow to open before the switch is judged as that.
+    if page.evaluate("typeof showAs === 'function'"):
+        steps = ("tasks", "list", "month", None, "media", None, "tasks", "list")
+    else:
+        steps = ("t", None, "M", None, "i", None, "t", None)
+    for _ in range(2):
+        for seg in steps:
+            if seg is None:
+                page.keyboard.press("Escape")
+            elif len(seg) == 1:
+                page.keyboard.press(seg)
+            else:
+                page.tap(f'#laysw [data-v="{seg}"]')
+            page.wait_for_timeout(350)
 
 
 SCENARIOS = [
@@ -804,18 +950,24 @@ SCENARIOS = [
     ("open", s_open, PHONE),
     ("morph", s_morph, PHONE),
     ("morph-desktop", s_morph, DESKTOP),
+    ("split", s_split, DUO_IN_L),
     ("type", s_type, PHONE),
     ("palette", s_palette, DESKTOP),
     ("scroll-desktop", s_scroll, DESKTOP),
     ("stars-chart", s_stars_chart, PHONE),
     ("stars-pan", s_stars_pan, PHONE),
+    ("stars3d-orbit", s_stars3d_orbit, PHONE),
+    ("stars3d-fly", s_stars3d_fly, PHONE),
+    ("stars-grow", s_stars_grow, PHONE),
+    ("stars3d-grow", s_stars3d_grow, PHONE),
     ("course-zoom", s_course_zoom, PHONE),
     ("course-turn", s_course_turn, PHONE),
     ("chat-thread", s_chat_thread, PHONE),
     ("eng-thread", s_eng_thread, PHONE),
     ("rooms-room", s_rooms_room, PHONE),
-    ("dock-stream", s_dock_stream, DESKTOP),
-    ("dock-scroll", s_dock_scroll, DESKTOP),
+    ("planner", s_planner, PHONE),
+    ("planner-pan", s_planner_pan, PHONE),
+    ("layout-switch", s_layout_switch, PHONE),
 ]
 
 
@@ -831,7 +983,7 @@ def hot(prof, top=12):
 
 
 def run(p, name, fn, viewport, rows, throttle, profile=False, url=PAGE):
-    browser = p.chromium.launch(headless=True)
+    browser = p.chromium.launch(headless=True, args=ARGS3D if name.startswith("stars3d") else [])
     try:
         ctx = browser.new_context(viewport=viewport, has_touch=viewport is PHONE,
                                   is_mobile=viewport is PHONE)
@@ -929,7 +1081,7 @@ def one(job):
     name, nrows, throttle, profile, url = job
     fn, vp = next((f, v) for n, f, v in SCENARIOS if n == name)
     with sync_playwright() as p:
-        return run(p, name, fn, vp, journal(nrows), throttle, profile, url)
+        return run(p, name, fn, vp, journal(nrows, variables=True), throttle, profile, url)
 
 
 # ---------- judging: the box's noise, and a baseline ----------
@@ -1114,7 +1266,7 @@ def main():
                     help="measure the baseline again even when its numbers are kept, and rerun a scenario "
                          "over budget even when this change cannot reach it (PERF_FRESH=1)")
     a = ap.parse_args()
-    rows = journal(a.rows)
+    rows = journal(a.rows, variables=True)
     picked = [s for s in SCENARIOS if not a.only or s[0] in a.only]
     out, over, excused, unreached = {}, [], [], []
     if not a.only or "coldload" in a.only:

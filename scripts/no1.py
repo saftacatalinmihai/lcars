@@ -15,12 +15,12 @@
     no1.py crew key <name> <1-9|enter|esc|up|down|tab>
     no1.py crew clear <name>                    a fresh conversation, before a new unrelated task
     no1.py crew refresh <name>                  their handover, a clear, the handover typed back to them
-    no1.py crew start <name> "<Rank Name>" ["<who they are>"]
+    no1.py crew start <name> "<Rank Name>" ["<who they are>"] [--harness agy]   agy: Antigravity, for media reviews
     no1.py crew diff <name>                     their commits, stat and diff against the live branch
     no1.py crew deploy <name> [--room <id>]     its [deploy finished]/[deploy failed] to that room
     no1.py crew deploy-status
     no1.py crew rollback                        only on the captain's word
-    no1.py crew stop|dismiss|recall <name>
+    no1.py crew stop|dismiss|recall|pin|unpin <name>
     no1.py crew queue move <name> up|down|first  the seat's line reordered (never the one seated)
     no1.py crew queue remove <name>             out of the line; their undelivered orders cancelled
     no1.py crew queue restore [<name>]          undo the latest removal: their place, their orders live
@@ -43,9 +43,17 @@
                                                 several in one: context, then "Q1: …" lines, each with
                                                 "Options: A) … B) …" and "Recommendation: A" (none: yes/no);
                                                 the console answers each (docs/design/questions.md)
+                                                a <name>:path:line in the context is a link into that
+                                                engineer's code in the console
     no1.py asks                                 the open ones
     no1.py answered <id>                        close one (the captain ticking one off is
                                                 typed to you as "[captain] ...", by reap)
+    no1.py review <name> [<verdict>] ["<notes>"]
+                                                your review of their branch's head, one no1_review entry a
+                                                head: `crew diff` opens it; the verdict ("good", "changes",
+                                                80 characters at most) lands in the open row, the head you
+                                                read though the branch moved since, and the captain's Code
+                                                view shows it
     no1.py journal <lcars-cli arguments>        the journal, read anything, write only no1_*/task_no1
     no1.py ask "<question>" [--session <id>] [--model <m>]
                                                 the ship's computer (POST /chat); prints its answer
@@ -106,6 +114,8 @@ This file is still the whole of what it does to the crew and the journal:
 """
 
 import base64
+import io
+import contextlib
 import json
 import os
 import shutil
@@ -126,8 +136,9 @@ import crew_tool as T  # noqa: E402 - the journal's HTTP, with Number One's logi
 
 LOG_KIND = "no1_log"
 ASK_KIND = "task_no1"
+REVIEW_KIND = "no1_review"
 CREW_VERBS = {"list", "poll", "say", "key", "clear", "refresh", "start", "diff", "deploy", "deploy-status", "rollback",
-              "stop", "dismiss", "recall", "queue", "etas"}
+              "stop", "dismiss", "recall", "pin", "unpin", "queue", "etas"}
 QUEUE_OPS = {"move", "remove", "restore"}
 THREAD_OPS = {"list", "new", "rename", "close"}
 ROOM_OPS = THREAD_OPS | {"log", "show"}
@@ -183,6 +194,10 @@ def crew(a):
         die("an engineer name is [a-z][a-z0-9-]{0,23}")
     name = rest[0]
     if name == E.NO1:
+        if verb == "refresh":
+            # its own, asked mid-turn: typed in when this turn ends
+            # (engineer.py refresh-own), never into it
+            return engineer("refresh-own")
         die("that is you")
     if verb == "say":
         fresh = "--fresh" in rest[1:]
@@ -208,8 +223,15 @@ def crew(a):
             j["events"] = j["events"][-25:]
         return code, j
     if verb == "start":
+        harness = None
+        if "--harness" in rest:
+            i = rest.index("--harness")
+            harness = rest[i + 1] if i + 1 < len(rest) else ""
+            rest = rest[:i] + rest[i + 2:]
+            if harness not in E.HARNESSES:
+                die("a harness is " + " or ".join(E.HARNESSES))
         if len(rest) < 2:
-            die('crew start <name> "<Rank Name>" ["<who they are>"]')
+            die('crew start <name> "<Rank Name>" ["<who they are>"] [--harness claude|agy]')
         code, j = engineer("list")
         if code != 0:
             return code, j
@@ -221,8 +243,77 @@ def crew(a):
             die(f"{len(on)} engineers are on duty ({', '.join(on)}); at most {E.NO1_MAX_CREW}. "
                 "Stop or dismiss one first, or give the work to one of them.", 3)
         persona = {"title": rest[1], "who": rest[2] if len(rest) > 2 else rest[1] + ", an engineer of the U.S.S. Enterprise"}
+        if harness:
+            persona["harness"] = harness
         return engineer("start", name, inp=json.dumps(persona))
+    if verb == "diff":
+        # reading their work is the review opening: once per head, and a
+        # journal that is down costs the review its row, never the diff
+        code, j = engineer(verb, name)
+        if code == 0 and isinstance(j, dict) and j.get("log"):
+            try:
+                # die() prints and exits, and a login not set is one of its
+                # answers: neither may cost Number One the diff
+                with contextlib.redirect_stdout(io.StringIO()):
+                    sha = head_of(name)
+                    j["review"] = review_write(name, sha)[1] if sha else {"error": "no head"}
+            except (SystemExit, Exception) as e:
+                j["review"] = {"error": str(e) or "the journal did not answer"}
+        return code, j
     return engineer(verb, name)
+
+
+def head_of(name):
+    """Their branch's head, as the review names it; "" if they have none."""
+    p = E.run(["git", "rev-parse", "--verify", "--quiet", "--short=12", E.branch(name)], cwd=E.LIVE)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def review_open(name):
+    """The head of their newest review with no verdict yet: what was read,
+    which the branch may have moved past. "" if none."""
+    code, rows = answer(*http("GET", f"/entries?kind={REVIEW_KIND}&limit=100"))
+    best = {}
+    for r in rows if code == 0 and isinstance(rows, list) else []:
+        head, _, rest = (r.get("content") or "").partition("\n")
+        w = head.split()
+        if len(w) == 3 and w[:2] == ["review::", name] and r.get("id", 0) > best.get("id", 0):
+            best = {"id": r["id"], "sha": "" if rest.startswith("verdict::") else w[2]}
+    return best.get("sha", "")
+
+
+def review_write(name, sha, verdict="", notes=""):
+    """The row for this head (code-pairing.md, section 6), written once; a
+    verdict lands in the same row. The title is what the page reads: it is in
+    memory for every row, where a body may still be on its way. (exit status,
+    the row or the error.)"""
+    status, raw = http("GET", f"/entries?kind={REVIEW_KIND}&limit=100")
+    code, rows = answer(status, raw)
+    if code != 0 or not isinstance(rows, list):
+        return 1, {"error": f"the reviews were not read ({status})"}
+    mark = f"review:: {name} {sha}"
+    row = next((r for r in rows if (r.get("content") or "").split("\n", 1)[0] == mark), None)
+    if row and not verdict:
+        return 0, {"id": row.get("id"), "written": False}
+    title = f"Review of {name} at {sha}" + (f": {verdict}" if verdict else "")
+    text = mark + (f"\nverdict:: {verdict}" if verdict else "") + (f"\n\n{notes}" if notes else "")
+    if row:
+        code, j = answer(*http("PATCH", f"/entries/{row['id']}", {"title": title, "content": text}))
+        return code, j if code else {"id": row["id"], "written": True}
+    code, j = answer(*http("POST", "/entries", {"kind": REVIEW_KIND, "title": title, "content": text}))
+    return code, j if code else {"id": j.get("id"), "written": True}
+
+
+def review(a):
+    if not a or not E.NAME_RE.match(a[0]) or a[0] in E.NOT_NAMES or a[0] == E.NO1:
+        die('review <name> [<verdict>] ["<notes>"]')
+    verdict = a[1].strip() if len(a) > 1 else ""
+    if len(verdict) > 80 or "\n" in verdict:
+        die("a verdict is one line of 80 characters at most; the rest goes in the notes")
+    sha = (verdict and review_open(a[0])) or head_of(a[0])
+    if not sha:
+        die("no branch for " + a[0], 4)
+    return review_write(a[0], sha, verdict, " ".join(a[2:]).strip())
 
 
 def room(a):
@@ -609,6 +700,8 @@ def main(a):
         if not rest or not rest[0].isdigit():
             die("answered <id>")
         code, j = answer(*http("PUT", "/entries/" + rest[0], {"done_bool": 1}))
+    elif cmd == "review":
+        code, j = review(rest)
     elif cmd == "report":
         code, j = report(rest)
     elif cmd == "journal":

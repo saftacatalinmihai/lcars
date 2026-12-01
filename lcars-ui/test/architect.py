@@ -65,6 +65,7 @@ ap.add_argument("--out", default="", help="a directory for Ten Forward before an
 ap.add_argument("-v", action="store_true", help="every check, not only the failures")
 ap.add_argument("--no-server", action="store_true", help="the ?demo half only: no scratch server, no round trip")
 ap.add_argument("--round-trip", action="store_true", help="the round trip only (iterating on the console's side)")
+ap.add_argument("--console", action="store_true", help="the console's own patches only (ui_patch, the console alone)")
 args = ap.parse_args()
 
 
@@ -271,7 +272,25 @@ out({"type": "system", "subtype": "init", "session_id": "0a1b2c3d-%04d" % n})
 out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "text", "text": ""}}})
 m = re.search(r"move (.+?) nearer", data)
 b = re.search(r"break (.+?)$", data, re.M)
-if "[Your patch failed:" in data:
+def hold():
+    for _ in range(300):
+        if os.path.exists(os.path.join(d, "go")):
+            break
+        time.sleep(0.1)
+if "[Your patch failed:" in data and "in the console" in data:
+    text("```css ui-patch\n/* new: A gold rule under the header */\nheader{border-bottom:2px solid var(--gold)}\n```\n")
+    text("The header has a gold rule now.")
+elif "make the header blue" in data:
+    text("```css ui-patch\n/* new: A blue header */\nheader{--panel2:var(--sky);--panel:var(--sky)}\n```\n")
+    hold()
+    text("The header is blue now.")
+elif "mark the clock" in data:
+    text("```js ui-patch\n// new: A star on the clock\nui.replace(\"clockText\", function (d) { const r = ui.orig(\"clockText\")(d); return { hm: \"*\" + r.hm, s: r.s }; });\n```\n")
+    text("The clock wears a star now.")
+elif "break the console" in data:
+    text("```js ui-patch\n// new: A red header\nui.css(\"header{--panel2:var(--red);--panel:var(--red)}\");\nui.replace(\"clockText\", function () { return { hm: \"BROKEN\", s: \"\" }; });\nthrow new Error(\"boom\");\n```\n")
+    text("Done.")
+elif "[Your patch failed:" in data:
     name = open(os.path.join(d, "name")).read()
     text("```js deck-patch\n// new: A warmer table\ndeck.obj(%s).tint(\"#ff8040\", 0.5);\n```\n" % json.dumps(name))
     text("The table is warmer now.")
@@ -291,12 +310,16 @@ out({"type": "result", "subtype": "success", "session_id": "0a1b2c3d-%04d" % n})
 '''
 
 
+BUILT_BIN = []   # one build for the round trip and the console's half
+
+
 class Scratch:
     def __init__(self, tmp):
-        binary = os.environ.get("LCARS_TEST_BIN")
+        binary = os.environ.get("LCARS_TEST_BIN") or (BUILT_BIN[0] if BUILT_BIN else "")
         if not binary:
             binary = tmp / "lcars"
             build(binary)
+            BUILT_BIN.append(binary)
         self.stub = tmp / "stub"
         self.stub.mkdir()
         claude = tmp / "claude"
@@ -305,7 +328,7 @@ class Scratch:
         (tmp / "home").mkdir()
         (tmp / "root" / "media").mkdir(parents=True)
         self.port = free_port()
-        env = dict(os.environ, LCARS_EMBED="0", LCARS_CHAT="1", LCARS_CLAUDE_BIN=str(claude), LCARS_CHAT_DIR=str(tmp / "home"),
+        env = dict(os.environ, LCARS_EMBED="0", LCARS_CHAT="1", LCARS_TITLER="0", LCARS_CLAUDE_BIN=str(claude), LCARS_CHAT_DIR=str(tmp / "home"),
                    STUB_DIR=str(self.stub), LCARS_MEDIA_ROOT=str(tmp / "root"), LCARS_MEDIA_CACHE=str(tmp / "cache"),
                    LCARS_UI_DIR=str(pathlib.Path(args.page).resolve()), LCARS_AUTH_USER=USER, LCARS_AUTH_PASS=PASS)
         for k in ("LCARS_ENGINEER", "LCARS_ENGINEER_KEY", "LCARS_NO1_USER", "LCARS_CREW_USER", "LCARS_STEWARD_USER", "LCARS_TZ"):
@@ -337,8 +360,8 @@ class Scratch:
         except ValueError:
             return r.status, data
 
-    def patches(self):
-        st, rows = self.req("GET", "/entries?kind=deck_patch&content=1&limit=50")
+    def patches(self, kind="deck_patch"):
+        st, rows = self.req("GET", f"/entries?kind={kind}&content=1&limit=50")
         rows = rows if isinstance(rows, list) else (rows or {}).get("entries", []) if isinstance(rows, dict) else []
         return [r for r in rows if not r.get("deleted")]
 
@@ -485,6 +508,147 @@ def roundtrip(b, NAME):
     finally:
         s.stop()
 
+
+# ---- the console's own patches (ui_patch: docs/design/architect.md 6) ----
+BLUE = "rgb(119, 153, 255)"   # --sky, the stand-in's "blue header"
+HEADER_BG = "getComputedStyle(document.querySelector('header')).backgroundImage"
+CSAY = "w => { const m = chatFull(); m.box.value = w; m.box.oninput(); chatSend(); }"
+CBOOT = "typeof st !== 'undefined' && !st.loading && st.all.length > 0 && typeof uip !== 'undefined'"
+
+
+def ui_doc_check():
+    # the brief carries the console's reference as the page has it
+    src = (pathlib.Path(args.page) / "index.html").read_text()
+    blk = src[src.index("const UI_API_DOC = ["):]
+    blk = blk[:blk.index("];")]
+    lines = [json.loads(m) for m in __import__("re").findall(r'^\s*("(?:[^"\\]|\\.)*"),?\s*$', blk, __import__("re").M)]
+    brief = (HERE.parent.parent / "crew" / "architect.md").read_text()
+    missing = [ln for ln in lines if ln not in brief]
+    check("crew/architect.md carries UI_API_DOC line for line", lines and not missing, json.dumps(missing[:2]))
+
+
+def console_half(b):
+    global pg
+    print("   the console's own patches: a scratch server, the console alone")
+    ui_doc_check()
+    tmp = pathlib.Path(killclean.mkdtemp(prefix="lcars-architect-"))
+    s = Scratch(tmp)
+    try:
+        base = f"http://127.0.0.1:{s.port}"
+        ctx = b.new_context(viewport={"width": 1280, "height": 800}, service_workers="block")
+        ctx.add_init_script(f"""localStorage.setItem("lcars.cfg", JSON.stringify({{ base: "{base}", user: "{USER}", pass: "{PASS}" }}));""")
+        pg = ctx.new_page()
+        errs = []
+        pg.on("pageerror", lambda e: (errs.append(str(e)), print("   page error: " + str(e)[:300])))
+        s.req("POST", "/entries", {"kind": "note", "title": "architect test", "content": "a row to boot on"}, page=True)
+        CON = base + "/ui/index.html"
+
+        def cboot(url=CON):
+            pg.goto(url, wait_until="domcontentloaded", timeout=60000)
+            if not wait(CBOOT, 60000):
+                sys.exit("   FAIL the console did not boot")
+            ev("uip.chain")   # the patches' queue, settled
+            pg.wait_for_timeout(300)
+
+        cboot()
+        bg0 = ev(HEADER_BG)
+        check("(the header is not blue to start with)", BLUE not in bg0, bg0)
+        check("“architect” in the console alone opens its thread in the chats", ev("openArchitect() && chatShown() && chatShown().arch"))
+
+        # ---- a CSS patch: applied while the answer still streams
+        ev(CSAY, "make the header blue")
+        blue = wait(f"{HEADER_BG}.includes({json.dumps(BLUE)})", 60000)
+        check("a CSS patch: the header blue, live", blue, ev(HEADER_BG))
+        check("before the answer ended", ev("chatFind('arch').busy") and not (s.stub / "go").exists())
+        first = (s.calls()[0].read_text() if s.calls() else "")
+        check("the message carried what the console shows, its tokens", "[What the captain sees in the console" in first and "--orange" in first, first[:300])
+        check("and no picture", "Attached file:" not in first)
+        check("nothing written yet", not s.patches("ui_patch"))
+        (s.stub / "go").write_text("1")
+        wait("!chatFind('arch').busy", 30000)
+        wait("false", 800)
+        rows = s.patches("ui_patch")
+        check("the answer ended: one ui_patch entry, written by the page", len(rows) == 1, json.dumps(rows)[:300])
+        c = json.loads(rows[0]["content"]) if rows else {}
+        pid = c.get("id", "")
+        check("its content: the CSS, on, what it says", pid.startswith("ui-") and "--sky" in c.get("css", "") and c.get("on") is True
+              and c.get("says") == "The header is blue now.", json.dumps(c)[:300])
+        check("“Applied as <id>”", ev("chatMsgText(chatFind('arch').msgs.slice(-1)[0])").endswith(f"Applied as {pid}."))
+
+        # ---- a function patch: ui.replace on a real `function` of the page
+        ev(CSAY, "mark the clock")
+        held = wait("(() => { const t = chatFind('arch'), m = t.msgs.slice(-1)[0]; return !t.busy && m.patch && m.patch.state === 'held'; })()", 30000)
+        check("a code patch is held: shown, with Apply, not run", held and not ev("document.querySelector('#clock .hm').textContent.startsWith('*')")
+              and len(s.patches("ui_patch")) == 1 and ev("!!document.querySelector('[data-patch=\"apply\"]')"))
+        check("“apply the patch” is an order", ev("vMatch(vWords('apply the patch'), 0).cmd.say") == "apply the patch")
+        ev("document.querySelector('[data-patch=\"apply\"]').click()")
+        check("Apply: applying at once", ev("chatFind('arch').msgs.slice(-1)[0].patch.state") in ("applying", "applied"))
+        star = wait("document.querySelector('#clock .hm').textContent.startsWith('*')", 30000)
+        check("a function patch: clockText swapped, the clock (calling it by name each second) shows it", star,
+              ev("document.querySelector('#clock').textContent"))
+        wait("!chatFind('arch').busy", 30000)
+        wait("false", 800)
+        check("kept: a second ui_patch entry", len(s.patches("ui_patch")) == 2)
+        check("code has run here: the classified unlock is refused", ev("clsPatched()"))
+        r = ev("uiPatchOp({ id: 'new', title: 'x', code: 'ui.replace(\"archText\", function () {});' })")
+        check("a const arrow cannot be replaced (6.1's limit)", not r["ok"] and "declared with `function`" in r["err"], json.dumps(r))
+        r = ev("uiPatchOp({ id: 'new', title: 'x', code: 'ui.css(localStorage.getItem(\"lcars.cfg\"))' })")
+        check("a patch naming storage is refused", not r["ok"] and "may not reach" in r["err"], json.dumps(r))
+
+        # ---- replayed on a reload, from the entries
+        cboot()
+        check("replayed on a reload: the header blue", BLUE in ev(HEADER_BG))
+        star = wait("document.querySelector('#clock .hm').textContent.startsWith('*')", 5000)
+        check("and the clock's function swapped", star)
+        check("each applied once", ev("uip.live.map(l => l.id + (l.ps ? '' : '!')).length") == 2)
+
+        # ---- the list, and a switch: off here and in the entry
+        ev("openUiPatches()")
+        wait(f"!!document.querySelector('[data-uip=\"{pid}\"]')", 10000)
+        check("the console's patches: both listed", ev("document.querySelectorAll('[data-uip]').length") == 2)
+        ev(f"document.querySelector('[data-uip=\"{pid}\"]').click()")
+        off = wait(f"!{HEADER_BG}.includes({json.dumps(BLUE)})", 10000)
+        check("switched off: the header as it was", off and ev(HEADER_BG) == bg0, ev(HEADER_BG))
+        kept = False
+        for _ in range(50):
+            got = json.loads(s.req("GET", f"/entries/{rows[0]['id']}")[1]["content"]) if rows else {}
+            if got.get("on") is False:
+                kept = True
+                break
+            time.sleep(0.2)
+        check("and kept off in the entry", kept)
+        cboot()
+        check("off across a reload", BLUE not in ev(HEADER_BG))
+        ev("chatSheet('')")
+
+        # ---- a failing patch: the page as it was, the error back once, the fix kept
+        cboot()
+        ev("openArchitect()")
+        wait("!!chatFull()", 10000)
+        ev(CSAY, "break the console")
+        wait("(() => { const t = chatFind('arch'), m = t.msgs.slice(-1)[0]; return !t.busy && m.patch && m.patch.state === 'held'; })()", 30000)
+        ev("document.querySelector('[data-patch=\"apply\"]').click()")
+        back = wait("(() => { const t = chatFind('arch'); return !t.busy && t.msgs.some(m => m.role === 'sys' && /Your patch failed: boom/.test(m.text)) && t.msgs.slice(-1)[0].patch && t.msgs.slice(-1)[0].patch.state === 'applied'; })()", 60000)
+        check("a failing patch went back by itself, and the fix applied", back)
+        check("the failing one left no red header", "rgb(204, 102, 102)" not in ev(HEADER_BG), ev(HEADER_BG))
+        check("nor its clock (the earlier patch's star still)", ev("document.querySelector('#clock .hm').textContent").startswith("*"),
+              ev("document.querySelector('#clock').textContent"))
+        check("one style element of a patch: the fix's (the blue one is off, the clock's is code)",
+              ev("[...document.querySelectorAll('style[data-patch]')].map(e => e.dataset.patch).join()")
+              == ev("chatFind('arch').msgs.slice(-1)[0].patch.id"), ev("[...document.querySelectorAll('style[data-patch]')].map(e => e.dataset.patch).join()"))
+        titles = sorted(r.get("title") for r in s.patches("ui_patch"))
+        check("the fix written, the broken one never", titles == ["A blue header", "A gold rule under the header", "A star on the clock"], json.dumps(titles))
+
+        # ---- ?nopatch
+        cboot(CON + "?nopatch")
+        check("?nopatch applies none", ev("uip.live.length === 0 && !document.querySelector('style[data-patch]')")
+              and ev("/^\\d\\d:\\d\\d$/.test(document.querySelector('#clock .hm').textContent)"))
+        check("and nothing has run: the unlock is not refused", not ev("clsPatched()"))
+        check("no page errors (the console)", not errs, "; ".join(errs[:3]))
+        ctx.close()
+    finally:
+        s.stop()
+
 t0 = time.time()
 with sync_playwright() as p:
     b = p.chromium.launch(headless=True, args=["--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
@@ -498,6 +662,11 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errs.append(str(e)))
     ev_clear = "localStorage.removeItem('lcars.deck.patches')"
 
+    if args.console:
+        console_half(b)
+        b.close()
+        print(f"   {n_ok} ok, {len(fails)} failed, {time.time() - t0:.0f}s")
+        sys.exit(1 if fails else 0)
     if args.round_trip:
         roundtrip(b, "")
         b.close()
@@ -633,6 +802,7 @@ with sync_playwright() as p:
         # at once starve the second one's boot
         ctx.close()
         roundtrip(b, NAME)
+        console_half(b)
     b.close()
 
 print(f"   {n_ok} ok, {len(fails)} failed, {time.time() - t0:.0f}s")

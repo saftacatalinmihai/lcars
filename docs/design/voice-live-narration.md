@@ -1,6 +1,6 @@
 # Live narration in the chats' voice — design
 
-Status: slices 1 to 5 built (0.291.0, 0.291.9, 0.291.10, 0.292.0, 0.292.1); slice 6 is voice-quick-answer.md; design 0.289.4. Thread `realtime-chat-with-c`, the
+Status: slices 1 to 5 built (0.291.0, 0.291.9, 0.291.10, 0.292.0, 0.292.1); slice 6 is voice-quick-answer.md; slice 7 (section 11: the first word sooner, Number One's stream under Hermes) built, live once the profile is re-seeded and Hermes restarted; design 0.289.4. Thread `realtime-chat-with-c`, the
 captain's go of 2026-10-21. Torres builds slice 1 (the `[spoken]` mark and
 the brief's rule); this covers what comes after it.
 
@@ -38,6 +38,13 @@ short spoken answer before any tool) fixes that. The page's gaps are
 smaller, and they are covered below: stale lines after a sleep, the
 microphone flapping on a phone between lines, a stop that stays on too
 long, and nothing shown while a tool runs.
+
+*Since 2026-11-03 Number One runs in Hermes* (hermes-harness.md), and
+this paragraph's numbers are Claude Code's: the engineers'. Under Hermes
+the mirror is written from state.db, where an assistant row lands only once
+its model call is whole, its tool calls included; the sentence before a
+tool waited for the whole call. Section 11 has the measurements and the
+fix.
 
 **The computer, crew roles and the navigator** (`chatSayFeed`, a streamed
 `/chat`). Here the page cuts sentences as the stream writes them
@@ -263,6 +270,9 @@ all; a desk where the captain reads along may want answers only.
    conversation's earcon. `buttons.py` and `keyboard.py` at phone size;
    perf for the chat scenario (the bar repaints at most once a line).
 6. **The quick-answer path** (§9): voice-quick-answer.md.
+7. **The first word sooner** (§11): Number One's reply said from Hermes's
+   stream (the `lcars-live` plugin, the poll's `live`), and a spoken
+   message's answer polled at the conversation's pace. A patch bump.
 
 ## 9. Later: the quick-answer path
 
@@ -285,3 +295,143 @@ told what it said.
   change of its own. The gain is a few seconds on long blocks only, now
   that the turn's first line comes before any tool.
 - Word-level highlighting. `/say` gives no word timings.
+
+## 11. The first word sooner (slice 7, 2026-11-05)
+
+The captain's order of 5 Nov: a spoken message was first heard 13-22 s
+later when they looked in the journal, 3.5-6 s with no tool call, although
+the briefs have them answer first in a sentence before any tool.
+
+### 11.1 Measured, path by path
+
+From the transcripts since 10-22 (28 `[spoken]` turns of the engineers'),
+Number One's state.db and Hermes's agent.log, and the server's log (its
+request times). "Written" is from the message reaching the agent;
+"heard" from the captain's send, adding the say (~0.4 s to the agent), the
+poll's wait and `/say`'s first byte (~0.3 s, ElevenLabs Flash).
+
+| Path | First sentence written | Where it waited | Heard, before | After |
+|---|---|---|---|---|
+| An engineer (Claude Code) | 3.7 s median, p90 6.2 (11 turns with a tool, the sentence 1.75 s before it); 3.5 s with none (14) | nothing dropped: the text block is its own line; a poll's wait, 1.5 s apart outside a conversation | ~5.3 s | ~4.9 s: polled at 0.75 s after a spoken message |
+| Number One (Hermes) | 8.5-11 s (both spoken turns of 11-03); every turn: 12.7 s median with a tool, 7.6 s with none | **held to the call's end**: Hermes writes the assistant row, text and tool calls together, after the whole call (313 tokens, 8.1 s in the 13:23:44 one) | **9.9 s** (send 13:23:44.18, Hermes 44.57, row 53.06, `/say` 53.67) | ~5.5-6.5 s, estimated: the stream's sentence at the call's start plus its own words (calls with under 60 tokens out take 2.7-5.3 s); measure on the first live turn |
+| Computer, crew roles (streamed `/chat`) | 3.5-6 s (section 1; `claude -p` per message) | nothing: `chatSayFeed` says each sentence as it streams, the narration's last one flushed at a tool (slice 4) | 3.5-6 s | unchanged |
+| The deck's talk sheet | the console's own code in the deck's frame (`chatSolo`) | as the path behind it | as above | as above |
+
+So the pre-tool sentence was never dropped on any path, and only Number
+One's was held: under Hermes, to the end of the model call that wrote it.
+
+### 11.2 Number One's stream (the fix)
+
+- **The plugin** `lcars-live` (scripts/no1_hermes_live, copied into the
+  profile and enabled by no1_hermes_seed.py beside the provider): Hermes's
+  `on_stream_delta` and `on_stream_end` give the text as the model
+  streams it, `pre_llm_call` the turn's user message. It writes
+  `STATE/hermes/live-<hash>.json` (`t` so far, `q`, `at0`, `end`) at each
+  sentence's end, 0.4 s at most apart, whole or not at all. Each hook runs
+  on a thread of its own, so the stream is keyed by session, turn and
+  iteration under one lock; a failed attempt's retry is a stream of its own.
+- **The poll** (`engineer.py`, Number One in Hermes, the current
+  conversation only): `live` = {id, q, t, at} from `H.live`, none once the
+  stream ended, is quiet 60 s, or has its row in state.db (an assistant
+  row stamped after the stream began: the end hook may come after it).
+- **The page** (`chatEngSpeak`'s `live`): the stream's finished sentences
+  are said as they come, into the turn's one run. When its row lands, the
+  sentences it begins with that were said are dropped from it: the rest is
+  said, nothing twice. Only for the turn of the captain's own spoken words
+  (`e.spoke`, the start of what he said, found in `q`): another turn's stream
+  (a crew notice, the one going when he spoke) and a typed message wait
+  for their rows as before. "Answers only", the hush, the thread on
+  screen and Voice rule it as they rule a row. A stop in a stream's
+  sentence keeps the hush when his own words land with the row after
+  it (`hushQ`).
+- **The poll's pace**: after a spoken message, any engineer's thread is
+  polled at the conversation's 0.75 s (`engSpokeFast`: for 15 s whatever the
+  status, then while they work, two minutes at most). In a conversation it
+  already was.
+
+To go live: `scripts/no1_hermes_seed.py --live` (Number One's, as after a
+brief change) and a restart of Number One's Hermes, which loads plugins at
+its start.
+
+### 11.3 What is left of the wait: a warm process?
+
+Measured 2026-11-05 on the VPS, a bare `claude -p` (no tools, no settings,
+one-sentence prompt, stream-json): its init line at 0.65-0.73 s, the first
+text token at 1.7 s (haiku) and 2.0 s (opus), done at 2.3-3.5 s. Under
+Hermes the provider starts one such process per model call, each turn's
+first included: Number One's calls with under 60 tokens out take 2.7-5.3 s
+(median 4.2 s on opus, 26 calls in agent.log), on a 185k-token context
+read from the cache.
+
+So the start-up is ~0.7 s of a first word now ~5.5-6.5 s away; the rest is
+the model reading a large context and writing its first sentence. A warm
+`claude` per conversation (stream-json input, kept running) would save
+those ~0.7 s per call, for Number One every call of a turn; the API
+directly about the same, and it would leave the subscription the provider
+runs on. Neither is worth its machinery before slice 7's live numbers are
+in. What would move more is a shorter context: Number One at 185k
+pays for it on every call (the compression point is 300k).
+
+### 11.4 The first real streams (2026-11-05)
+
+`lcars-live` on since 11:26 UTC. Sampled at 30 ms, the file, state.db's rows
+and `H.live` on Number One's replies, at 264k-266k tokens of context:
+
+| Call | First text after the call began | Text in | First text to the call's end | Row after that |
+|---|---|---|---|---|
+| Text, then a tool | 10-15 s | one burst, 170-178 chars in under 20 ms | 2.2 s and 6.5 s | 0.06-0.09 s |
+| Text alone | ~7 s | one burst, 707 chars in 63 ms | 0.06 s | 0.1 s |
+
+- `H.live` drops nothing: it answered from the moment the file had text
+  until `end`. The stream is simply short: no window at all on a reply
+  with no tool, seconds on one with a tool. A poll taken now and then
+  mostly falls outside it. The real `engineer.py poll number-one`, run
+  the moment the file had text on 12 streams: `live` in 9 polls, on 4
+  streams, and the 10 without it each after their stream had ended.
+- **The burst did not reproduce on a small context.** In a scratch Hermes
+  home on a small context the provider's chunks reach the plugin within
+  3 ms, in bursts of a second at most; a bare `claude -p` and the provider
+  alone stream evenly. What makes a whole reply one burst at 266k was not
+  found, and the sentence is the gain: a text alone gains nothing, as its
+  row is there at once.
+- **The page said nothing in that window.** `sayCut` wants words after a
+  sentence, and the last sentence before a tool has none: 68 of Number
+  One's last 223 pre-tool texts were that one sentence, so its stream was
+  silent until the row. The poll's `live` now carries `idle`, the seconds
+  since its last text; at 0.7 s (`LIVE_SETTLED_S`) after a sentence's end
+  the page takes the sentence as whole. The row then drops what was said.
+
+### 11.5 The first spoken turns timed (2026-11-05, live 0.370.3)
+
+Two of the captain's spoken turns to Number One, 16:51 and 16:52 UTC, from
+state.db, Hermes's agent.log and the server's log. Seconds from the message
+reaching Number One (its user row); the send was 0.46 s and 0.42 s earlier.
+
+| Step | "How do we test this open message?" | "You can keep Opus..." |
+|---|---|---|
+| Fable refused (429, its limit reached), Opus taken instead | 4.7 | 4.5 |
+| The Opus call's end (199k-202k in, 646 and 837 out, xhigh) | 18.6 (13.9 long) | 16.2 (11.7 long) |
+| Its row | 18.65 | 16.22 |
+| First text in the live file | not on record, 18.2-18.6 inferred | not on record, 13.0-14.0 inferred |
+| The poll that gave it | 19.25, the row's poll | 13.9, `live` |
+| First `POST /say` (the console speaks) | **19.60**, from the row | **14.18**, from the stream, 2.0 s before the row |
+| `/say` done | 20.8 (1.2 long) | 14.4 (0.2 long) |
+
+Against 9.9 s from the send (11.1): 20.1 s and 14.6 s. Slower, and the
+stream is not why: it saved 2.0 s on the second turn and, on the first
+turn's third call, 0.8 s (text at 41.80, its poll, `/say` at 42.02, the row
+at 42.80). The time went to the model: the 429 and fallback cost about 4.6 s
+of each turn, and the call itself was 12-14 s, where 11-03's was 8.1 s
+(313 tokens out; these thought more). Without the 429 these would be about
+15.5 s and 10 s.
+
+- The first text in the file is inferred: the plugin keeps one file, the
+  stream of the moment, and later calls of the turn overwrote it. The bounds
+  are the polls on either side of the sentence being said.
+- On the first turn nothing was said from the stream. The poll before the
+  row read at about 18.2 s and said nothing, so the text landed in the
+  call's last 0.4 s or so: the window is as short as 11.4 found it, whatever
+  the tool call's length. No fault found: the same page and plugin said the
+  second turn's first call, itself after a refused attempt, 2.0 s early.
+- The polls ran about 1 s apart, not 0.75 s: the page waits 0.75 s or more
+  after each answer, and the answer takes 0.12 s.

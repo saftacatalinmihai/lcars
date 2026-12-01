@@ -19,16 +19,15 @@ can be read back off the buffers), or as a whole WAV like a server without
      across both, then goes; done resolves true;
   3. stop: tapping the mark while the first plays stops it, the second
      (fetched, maybe scheduled) is stopped before its time, the mark goes;
-  4. sayAloud while a run is speaking stops the run first;
-  5. the server's voice failing (503): a run with an utterance maker goes
-     on in speechSynthesis; sayAloud resolves false for its caller;
-  6. sayReopen (an engineer's next message, a poll later): an ended run
+  4. the server's voice failing (503): a run with an utterance maker goes
+     on in speechSynthesis;
+  5. sayReopen (an engineer's next message, a poll later): an ended run
      still speaking takes another line, played after the first with no cut;
      a finished or stopped one does not;
-  7. sayQuiet (a microphone capture just let go of, on a phone): the
+  6. sayQuiet (a microphone capture just let go of, on a phone): the
      first sound waits until its moment is over, the rest follows it back
      to back; and nothing waits once it has passed;
-  8. a lingering run (sayEnd's `linger`, an engineer at work: voice-live-
+  7. a lingering run (sayEnd's `linger`, an engineer at work: voice-live-
      narration.md 3.3): reopened across a 2.5s gap it never ends between
      (no "" state, the mark never goes), "linger" in the gap; a gap longer
      than the linger ends it; a stop in the gap ends it at once, and a line
@@ -288,27 +287,6 @@ def stop(page):
     check(page.evaluate("say.run") is None, "no run left")
 
 
-def single_over_run(page):
-    print("sayAloud while a run speaks")
-    reset(page)
-    State.lines = ["A long reply is under way."]
-    page.evaluate("""() => {
-      window.run = sayRun("ensign", false, 0.9, v => sayShow(v));
-      sayAdd(run, "A long reply is under way.");
-      window.ended = null; run.done.then(ok => { window.ended = ok; });
-    }""")
-    page.wait_for_function("window.plays.length >= 1", timeout=10000)
-    page.evaluate("window.one = null; sayAloud('Attention all hands.', 'computer', 0.5, null).then(ok => { window.one = ok; })")
-    page.wait_for_function("window.one !== null", timeout=10000)
-    plays = page.evaluate("window.plays")
-    nine = [p["at"] for p in plays if p["line"] == 9]
-    t9 = min(nine) if nine else 0
-    check(page.evaluate("window.ended") is True, "the run ended")
-    check(bool(nine) and all(p["stopped"] for p in plays if p["line"] == 1 and p["at"] + p["dur"] > t9),
-          "everything of the run that would have played with the line was stopped")
-    check(not any(p["line"] == 1 and p["at"] >= t9 for p in plays), "nothing of the run after the line began")
-
-
 def fallback(page):
     print("no voice on the server")
     reset(page)
@@ -324,10 +302,6 @@ def fallback(page):
     page.wait_for_function("window.ended !== null", timeout=10000)
     check(page.evaluate("window.utters") == ["Spoken by the browser.", "So is this one."], "the run went on in speechSynthesis, in order")
     check(len(State.log) == 1, "the server was not asked again after it failed")
-    page.evaluate("say.prov = undefined")
-    page.evaluate("window.one = null; sayAloud('Red alert.', 'computer', 0.5, null).then(ok => { window.one = ok; })")
-    page.wait_for_function("window.one !== null", timeout=10000)
-    check(page.evaluate("window.one") is False, "sayAloud resolves false for its caller to fall back")
 
 
 def reopen(page):
@@ -509,7 +483,6 @@ def main():
         two_in_order(page, False)
         State.pcm = True
         stop(page)
-        single_over_run(page)
         fallback(page)
         State.say_status = 200
         page.evaluate("say.prov = undefined")

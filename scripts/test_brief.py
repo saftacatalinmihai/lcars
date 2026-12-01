@@ -24,6 +24,12 @@ import testguard  # noqa: E402,F401 - no test reaches the live journal
 import engineer as E  # noqa: E402
 
 
+class Engineers(unittest.TestCase):
+    def test_big_installs_go_on_the_disk(self):
+        text = E.brief("sato-c31", {"title": "Sato"})
+        self.assertIn("~/.cache/lcars-scratch/<name>, never in the scratchpad, which is RAM", text)
+
+
 class Brief(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="brief-test-")

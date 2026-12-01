@@ -31,8 +31,10 @@ DEFAULTS = (
     ("drive", "drive", False), ("trip", "trip", False), ("workout", "workout", False),
     ("counter", "counter", False), ("share", "share", False), ("page", "page", False),
     ("person", "person", False), ("project", "project", False), ("meeting", "meeting", False),
-    ("template", "template", False), ("logseq_journal", "logseq_journal", False),
+    ("template", "template", False), ("recipe", "recipe", False), ("vars", "vars", False), ("plan", "plan", False),
+    ("logseq_journal", "logseq_journal", False),
     ("imported", "logseq_journal", True),
+    ("routine", "routine", False),
 )
 _DEF = {r: d for r, d, _ in DEFAULTS}
 

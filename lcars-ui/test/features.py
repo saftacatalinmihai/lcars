@@ -264,7 +264,7 @@ def full(binary, tmp):
     emb = http.server.ThreadingHTTPServer(("127.0.0.1", port), Embedder)
     threading.Thread(target=emb.serve_forever, daemon=True).start()
     env = dict(SECRETS, HOME=str(d / "home"), PATH=str(bindir), LCARS_MEDIA_ROOT=str(d / "root"),
-               LCARS_FFMPEG_BIN=str(ffmpeg), LCARS_CLAUDE_BIN=str(claude), LCARS_ENGINEER="1",
+               LCARS_FFMPEG_BIN=str(ffmpeg), LCARS_CLAUDE_BIN=str(claude), LCARS_TITLER="0", LCARS_ENGINEER="1",
                LCARS_ENGINEER_SCRIPT=str(script), LCARS_EMBED="1",
                LCARS_PUBLISH_SCRIPT=str(publisher), LCARS_PUB_DRY="0",
                LCARS_EMBED_URL=f"http://127.0.0.1:{port}/v1/embeddings", LCARS_EMBED_MODEL="stand-in",

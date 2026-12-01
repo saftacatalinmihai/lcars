@@ -132,12 +132,12 @@ def run(p, srv):
     check(page.url.replace(srv.base, "").split("?")[0] == "/ui/", f"and Back from its list leaves the chats  ({page.url})")
     boot(srv.base + "/ui/chats")
     expect(where(), "list", "/ui/chats", "a cold load of ./chats")
-    boot(srv.base + "/ui/ask")
-    s = where()
-    check(s[0].startswith("thread:computer-") and s[1].startswith("/ui/chats/computer-"), f"./ask lands in the computer's thread  (got {s})")
+    for old in ("ask", "engineers/obrien-x", "crew/ops"):
+        boot(srv.base + "/ui/" + old)
+        expect(where(), "list", "/ui/chats", f"a cold load of the old ./{old}: the chats' list (the server's 301)")
 
-    # Number One's threads (no1-threads.md, section 13): a chip filters the
-    # same conversation, not a step - Back is the list, then out.
+    # Number One's conversation (its rooms are the Rooms page's, rooms.md):
+    # Back is the list, then out.
     # The engineer routes are stood in for (the scratch server has none)
     no1 = {"name": "number-one", "title": "Number One", "status": "idle", "session": "s", "past": [], "git": {},
            "deploy": {}, "events": [], "next": 0, "first": 0,
@@ -150,27 +150,126 @@ def run(p, srv):
     # opened as the list's row does (engNo1 asks /features first, which a bare server has off)
     page.evaluate("chatsOpen(engThread(NO1, NO1_TITLE).id)"); page.wait_for_timeout(900)
     expect(where(), "thread:eng-number-one", "/ui/chats/eng-number-one", "Number One's conversation")
-    check(page.is_visible('.chth .chthr [data-thr="deck"]'), "his threads are chips at a phone's size")
-    wide = page.evaluate("() => { const r = document.querySelector('.chth .chthr'); return [r.scrollWidth, r.clientWidth, document.documentElement.scrollWidth]; }")
-    check(wide[2] <= 390, f"the chips never widen the page  ({wide})")
-    page.click('.chth .chthr [data-thr="deck"]'); page.wait_for_timeout(500)
-    check(page.evaluate("chat.eng.thread") == "deck", "a tap shows his deck thread")
-    expect(where(), "thread:eng-number-one", "/ui/chats/eng-number-one", "a thread's view keeps the url")
-    expect(back("no1 thread"), "list", "/ui/chats", "Back from a thread's filter: the list, not the other thread")
+    wide = page.evaluate("() => document.documentElement.scrollWidth")
+    check(wide <= 390, f"his conversation never widens the page  ({wide})")
+    expect(back("no1 thread"), "list", "/ui/chats", "Back from his conversation: the list")
     expect(back("no1 list"), "out", "/ui/", "then out")
+
+    # A project room (chat-rebuild.md 5.6, point 2): Back from it is the
+    # list, from the list out; a cold deep link the same. On 0.431.3 the
+    # Rooms page's (./rooms, ./rooms/<id>); since 6b a thread of the chats
+    # (./chats/room-<id>), the old urls still served and landing there.
+    page.route("**/features", lambda r: r.fulfill(json={"features": [{"name": "engineers", "on": True, "needs": [], "note": ""}]}))
+    made = page.evaluate("""async () => (await api('/entries', { method: 'POST', body: { kind: 'crew_room', title: 'Deck redesign',
+                                                                    content: 'id:: deck\\nby:: captain' } })).id""")
+    check(made, f"a project room's row made on the scratch journal  ({made})")
+    page.evaluate("featLoad(true)"); page.wait_for_timeout(300)
+
+    room = where
+
+    page.evaluate("openRooms()"); page.wait_for_timeout(900)
+    expect(room(), "list", "/ui/chats", "the rooms: the chats' list")
+    check(page.evaluate("!!document.querySelector('#chrows [data-rmsec]')"), "with its Rooms section")
+    page.click('#chrows [data-id="room-deck"]'); page.wait_for_timeout(400)
+    expect(room(), "thread:room-deck", "/ui/chats/room-deck", "a project room by its row")
+    page.go_back(wait_until="commit"); page.wait_for_timeout(350)
+    expect(room(), "list", "/ui/chats", "Back from the room: the list")
+    page.go_back(wait_until="commit"); page.wait_for_timeout(350)
+    expect(room(), "out", "/ui/", "then out")
+    boot(srv.base + "/ui/rooms/deck"); page.wait_for_timeout(900)
+    expect(room(), "thread:room-deck", "/ui/chats/room-deck", "a cold load of the old ./rooms/deck")
+    page.go_back(wait_until="commit"); page.wait_for_timeout(350)
+    expect(room(), "list", "/ui/chats", "Back from the deep-linked room: the list")
+    page.go_back(wait_until="commit"); page.wait_for_timeout(350)
+    expect(room(), "out", "/ui/", "then out")
+    page.unroute("**/features")
     page.unroute("**/engineer**")
 
-    check(not page.query_selector("#dock"), "a phone has no chat dock")
+    check(not page.query_selector("#dock"), "no chat dock at any size (chat-rebuild.md 5.1)")
     check(not errs, "no page error" + ("" if not errs else ": " + errs[0]))
+    layouts(browser, srv, cfg)
     desk(browser, srv, cfg)
     browser.close()
 
 
+def layouts(browser, srv, cfg):
+    """rule:layouts. The pane's layout in the history, at a phone's size
+    (docs/design/views-as-layouts.md 4.7): Tasks is one step over the list,
+    an entry opened from it one step over Tasks, and each Back lands where
+    it was; the entry's ‹ is the same step; a cold link to ./tasks?e=<id>
+    is the entry over the board."""
+    ids = [srv.json("POST", "/entries", {"kind": "task", "title": f"Errand {i}",
+                                           "content": f"- TODO errand line {i}\n- DONE errand done {i}"})["id"]
+           for i in range(3)]
+    ctx = browser.new_context(viewport={"width": 390, "height": 664}, is_mobile=True, has_touch=True)
+    ctx.set_default_timeout(20000)
+    ctx.add_init_script("if (!localStorage.getItem('lcars.cfg')) {"
+                        f"localStorage.setItem('lcars.cfg', {json.dumps(json.dumps(cfg))}); }}")
+    page = ctx.new_page()
+    errs = []
+    page.on("pageerror", lambda e: errs.append(str(e)))
+
+    def boot(path):
+        page.goto(srv.base + path, wait_until="domcontentloaded")
+        page.wait_for_function("typeof st !== 'undefined' && st.all.length >= 3")
+        page.wait_for_timeout(700)
+
+    def where():
+        s = page.evaluate("""() => [st.lay, st.sel ? st.sel.id : 0, document.body.dataset.pane,
+          document.querySelector('#ov').classList.contains('on'), !!document.querySelector('#tkrows .tkrow')]""")
+        u = page.url.replace(srv.base, "")
+        return s, u.split("?")[0] + ("?e" if "e=" in u else "")
+
+    def expect(lay, sel, pane, url, what):
+        s, u = where()
+        check(s[0] == lay and bool(s[1]) == sel and s[2] == pane and not s[3] and u == url and s[4] == (lay == "tasks"),
+              f"{what}: {lay}, {'an entry' if sel else 'no entry'}, at {url}  (got {s} at {u})")
+
+    def back():
+        page.go_back(wait_until="commit")
+        page.wait_for_timeout(400)
+
+    boot("/ui/")
+    page.tap('#laysw [data-v="tasks"]')
+    page.wait_for_timeout(400)
+    expect("tasks", False, "list", "/ui/tasks", "the switch's Tasks")
+    page.evaluate("document.querySelector('#tkrows').scrollTop = 40")
+    page.tap("#tkrows .tkrow .tkopen")
+    page.wait_for_timeout(500)
+    expect("tasks", True, "edit", "/ui/tasks?e", "a task's row: its entry over the board")
+    check(page.inner_text("#bBack").strip().lower() == "‹ tasks", f"its ‹ is Tasks  ({page.inner_text('#bBack')})")
+    back()
+    expect("tasks", False, "list", "/ui/tasks", "Back from the entry: the board")
+    back()
+    expect("list", False, "list", "/ui/", "Back from the board: the list")
+    page.go_forward(wait_until="commit"); page.wait_for_timeout(400)
+    expect("tasks", False, "list", "/ui/tasks", "Forward: the board")
+    page.go_forward(wait_until="commit"); page.wait_for_timeout(400)
+    expect("tasks", True, "edit", "/ui/tasks?e", "Forward again: the entry over it")
+    n = page.evaluate("history.length")
+    page.tap("#bBack"); page.wait_for_timeout(500)
+    expect("tasks", False, "list", "/ui/tasks", "the entry's ‹")
+    check(page.evaluate("history.length") == n, "by the Back step, not a new one")
+    page.keyboard.press("Escape"); page.wait_for_timeout(400)
+    expect("list", False, "list", "/ui/", "Escape from the board: the list")
+
+    # a cold link: the entry over the board; its ‹ is the board, then Escape the list
+    boot(f"/ui/tasks?e={ids[0]}")
+    expect("tasks", True, "edit", "/ui/tasks?e", "a cold link to ./tasks?e=<id>")
+    page.tap("#bBack"); page.wait_for_timeout(500)
+    expect("tasks", False, "list", "/ui/tasks", "its ‹: the board")
+    boot("/ui/tasks")
+    expect("tasks", False, "list", "/ui/tasks", "a cold link to ./tasks")
+    page.keyboard.press("Escape"); page.wait_for_timeout(400)
+    expect("list", False, "list", "/ui/", "and Escape: the list")
+    check(not errs, "no page error in the layouts' walk" + ("" if not errs else ": " + errs[0]))
+    ctx.close()
+
+
 def desk(browser, srv, cfg):
-    """The chat dock at a desk (docs/design/chat-dock.md 1.5, 1.12): a window
-    opened, minimised and closed changes neither the url nor the history;
-    its full view (⤢) then Back is the list, Back again the page under it,
-    with the dock as it was."""
+    """A desk's chats (chat-rebuild.md 5.1): the header's Chats opens the
+    chats view, the list beside the thread, nothing floating; a row is its
+    thread at ./chats/<id>, Back the list, Back again the page under it."""
     ctx = browser.new_context(viewport={"width": 1440, "height": 900})
     ctx.set_default_timeout(20000)
     ctx.add_init_script("if (!localStorage.getItem('lcars.cfg')) {"
@@ -180,32 +279,30 @@ def desk(browser, srv, cfg):
     errs = []
     page.on("pageerror", lambda e: errs.append(str(e)))
     page.goto(srv.base + "/ui/", wait_until="domcontentloaded")
-    page.wait_for_function("typeof dock !== 'undefined' && dock.shown")
+    page.wait_for_function("typeof st !== 'undefined' && st.all.length > 0")
     page.wait_for_timeout(700)
-    here = lambda: (page.url.replace(srv.base, "").split("?")[0], page.evaluate("history.length"))
-    h0 = here()
-    page.click("#bChat"); page.wait_for_timeout(250)
-    check(page.is_visible("#dock .dklist"), "the header's Chats opens the dock's list")
-    page.click('#dock .dkrows .chrow[data-id="computer-1"]'); page.wait_for_timeout(300)
-    check(page.is_visible('#dock .dkwin[data-id="computer-1"]'), "a row opens a window")
-    page.click('#dock .dkwin[data-id="computer-1"] .dkmin'); page.wait_for_timeout(250)
-    check(page.is_visible('#dock .dktab[data-tab="computer-1"]'), "─ minimises it to a tab")
-    page.click('#dock .dktab[data-tab="computer-1"] .dktabo'); page.wait_for_timeout(250)
-    check(page.is_visible('#dock .dkwin[data-id="computer-1"]'), "the tab opens it again")
-    page.click('#dock .dkwin[data-id="computer-1"] .dkx'); page.wait_for_timeout(250)
-    check(not page.query_selector('#dock .dkwin[data-id="computer-1"]'), "× closes it")
-    check(here() == h0, f"open, minimise, close: the url and history.length unchanged  ({h0} -> {here()})")
-    page.click('#dock .dkrows .chrow[data-id="computer-2"]'); page.wait_for_timeout(300)
-    page.click('#dock .dkwin[data-id="computer-2"] .dkfull'); page.wait_for_timeout(400)
-    s = page.evaluate("[document.querySelector('#dlg').classList.contains('chats'), document.querySelector('#dock').hidden]")
-    check(page.url.replace(srv.base, "").split("?")[0] == "/ui/chats/computer-2" and s == [True, True],
-          f"⤢: the full view at ./chats/computer-2, the dock hidden  ({page.url}, {s})")
+    rel = lambda: page.url.replace(srv.base, "").split("?")[0]
+    page.click("#bChat"); page.wait_for_timeout(400)
+    check(rel() == "/ui/chats" and page.is_visible("#dlg.chats .chlistp") and page.is_visible("#dlg.chats .chth"),
+          f"the header's Chats: the chats view at ./chats, the list beside the thread  ({page.url})")
+    check(not page.query_selector("#dock, .dkwin, .dklist"), "nothing floats over the journal")
+    page.click('#dlg .chrow[data-id="computer-2"]'); page.wait_for_timeout(400)
+    check(rel() == "/ui/chats/computer-2", f"a row: its thread at ./chats/computer-2  ({page.url})")
     page.go_back(wait_until="commit"); page.wait_for_timeout(400)
-    check(page.url.replace(srv.base, "").split("?")[0] == "/ui/chats", f"Back from it: the list  ({page.url})")
+    check(rel() == "/ui/chats", f"Back from it: the list  ({page.url})")
     page.go_back(wait_until="commit"); page.wait_for_timeout(500)
-    check(page.url.replace(srv.base, "").split("?")[0] == "/ui/", f"Back again: the page under it  ({page.url})")
-    check(page.is_visible('#dock .dkwin[data-id="computer-2"]') and page.is_visible("#dock .dklist"),
-          "with the dock as it was: the window and the list")
+    check(rel() == "/ui/" and not page.evaluate("chatUp()"), f"Back again: the page under it  ({page.url})")
+    # a cold deep link to a room (6b), the list beside it; its Back the list
+    page.route("**/features", lambda r: r.fulfill(json={"features": [{"name": "engineers", "on": True, "needs": [], "note": ""}]}))
+    page.route("**/engineer**", lambda r: r.fulfill(json={"engineers": [], "deploy": {}}))
+    page.evaluate("localStorage.setItem('lcars.deck.engkey', JSON.stringify('k-test-key-0123456789'))")
+    page.goto(srv.base + "/ui/rooms/deck", wait_until="domcontentloaded")
+    page.wait_for_function("typeof st !== 'undefined' && st.all.length > 0")
+    page.wait_for_timeout(900)
+    check(rel() == "/ui/chats/room-deck" and page.evaluate("rmOn()") == "deck" and page.is_visible("#dlg.chats .chlistp"),
+          f"a desk's cold ./rooms/deck: the room, the list beside it  ({page.url})")
+    page.go_back(wait_until="commit"); page.wait_for_timeout(400)
+    check(rel() == "/ui/chats", f"Back from it: the list  ({page.url})")
     check(not errs, "no page error at a desk" + ("" if not errs else ": " + errs[0]))
     ctx.close()
 

@@ -1,0 +1,2 @@
+{"product": {"name": "Bench vise", "offers": [{"price": 95.5, "currency": "EUR"}]},
+ "releases": [{"id": 7, "name": "v1.7", "url": "https://code.example.net/r/7"}, {"id": 6, "name": "v1.6", "url": "https://code.example.net/r/6"}]}

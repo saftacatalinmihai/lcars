@@ -180,7 +180,11 @@ class Merge(unittest.TestCase):
         return out
 
     def live_count(self):
-        return self.req("GET", "/stats?deleted=all")[1]
+        # the journal's numbers alone: now_utc is the clock's, and a second
+        # can tick between two reads (it did, in the 0.434.8 export)
+        s = self.req("GET", "/stats?deleted=all")[1]
+        s.pop("now_utc", None)
+        return s
 
     def test_all(self):
         R = self.reused

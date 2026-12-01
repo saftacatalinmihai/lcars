@@ -10,7 +10,7 @@ The console cannot reach the server. It shows "cannot reach" with the server's a
 2. If it fails again, tap **Config**{ui}. Check **base url**{ui} and the login, then tap **Connect**{ui}.
 3. If they are right, the server itself is down or out of reach of this network. What you wrote while offline is kept on this device and sent when it is back (see [Offline, updates and settings](#settings)).
 
-### An entry says "✕ Not saved · Retry"
+### An entry says "✕ Not saved, Retry"
 
 The save did not reach the server. Your text is still in the editor.
 
@@ -21,9 +21,9 @@ The save did not reach the server. Your text is still in the editor.
 
 Some features need something on the server: a key, a program or a setting. Press **W** (or say "computer, what is off"). It lists each feature that is off and what it needs. The README on GitHub explains each setting: [github.com/saftacatalinmihai/lcars](https://github.com/saftacatalinmihai/lcars).
 
-### The header shows a red or yellow alert
+### The header shows a red, yellow or blue alert
 
-Say "computer, why the alert" and a toast says what the alert is about. Red: offline, changes not sent, a failed save, or overdue tasks. Yellow: a save under way, or changes waiting to be sent.
+Say "computer, why the alert" and a toast says what the alert is about. Red: offline, changes not sent, or a failed save. Yellow: a save under way, or changes waiting to be sent. Blue: overdue tasks, and nothing worse. When overdue tasks and a red reason come together, the alert is red and names both.
 
 Tap the alert, or say "computer, show the overdue tasks", to see each reason. Every overdue task has its own row, the most overdue first, with how late it is. Tap a row to open that task. The other reasons have rows too, and the outbox or the unsaved entry opens from them. If the only reason is one overdue task, the tap opens it directly.
 
@@ -37,6 +37,10 @@ The version beside **LCARS**{ui} is the version of this page. Open **Config**{ui
 2. Say "computer, status": it says which field is listening, and in what mode.
 3. While dictation is on, an order needs "computer" in front. With dictation paused, the console answers orders without it.
 
+### The microphone writes the wrong language
+
+Open the voice panel ("computer, help") and look at the language. With **Automatic**{ui} on, tick the languages you speak so it expects them. If orders are misheard, say "computer, speak English" for one fixed language. Automatic needs the Deepgram engine, in Config.
+
 ### Classified entries say they need a secure page
 
 Secret entries need the page served over https. Open the console at its https address.
@@ -46,6 +50,7 @@ Secret entries need the page served over https. Open the console at its https ad
 - Press **p** for the command palette and type a word: every filter and action is there by name.
 - Press **?** for the keyboard help and type a word: it finds the key.
 - Say "computer, help" for every spoken phrase.
+- Or ask the receptionist: "how do I …?" is answered from this manual (see [The receptionist](#frontdoor)).
 - Say "computer, open the manual" to read this manual beside the console.
 
 ### Related

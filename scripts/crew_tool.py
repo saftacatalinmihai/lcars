@@ -2,12 +2,15 @@
 """The one command a scheduled crew role has (scripts/crew.py runs them).
 
     crew_tool.py today                       the date and time in the captain's zone
-    crew_tool.py list|get|stats|kinds ...    lcars-cli, read-only, as the crew login
+    crew_tool.py list|get|stats|kinds|tags ...  lcars-cli, read-only, as the crew login
+                                             (list and stats take --tag, as --kind)
     crew_tool.py agenda [YYYY-MM-DD]         the day: weather place, scheduled, notes, tasks, trips
     crew_tool.py onthisday [YYYY-MM-DD]      the same day in every earlier year
     crew_tool.py month [YYYY-MM]             a month: counts per kind, the titles
     crew_tool.py weekstats [YYYY-MM-DD]      the seven days ending then, with numbers
     crew_tool.py counsel [day] [weeks] [--part N]  a week's personal logs, sleep, the weeks before
+    crew_tool.py review [YYYY-MM-DD]         a Monday-to-Sunday week's tasks, counters, topics and
+                                             people, echoes and what stalled (the weekly review's)
     crew_tool.py hygiene [days]              secret-shaped strings (masked), candidate duplicates,
                                              kinds, dates, stale tasks; the ledger of the
                                              yeoman's earlier proposals
@@ -69,7 +72,8 @@ sys.path.insert(0, HERE)
 from lcars_linker import is_gym  # noqa: E402  (what the measure pass counts as gym)
 import lcars_roles  # noqa: E402  (kinds by role, docs/design/kinds.md)
 ENV_FILE = os.environ.get("LCARS_CREW_ENV") or os.path.join(HOME, ".env")
-READ_CLI = {"list", "get", "stats", "kinds"}
+# tags: GET /tags; list and stats take --tag as they take --kind (docs/design/tags.md)
+READ_CLI = {"list", "get", "stats", "kinds", "tags"}
 # lcars-cli options that would leave the server (or the crew login) behind
 CLI_REFUSED = ("--db", "--db-path", "--url", "--user", "--password", "--edit", "-e")
 # The task role's kind and its lists (<task>_<list>); the crew's urgent
@@ -114,10 +118,17 @@ def fill_kinds(text):
     return KIND_TOKEN.sub(lambda m: roles().kind(m[2]) if m[1] == "kind" else ", ".join(roles().kinds(m[2])), text)
 
 
+# The captain's standing orders to a crew member (docs/design/crew-instructions.md).
+# Named in never_write though crew_* covers it: unlike every other crew_* kind
+# it is the captain's, and no crew member's to write. The server holds that too
+# (LimitedOwnsKind, IsPatchKind); crew.py reads it, for the brief.
+INSTRUCTION_KIND = "crew_instruction"
+
+
 def never_write():
     """The kinds no crew member writes: the logins' own, their reminders,
     and the imports' frozen ones (the crew's prompts say this list)."""
-    return ", ".join(("crew_*", "no1_*", roles().ask("crew"), roles().ask("no1"), *IMPORTED_KINDS))
+    return ", ".join(("crew_*", INSTRUCTION_KIND, "no1_*", roles().ask("crew"), roles().ask("no1"), *IMPORTED_KINDS))
 
 
 def urgent_kind():
@@ -286,7 +297,19 @@ def kinds():
 # ---- days and stamps ---------------------------------------------------------
 
 def now_local():
-    return dt.datetime.now(TZ)
+    """The current moment in the captain's zone, or on CREW_DAY when a
+    delayed or catch-up run (`crew.py run --day`, `crew.py tick`) pins the
+    date its schedule meant."""
+    now = dt.datetime.now(TZ)
+    day = (os.environ.get("CREW_DAY") or "").strip()
+    if day:
+        try:
+            d = dt.date.fromisoformat(day)
+            if d != now.date():
+                return dt.datetime.combine(d, now.timetz())
+        except ValueError:
+            pass
+    return now
 
 
 def parse_day(s, default):
@@ -370,6 +393,19 @@ def own_kind(k):
     (crew_*, <task>_crew, no1_*, <task>_no1)."""
     k = k or ""
     return not (k.startswith(("crew_", "no1_")) or k in (roles().ask("crew"), roles().ask("no1")))
+
+
+# Kinds the app and the engineers write (`report.py publish`, deploys, the
+# page's settings, the architect's patches): never the yeoman's to tidy or
+# scan for pasted secrets (`report` rows hold whole HTML pages and base64
+# screenshots).
+APP_KINDS = ("report", "release", "settings", "space", "holo_program", "deck_patch", "ui_patch")
+
+
+def hygiene_kind(k):
+    """A kind the yeoman looks after: the captain's own, not an app kind or
+    a frozen import."""
+    return own_kind(k) and (k or "") not in APP_KINDS and (k or "") not in IMPORTED_KINDS
 
 
 # kinds whose stamp is not a moment the captain was writing: series a tap or a sync
@@ -768,6 +804,186 @@ def cmd_weekstats(a):
     return 0
 
 
+# ---- the weekly review (crew/review.md, docs/design/weekly-review.md) ---------
+
+# The weeks before this one that "what stalled" compares it with, and how many
+# entries a link must have had in them to count as a thread gone quiet
+REVIEW_BACK_WEEKS, REVIEW_QUIET_MIN = 4, 2
+REVIEW_TOP = 8
+REVIEW_ECHO_YEARS = 3
+REVIEW_ECHO_ROWS = 4
+WIKI_LINK = re.compile(r"\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]")
+REVIEW_NOT_WRITTEN = ("report", "release", "settings")
+
+
+def review_end(day):
+    """The Sunday of the Monday-to-Sunday week `day` is in."""
+    return day + dt.timedelta(days=6 - day.weekday())
+
+
+def review_last_sunday(today):
+    """The week a review is of: the one ending today on a Sunday (the timer's
+    evening), else the last that ended: a run on a Wednesday reviews a whole
+    week, not half of one."""
+    return today - dt.timedelta(days=(today.weekday() + 1) % 7)
+
+
+def readable(r):
+    """A live row an agent may be shown. The server gives a limited login a
+    Secret row's placeholder with no text; a digest leaves even that out, so
+    it never cites a row it cannot read."""
+    return not r.get("deleted") and not r.get("classification")
+
+
+def captain_task_kinds():
+    """The task role's kinds but the crew's and Number One's lists: their
+    reminders are not what the captain did."""
+    root, mine = task_kind(), (roles().ask("crew"), roles().ask("no1"))
+    return sorted(k for k in kinds() if (k == root or k.startswith(root + "_"))
+                  and not any(k == p or k.startswith(p + "_") for p in mine))
+
+
+def review_tasks_done(rows):
+    """{local day: [rows]} of done tasks, by when each last changed: the
+    journal keeps no moment a task was ticked, so a task edited after it was
+    done falls on the day of that edit (weekly-review.md 2)."""
+    out = defaultdict(list)
+    for r in rows:
+        d = _local_day(r, "last_modified_at_utc")
+        if d and readable(r):
+            out[d].append(r)
+    return out
+
+
+def review_own(r):
+    """A row of the captain's week: readable, of a kind the captain writes, not
+    a report or a release, which the app files under no crew kind."""
+    return readable(r) and own_kind(r.get("kind")) and r.get("kind") not in REVIEW_NOT_WRITTEN
+
+
+def review_links(rows, pages, people):
+    """(topics, people) Counters of the [[links]] in the captain's own writing
+    among `rows`, an entry counting once for each name. Only names of a page
+    that exists count, under its own title: `pages` maps a lower-case title
+    to it, so [[milo]] and [[Milo]] are one, and what a text says about
+    [[...]] is no topic. `people`: the lower-case titles of the person pages."""
+    topics, who = Counter(), Counter()
+    for r in rows:
+        if not review_own(r) or r.get("kind") in NOT_WRITING:
+            continue
+        for key in {m.strip().lower() for m in WIKI_LINK.findall(r.get("content") or "")}:
+            if key in pages:
+                (who if key in people else topics)[pages[key]] += 1
+    return topics, who
+
+
+def review_quiet(week, before):
+    """Names linked from REVIEW_QUIET_MIN entries or more in the weeks before
+    and from none this week, the most linked first."""
+    seen = {k.lower() for k in week}
+    return [(k, n) for k, n in before.most_common() if n >= REVIEW_QUIET_MIN and k.lower() not in seen]
+
+
+def review_echo_rows(rows):
+    """The rows of an earlier year worth an echo: the captain's writing, the
+    imported journals' included (past years were written elsewhere), no series,
+    the longest first."""
+    skip = set(NOT_WRITING) - set(IMPORTED_KINDS)
+    keep = [r for r in rows if readable(r) and own_kind(r.get("kind")) and r.get("kind") not in skip
+            and (r.get("content") or "").strip()]
+    return sorted(keep, key=lambda r: (-len(r.get("content") or ""), r.get("id") or 0))
+
+
+def review_task_line(r):
+    since = f"since {local(r.get('created_at_utc'), '%d %b')}"
+    return f"  {line(r)} ({since}" + (f", planned {local(r['start_date'])}" if r.get("start_date") else "") + ")"
+
+
+def cmd_review(a):
+    """One page of the week's facts, so a run is a turn or two: the same
+    arithmetic for every week, the sleep left out (the counselor's)."""
+    end = review_end(parse_day(a[0], None)) if a else review_last_sunday(now_local().date())
+    start = end - dt.timedelta(days=6)
+    lo, hi = utc_window(start, 7)
+    print(f"Title: Week of {start.isoformat()} to {end.isoformat()}")
+    print(f"({TZ.key}; times below are local)")
+    rows = _week(end)
+    days = {start + dt.timedelta(days=i) for i in range(7)}
+    inweek = [r for r in rows if _local_day(r) in days]
+    own = [r for r in inweek if review_own(r)]
+    print(f"\nThe captain's own entries this week: {len(own)}")
+    if not own:
+        return 0
+    tk = captain_task_kinds()
+    done = review_tasks_done(r for k in tk for r in entries_all(kind=k, done=1, modified_since=lo, modified_until=hi,
+                                                               content=0))
+    print(f"\nTasks done, by the day each last changed ({sum(map(len, done.values()))}):")
+    for d in sorted(done):
+        print(f"  {d:%a %d %b}:")
+        for r in sorted(done[d], key=lambda r: r.get("last_modified_at_utc") or ""):
+            print(f"    {line(r)}")
+    if not done:
+        print("  none")
+    open_ = [r for k in tk for r in entries_all(kind=k, done=0, order="created", dir="asc", content=0) if readable(r)]
+    past = [r for r in open_ if r.get("start_date") and (r.get("end_date") or r["start_date"]) <= hi]
+    ahead = sorted((r for r in open_ if r.get("start_date") and (r.get("end_date") or r["start_date"]) > hi),
+                   key=lambda r: r["start_date"])
+    undated = [r for r in open_ if not r.get("start_date")]
+    print(f"\nStill open ({len(open_)}): planned ahead ({len(ahead)}):")
+    for r in ahead:
+        print(review_task_line(r))
+    if not ahead:
+        print("  none")
+    print(f"No date ({len(undated)}, the newest {min(len(undated), 15)}):")
+    for r in undated[:-16:-1]:
+        print(review_task_line(r))
+    if not undated:
+        print("  none")
+    print("\nCounters and measurements, this week and the week before (sleep and bedtimes are the counselor's):")
+    span = lambda e: {e - dt.timedelta(days=i) for i in range(7)}
+    for label, e in ((f"Week {start:%a %d %b} – {end:%a %d %b %Y}", end),
+                     (f"Week before ({end - dt.timedelta(days=13):%d %b} – {end - dt.timedelta(days=7):%d %b})",
+                      end - dt.timedelta(days=7))):
+        n = week_numbers([r for r in (rows if e == end else _week(e)) if review_own(r)], span(e))
+        n["series"].pop(roles().kind("sleep"), None)
+        n["bedtime"] = {"n": 0}
+        _print_week(label, n)
+    title = lambda r: (r.get("title") or "").strip()
+    named = lambda role: [title(r) for r in entries_all(kind=roles().kind(role), content=0) if readable(r) and title(r)]
+    people = {t.lower() for t in named("person")}
+    pages = {t.lower(): t for role in ("page", "project", "person") for t in named(role)}
+    topics, who = review_links(inweek, pages, people)
+    print("\nTop topics, by entries linking them: " + (", ".join(f"{k} {n}" for k, n in topics.most_common(REVIEW_TOP)) or "none"))
+    print("Top people, by entries linking them: " + (", ".join(f"{k} {n}" for k, n in who.most_common(REVIEW_TOP)) or "none"))
+    print("\nThe same week in earlier years:")
+    any_ = False
+    for y in range(1, REVIEW_ECHO_YEARS + 1):
+        s = start - dt.timedelta(days=364 * y)      # 52 weeks: Monday to Sunday again
+        elo, ehi = utc_window(s, 7)
+        echo = review_echo_rows(entries_all(since=elo, until=ehi, order="created", dir="asc", content=1))
+        if echo:
+            any_ = True
+            print(f"  {s:%d %b %Y} – {s + dt.timedelta(days=6):%d %b}:")
+        for r in echo[:REVIEW_ECHO_ROWS]:
+            print(f"    {line(r)}: {snippet(_plain(r.get('content')), 200)}")
+    if not any_:
+        print("  nothing")
+    print(f"\nWhat stalled:\nPast their date, still open ({len(past)}):")
+    for r in sorted(past, key=lambda r: r["start_date"]):
+        print(review_task_line(r))
+    if not past:
+        print("  none")
+    old = stale_tasks(undated, dt.datetime.combine(end, dt.time(23, 59), TZ).astimezone(dt.timezone.utc))
+    print(f"Open over {STALE_TASK_DAYS} days with no date: {len(old)}")
+    blo = utc_window(start - dt.timedelta(days=7 * REVIEW_BACK_WEEKS))[0]
+    before = entries_all(since=blo, until=utc_window(start - dt.timedelta(days=1))[1], order="created", dir="asc", content=1)
+    t0, w0 = review_links(before, pages, people)
+    quiet = review_quiet(topics + who, t0 + w0)[:REVIEW_TOP]
+    print(f"Linked in the {REVIEW_BACK_WEEKS} weeks before, not this week: "
+          + (", ".join(f"{k} ({n} entries)" for k, n in quiet) or "none"))
+    return 0
+
+
 # the log role's kind and the imports' (past years were written elsewhere)
 COUNSEL_KINDS = lcars_roles.Lazy(lambda: (roles().kind("log"), *IMPORTED_KINDS), key=lambda: _ROLES)
 # A week's log is read whole up to this; past it, `get <id>` has the rest.
@@ -936,7 +1152,7 @@ def hygiene_findings(rows, all_kinds, today):
     content, and every open task). Each finding is (section, line). The
     yeoman judges them; this only finds."""
     out = []
-    live = [r for r in rows if not r.get("deleted") and r.get("kind") not in IMPORTED_KINDS]
+    live = [r for r in rows if not r.get("deleted") and hygiene_kind(r.get("kind"))]
     # twins: the same kind and text within ten minutes (a double tap, an outbox
     # replay), or the same long body under two ids at any distance
     by_key, twins = defaultdict(list), set()
@@ -965,9 +1181,9 @@ def hygiene_findings(rows, all_kinds, today):
             ids = ", ".join(f"#{r['id']} [{r.get('kind')}]" for r in group)
             out.append(("duplicates", f"{ids}: identical body ({snippet(group[0].get('content'), 60)})"))
     # kinds used once or twice that look like a slip for a common one
-    common = [k for k, n in all_kinds.items() if n >= 10]
+    common = [k for k, n in all_kinds.items() if n >= 10 and hygiene_kind(k)]
     for k, n in all_kinds.items():
-        if n > 2 or k in common:
+        if n > 2 or k in common or not hygiene_kind(k):
             continue
         # task_<list> kinds are Reminders lists, made on purpose and small
         if k.startswith(task_kind() + "_"):
@@ -1414,7 +1630,13 @@ LABELED_RE = re.compile(r"(?im)^[\s>*-]*(?:[\w.]+[ _-]){0,2}?(password|passwd|pw
                         r"secret|client[ _-]?secret|access[ _-]?key|private[ _-]?key|parola|cheie)\s*[:=]\s*(\S+)")
 LONG_RUN_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{32,}(?![A-Za-z0-9+/=_-])")
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+|\bwww\.\S+|\]\([^)\s]*\)|\S*media/\d{4}/\S+", re.I)
+# Linear on a long run with no space (a pasted data: URI of megabytes): an
+# unbounded scheme, [a-z0-9+.-]*://, or \S*media/ tried from every position
+# of the run, was quadratic, and the yeoman's hygiene timed out on one row
+# every night from 11-06 (600s). A scheme is at most 32 characters, and the
+# media path is tried only from the start of its run - where the leftmost
+# match began anyway.
+URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]{0,31}://\S+|\bwww\.\S+|\]\([^)\s]*\)|(?<!\S)\S*media/\d{4}/\S+", re.I)
 
 
 def mask(value):
@@ -1477,20 +1699,23 @@ def find_secrets(text):
     return found
 
 
-def secret_findings(rows):
+def secret_findings(rows, seen_values=None):
     """("secrets", line) for each secret-shaped string in the captain's own
-    rows - never the crew's, Number One's or the frozen imports. A line names
-    the entry, the masked value and what it looks like, and whether the entry
-    holds other words (then edit it out; else delete the entry)."""
+    rows - never the crew's, Number One's, the app's or the frozen imports.
+    A line names the entry, the masked value and what it looks like, and
+    whether the entry holds other words (then edit it out; else delete the
+    entry). `seen_values`, when a set, collects the raw values for redact()."""
     out = []
     for r in rows:
         k = r.get("kind") or ""
-        if r.get("deleted") or not own_kind(k) or k in IMPORTED_KINDS:
+        if r.get("deleted") or not hygiene_kind(k):
             continue
         title, body = r.get("title") or "", r.get("content") or ""
         hits = find_secrets(title + "\n" + body)
         if not hits:
             continue
+        if seen_values is not None:
+            seen_values.update(v for v, _ in hits)
         rest = body
         for v, _ in hits:
             rest = rest.replace(v, " ")
@@ -1518,16 +1743,16 @@ def cmd_hygiene(a):
     today = now_local().date()
     days = int(a[0]) if a and a[0].isdigit() else 45
     lo, _ = utc_window(today - dt.timedelta(days=days))
-    rows = entries_all(modified_since=lo, order="id", dir="asc", content=1)
+    # report_body=0 cuts hosted HTML reports to their first line: the yeoman
+    # ignores APP_KINDS, and full report bodies overflow 200-row pages
+    rows = entries_all(modified_since=lo, order="id", dir="asc", content=1, report_body=0)
     seen = {r["id"] for r in rows}
     ks = kinds()
     for k in ks:
-        if k == task_kind() or k.startswith(task_kind() + "_"):
+        if (k == task_kind() or k.startswith(task_kind() + "_")) and hygiene_kind(k):
             rows += [r for r in entries_all(kind=k, done=0, content=1) if r["id"] not in seen]
-    found = secret_findings(rows) + hygiene_findings(rows, ks, today)
-    # the other sections quote titles and bodies: a secret in one is masked there too
-    secret_values = {v for r in rows if own_kind(r.get("kind")) and r.get("kind") not in IMPORTED_KINDS
-                     for v, _ in find_secrets((r.get("title") or "") + "\n" + (r.get("content") or ""))}
+    secret_values = set()
+    found = secret_findings(rows, secret_values) + hygiene_findings(rows, ks, today)
     print(f"Hygiene candidates: entries modified in the last {days} days ({len(rows)} rows read) and every open task.")
     print("Placeholder titles ('HTTP Entry'), [[links]] and Context blocks are the linker's, and not looked at.")
     print("Secrets are shown masked (first characters and length); the value is never printed.")
@@ -1765,7 +1990,7 @@ def cmd_post(a):
 
 
 VERBS = {"today": cmd_today, "agenda": cmd_agenda, "onthisday": cmd_onthisday, "month": cmd_month,
-         "weekstats": cmd_weekstats, "counsel": cmd_counsel, "hygiene": cmd_hygiene, "trip": cmd_trip, "audit": cmd_audit, "docs": cmd_docs, "social": cmd_social,
+         "weekstats": cmd_weekstats, "review": cmd_review, "counsel": cmd_counsel, "hygiene": cmd_hygiene, "trip": cmd_trip, "audit": cmd_audit, "docs": cmd_docs, "social": cmd_social,
          "post": cmd_post}
 
 
@@ -1804,7 +2029,7 @@ def main(a):
     if verb in VERBS:
         return VERBS[verb](rest)
     die(f"'{verb}' is not a verb here. Read: today, {', '.join(sorted(READ_CLI))}, "
-        "agenda, onthisday, month, weekstats, counsel, hygiene, trip, audit, docs, social.")
+        "agenda, onthisday, month, weekstats, review, counsel, hygiene, trip, audit, docs, social.")
 
 
 if __name__ == "__main__":

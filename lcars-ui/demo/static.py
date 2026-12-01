@@ -50,7 +50,8 @@ import fixture  # noqa: E402
 DEFAULT_OUT = pathlib.Path.home() / "blog-media" / "lcars-demo" / "out"
 MARK = ".lcars-demo"                  # what says a folder is ours to remake
 DIRS = ["vendor", "deck", "crew", "manual", "themes"]  # the pages' assets, whole (manual/: the user manual; themes/: btop's, theming.md)
-FILES = ["icon-192.png", "icon-512.png", "apple-touch-icon.png"]
+FILES = ["icon-192.png", "icon-512.png", "apple-touch-icon.png",
+         "stars3.js"]  # the star chart in depth, which index.html loads on demand and deck.html at once
 FONTS = ["antonio-latin.woff2", "antonio-latin-ext.woff2"]
 
 # What must never be in the output: a host on a tailnet, a key, and our
@@ -58,7 +59,10 @@ FONTS = ["antonio-latin.woff2", "antonio-latin-ext.woff2"]
 # (scripts/export-audit.local.txt, the private names, so never in this
 # file), when this box has one.
 FORBIDDEN = [
-    (r"\.ts\.net\b", "a tailnet host"),
+    # (the shape "<your tailnet>.ts.net" is no one's host: the Apps page's
+    # empty state and the manual name the MCP door's URL so, the manual's
+    # HTML with its brackets escaped)
+    (r"(?<!<your tailnet>)(?<!&lt;your tailnet&gt;)\.ts\.net\b", "a tailnet host"),
     (r"sk-ant-[A-Za-z0-9_-]{8}", "an Anthropic key"),
     (r"apikey=[A-Za-z0-9_-]{12}", "a Mapy key"),
     (r"(?i)authorization:\s*basic\s+[A-Za-z0-9+/=]{12}", "a login"),
@@ -90,6 +94,12 @@ def page(name, ver):
             sys.exit(f"static.py: {name} has {s.count(old)} of {old!r}, expected {n}: the page changed under the build")
         s = s.replace(old, new)
 
+    if name == "index.html":
+        # a line of the csp block ending "// private host" names a host of
+        # the captain's box alone (his blog's pictures): the demo draws none
+        # of his entries, so it goes, and the audit below still holds the
+        # rest of the page to the private names
+        s = re.sub(r"(?m)^[^\n]*// private host\n", "", s)
     # first in <head>, before the page's own scripts: LCARS_DEMO and the
     # fetch it answers have to exist before anything asks
     swap('<meta charset="utf-8">\n',

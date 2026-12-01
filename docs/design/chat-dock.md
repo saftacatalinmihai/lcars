@@ -1,5 +1,7 @@
 # The chat dock, and attachments in the chat — design
 
+> **Part 1, the dock, is retired: removed in the chat rebuild's stage 1 (docs/design/chat-rebuild.md 5.1, ADR 0006).** A desk's chats open in the chats view. §0 (the mount) and Part 2 (files in a message) are live.
+
 Status: **design** (2026-10-16, Lt. Mendez), for the captain's approval. §0, the mount, built 0.229.1 (`chatsMount`); Part 1, the dock, built 0.233.0 (`dock*` in index.html).
 Part 2, attachments, built 0.234.0 (`chatFile*`, `chatFiles*` in index.html; the server's transport 0.231.0); what it left is in TODO.md ("One chat: the rest"). It builds on the one chat (`docs/design/chat.md`,
 built 0.156.0-0.172.0, and `docs/design/chat-refactor.md`, how): the

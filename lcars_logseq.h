@@ -573,7 +573,33 @@ LogseqFormatExportBlock(Arena *arena, const EntryRow *row, int hhmm) {
     jsonbuf_append(&b, " ");
     jsonbuf_append(&b, content);
   }
-  return b.data;
+  if (row->tags == NULL || row->tags[0] == '\0') {
+    return b.data;
+  }
+  // The entry's tags (docs/design/tags.md) as the block's `tags::`
+  // property. Logseq reads a block's properties only from the lines right
+  // after its first, so the line goes there, whatever follows: the title's
+  // content, or the rest of a first line's paragraph. The stored list is
+  // "a,b"; Logseq's own is "a, b", each a page ref. Written with the block,
+  // so a block already in the graph (matched by its time and kind) is left
+  // as it is, the line included: the export stays add-only and idempotent.
+  const char *nl = strchr(b.data, '\n');
+  size_t head = nl ? (size_t)(nl - b.data) : strlen(b.data);
+  JSONBuf t;
+  jsonbuf_init_strict(&t, arena);
+  jsonbuf_append_len(&t, b.data, head);
+  jsonbuf_append(&t, "\ntags:: ");
+  for (const char *p = row->tags; *p != '\0'; p++) {
+    if (*p == ',') {
+      jsonbuf_append(&t, ", ");
+    } else {
+      jsonbuf_append_len(&t, p, 1);
+    }
+  }
+  if (nl) {
+    jsonbuf_append(&t, nl);
+  }
+  return t.data;
 }
 
 // ---------------------------------------------------------------------------

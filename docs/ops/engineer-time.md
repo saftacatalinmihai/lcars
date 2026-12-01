@@ -320,7 +320,8 @@ Sharding them as keyboard is would be the next saving.
 
 Not changed: the global crew lock and the one seat (Number One's order);
 llama-server's `-t 1` (it is Nice 19 background indexing; `-t 2` would
-index faster at the tests' expense); C comments that cite the one core
+index faster at the tests' expense - since 2026-11-02 it is `-t 3`, the
+star chart bake-off's 2.7x, docs/design/star-chart-3d.md B2); C comments that cite the one core
 (`lcars_http.h`'s gzip level, `lcars_media.h`'s no re-encode), whose
 choices still hold on four.
 

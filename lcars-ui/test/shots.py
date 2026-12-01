@@ -34,6 +34,18 @@ if "--only" in _args:
     i = _args.index("--only")
     ONLY = set(_args[i + 1].split(","))
     del _args[i:i + 2]
+# --duo: the main views (duo.py's SCREENS) at the iPhone Duo's five sizes
+# (perf.DUO), with a finger, and at the phone's and the desk's beside them:
+# docs/design/iphone-duo.md's before-and-after pictures
+DUO = "--duo" in _args
+if DUO:
+    _args.remove("--duo")
+# --sizes A,B: --duo at those of its sizes only (main's own noise, for one)
+SIZES = None
+if "--sizes" in _args:
+    i = _args.index("--sizes")
+    SIZES = set(_args[i + 1].split(","))
+    del _args[i:i + 2]
 OUT = pathlib.Path(_args[0]) if _args else HERE / "shots"
 FAILED = []
 PAGE = (HERE.parent / "index.html").as_uri()
@@ -59,7 +71,9 @@ Some closing prose with a #journal tag and a [[link graph]] mention.
 SHORT = "- quick note about [[coffee]]\n- DOING water the plants\n"
 
 rows = []
-now = datetime.datetime.now().replace(hour=14, minute=30, second=0, microsecond=0)
+import os
+FIXED_NOW = datetime.datetime.fromisoformat(os.environ["LCARS_SHOTS_NOW"]) if os.environ.get("LCARS_SHOTS_NOW") else None
+now = (FIXED_NOW or datetime.datetime.now()).replace(hour=14, minute=30, second=0, microsecond=0)
 for i in range(80):
     day = now - datetime.timedelta(hours=7 * i)
     kind = KINDS[i % len(KINDS)]
@@ -219,6 +233,9 @@ NOTE_ANSWERED = [xrow(1304, "gym", "Run, 5 km", "> Yeoman created this, from a c
 # ({"title", "points": [{"name", "lat", "lon", "stay"}, ...]}, a loop's
 # start repeated at its end): the explainer film's course is measured on
 # the captain's, and the public tree has neither (the *.local.* rule).
+# LCARS_SHOTS_PUBLIC=1 (site/manual/pictures.sh: pictures that ship) keeps
+# the made-up coast even where the box has its own: the manual's course
+# shipped the captain's own trip in 0.350.3 and the releases after it.
 _dep = (now + datetime.timedelta(days=1)).strftime("%Y-%m-%dT09:00")
 _trip = {"title": "The Amalfi coast", "points": [
     {"name": "Sorrento", "lat": 40.6263, "lon": 14.3757, "stay": 0},
@@ -226,7 +243,7 @@ _trip = {"title": "The Amalfi coast", "points": [
     {"name": "Amalfi", "lat": 40.6340, "lon": 14.6027, "stay": 45},
     {"name": "Ravello", "lat": 40.6492, "lon": 14.6117, "stay": 90},
     {"name": "Sorrento", "lat": 40.6263, "lon": 14.3757, "stay": 0}]}
-if (HERE / "shots_trip.local.json").exists():
+if (HERE / "shots_trip.local.json").exists() and not os.environ.get("LCARS_SHOTS_PUBLIC"):
     _trip = json.loads((HERE / "shots_trip.local.json").read_text(encoding="utf-8"))
 TRIP_PLAN = {"v": 1, "depart": _dep, "points": _trip["points"],
              "legs": [{"mode": "car_fast"}] * (len(_trip["points"]) - 1)}
@@ -255,7 +272,7 @@ def handle(route):
                                    "newest_created_at_utc": every[0]["created_at_utc"],
                                    # the server's clock (markClamp): the rows
                                    # are stamped 14:30, ahead of it before then
-                                   "now_utc": datetime.datetime.now(datetime.timezone.utc)
+                                   "now_utc": (FIXED_NOW.astimezone(datetime.timezone.utc) if FIXED_NOW else datetime.datetime.now(datetime.timezone.utc))
                                    .strftime("%Y-%m-%d %H:%M:%S")})
     if url.split("?")[0].endswith("/reports"):
         return route.fulfill(json=REPORTS)
@@ -282,14 +299,18 @@ def handle(route):
     return route.fulfill(status=404, json={"error": "not found"})
 
 
-def shoot(p, width, height, name, prep=None, seed="", query="", extra=()):
+def shoot(p, width, height, name, prep=None, seed="", query="", extra=(), touch=False):
     global EXTRA
     if ONLY and name not in ONLY:
         return
     EXTRA = list(extra)
     browser = p.chromium.launch(headless=True)
     ctx = browser.new_context(viewport={"width": width, "height": height},
-                              device_scale_factor=2)
+                              device_scale_factor=2, has_touch=touch, is_mobile=touch)
+    # LCARS_SHOTS_NOW (ISO, local): the page's clock held there, its timers
+    # running, so two runs (a before and an after) differ only by the page
+    if FIXED_NOW:
+        ctx.clock.set_fixed_time(FIXED_NOW)
     # "/**", not "/*": a single star stops at a slash, so /entries/1200 would
     # slip past the stub and reach the real server (which answers 401)
     ctx.route(BASE + "/**", handle)
@@ -453,6 +474,23 @@ def open_backlinks(page):
     # so this is the entry with something to show. By id, not by text: the name
     # also appears in the snippets, and those rows are not the page.
     page.click('.item[data-id="1196"]')
+
+
+# A person page with aliases, and the entries that link it, name it by its
+# title and by an alias, for its Linked and Unlinked mentions
+MENTIONS = [
+    xrow(1314, "personal_log", "Errands", "- Picked up the parcel for Ana at the post office.", ago_h=1),
+    xrow(1313, "work_log", "Planning the move", "- Ana Popescu sent the flat's floor plan: keep it for the move.", ago_h=2),
+    xrow(1312, "personal_log", "Phone call", "- Called mom about the trip to Lyon; she says the train is faster.", ago_h=3),
+    xrow(1311, "personal_log", "Sunday lunch", "- Lunch with [[Ana Popescu]] and the kids.", ago_h=5),
+    xrow(1310, "person", "Ana Popescu", "aliases:: Ana, mom\n- Lives in Lyon.\n- Birthday on 14 March.", ago_h=300),
+]
+
+
+def open_mentions(page):
+    page.evaluate("() => select(1310)")
+    page.wait_for_timeout(600)
+    page.evaluate("() => document.querySelector('#rd_back').scrollIntoView({block: 'start'})")
 
 
 def open_folded(page):
@@ -774,13 +812,36 @@ def open_course(page):
     page.wait_for_timeout(9000)
 
 
+def duo_shots(p):
+    sys.path.insert(0, str(HERE))
+    import perf, duo
+    sizes = [(n, getattr(perf, n), True) for n in perf.DUO] + [("PHONE", perf.PHONE, True), ("DESK", {"width": 1280, "height": 800}, False),
+                                                                    ("DESK1100", {"width": 1100, "height": 800}, False),
+                                                                    ("PHONE_SIDE", {"width": 852, "height": 393}, True)]
+    for size, vp, touch in sizes:
+        if SIZES and size not in SIZES:
+            continue
+        for name, js, ms in duo.SCREENS:
+            slug = re.sub(r"[^a-z0-9]+", "-", name.lower().replace("⋯", "more")).strip("-")
+            def prep(page, js=js, ms=ms):
+                page.evaluate(js)
+                page.wait_for_timeout(ms)
+            shoot(p, vp["width"], vp["height"], f"{size.lower()}-{slug}.png", prep, touch=touch)
+
+
 def main():
     global CLASH_ID
     OUT.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
+        if DUO:
+            duo_shots(p)
+            if FAILED:
+                sys.exit(f"shots: {len(FAILED)} failed: {', '.join(FAILED)}")
+            return
         shoot(p, 1440, 900, "desktop-list.png")
         shoot(p, 1440, 900, "desktop-reader.png", open_entry)
         shoot(p, 1440, 900, "desktop-backlinks.png", open_backlinks)
+        shoot(p, 1280, 800, "desktop-mentions.png", open_mentions, extra=MENTIONS)
         shoot(p, 1440, 900, "desktop-folded.png", open_folded)
         shoot(p, 1440, 900, "desktop-edit.png", open_edit)
         shoot(p, 1440, 900, "desktop-commands.png", open_commands)
@@ -834,6 +895,7 @@ def main():
         CLASH_ID = None
         shoot(p, 390, 844, "phone-list.png")
         shoot(p, 390, 844, "phone-reader.png", open_entry)
+        shoot(p, 390, 844, "phone-mentions.png", open_mentions, extra=MENTIONS)
         shoot(p, 390, 844, "phone-confirm.png", open_delete_confirm)
         shoot(p, 390, 844, "phone-voice.png", open_voice)
         shoot(p, 390, 844, "phone-voice-video.png", open_voice_video)

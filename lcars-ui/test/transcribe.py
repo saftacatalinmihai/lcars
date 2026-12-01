@@ -75,12 +75,18 @@ class Deepgram(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def answer(transcript):
-    """The shape of a Deepgram pre-recorded answer, words and all."""
+def answer(transcript, languages=None, word_lang=None):
+    """The shape of a Deepgram pre-recorded answer, words and all; `languages`
+    and each word's `language` are language=multi's, and either can be absent."""
+    alt = {"transcript": transcript, "confidence": 0.98,
+           "words": [{"word": w, "start": 0.1, "end": 0.2} for w in transcript.split()]}
+    if languages is not None:
+        alt["languages"] = languages
+    if word_lang:
+        for w in alt["words"]:
+            w["language"] = word_lang
     return {"metadata": {"request_id": "x", "duration": 1.0},
-            "results": {"channels": [{"alternatives": [{
-                "transcript": transcript, "confidence": 0.98,
-                "words": [{"word": w, "start": 0.1, "end": 0.2} for w in transcript.split()]}]}]}}
+            "results": {"channels": [{"alternatives": [alt]}]}}
 
 
 class Server:
@@ -152,16 +158,27 @@ def main():
               "the transcript comes back whole: quotes, a newline, an é")
         check(isinstance(ans, dict) and ans.get("bytes") == len(pcm) and ans.get("duration_ms") == 1000,
               "bytes and duration_ms are the body's")
-        check(isinstance(ans, dict) and set(ans) == {"text", "bytes", "duration_ms"},
+        check(isinstance(ans, dict) and set(ans) == {"text", "language", "bytes", "duration_ms"},
               "nothing else of Deepgram's answer is passed on")
+        check(isinstance(ans, dict) and ans.get("language") is None, "no language in the answer: null")
         req = Deepgram.seen[-1] if Deepgram.seen else {}
         path = urllib.parse.urlparse(req.get("path", ""))
         q = urllib.parse.parse_qs(path.query)
         check(path.path == "/v1/listen", "it asks /v1/listen")
+        check(q.get("model") == ["nova-3"] and q.get("language") == ["multi"], "of nova-3 multi")
         check(q.get("encoding") == ["linear16"] and q.get("sample_rate") == ["16000"]
               and q.get("channels") == ["1"], "with the PCM's shape in the query")
         check(req.get("auth") == "Token " + KEY, "and the key in Authorization")
         check(req.get("body") == pcm, "the PCM is sent untouched")
+
+        Deepgram.reply = (200, answer("Am plecat în zori", ["ro", "en"], "ro"))
+        st, ans = s.post(pcm)
+        check(st == 200 and ans.get("language") == "ro" and ans.get("text") == "Am plecat în zori",
+              "the language heard: languages' first, the diacritics whole")
+        Deepgram.reply = (200, answer("Am plecat", None, "ro"))
+        check(s.post(pcm)[1].get("language") == "ro", "with no languages, the words'")
+        Deepgram.reply = (200, answer("Hello", []))
+        check(s.post(pcm)[1].get("language") is None, "with an empty list and no words': null")
 
         Deepgram.reply = (200, answer(""))
         st, ans = s.post(pcm)

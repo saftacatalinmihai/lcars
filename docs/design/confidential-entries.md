@@ -280,7 +280,7 @@ its sealed fields empty and `classification` set.
 | a backup reader with the db file | ciphertext, a salt, a wrapped key | plaintext (said in the UI) | `classified.py`'s byte scan |
 | the page: the mirror (IndexedDB), the outbox, drafts, localStorage | ciphertext only; plaintext only in memory while unlocked; the editor's draft of a Secret entry is encrypted before it is stored, or not stored | as Unclassified | QuickJS suite, `test/offline.py` |
 | the page's search, palette, reader | locally over the decrypted titles and text while unlocked; nothing while locked | as Unclassified | QuickJS suite |
-| `ui_patch`, `deck_patch` (agent-written code in the page) | not applied in a page that is unlocked; unlocking in a page that has applied one asks for a reload without them (`?nopatch`) | n/a | `test/architect.py`, QuickJS suite |
+| `ui_patch`, `deck_patch` (agent-written code in the page) | not applied in a page that is unlocked; unlocking in a page that has applied one asks for a reload without them (`?nopatch`). A CSS-only `ui_patch` is not code and can make no request (no `url()` but `data:`, no `@import`): it applies unlocked and does not block the unlock; a code `ui_patch` runs only on the captain's Apply (architect.md, phase 2's console half) | n/a | `test/architect.py`, QuickJS suite |
 
 ## 5. The UX
 

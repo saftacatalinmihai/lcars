@@ -146,8 +146,13 @@ SAMPLE = """async () => {
   const ts = []; await new Promise(ok => { const end = performance.now() + 500; const f = t => { ts.push(t); if (t < end) requestAnimationFrame(f); else ok(); }; requestAnimationFrame(f); });
   const dt = ts.slice(1).map((t, i) => t - ts[i]).sort((a, b) => a - b);
   let objs = 0; d.scene.traverse(() => objs++);
+  // the bone textures of the people still aboard: three makes one the first
+  // frame a skeleton is drawn, so a deck 8 person first seen late in the
+  // walk adds one that is no leak (one dropped and kept would be)
+  const sks = new Set();
+  for (const c of d.crew) if (c.body) c.body.traverse(o => { if (o.isSkinnedMesh && o.skeleton.boneTexture) sks.add(o.skeleton); });
   const cv = r.domElement;
-  return { deck: d.deck(), geometries: r.info.memory.geometries, textures: r.info.memory.textures, programs: (r.info.programs || []).length,
+  return { deck: d.deck(), geometries: r.info.memory.geometries, textures: r.info.memory.textures, bones: sks.size, programs: (r.info.programs || []).length,
            calls: r.info.render.calls, tris: r.info.render.triangles, objects: objs,
            built: d.genRooms.filter(x => x.g).length, models: d.modelsIn(),
            gpu_tex_mb: mb(g.tex), gpu_buf_mb: mb(g.buf), gpu_rb_mb: mb(g.rb), gpu_mb: mb(g.tex + g.buf + g.rb), ntex: g.ntex, nbuf: g.nbuf, nrb: g.nrb,
@@ -155,24 +160,107 @@ SAMPLE = """async () => {
            canvas: [cv.width, cv.height], pr: r.getPixelRatio(), frame_ms: dt.length ? Math.round(dt[dt.length >> 1] * 10) / 10 : null };
 }"""
 
-# --trace: every texture made after the boot, with where it was made (a
-# setter on Texture.prototype's uuid, which three's constructor assigns),
-# until it is disposed. Held strongly on purpose: three keeps no reference
-# of its own to a texture it uploaded (a WeakMap), so one never disposed
-# can be collected in JS while its GL copy stays - the leak this looks for.
-# That makes the heap meaningless with it on; the counts are not affected.
-TRACE = """() => {
-  const T = window.__deck.THREE, all = window.__texTrace = new Set();
-  Object.defineProperty(T.Texture.prototype, "uuid", { configurable: true,
-    get() { return this.__uuid; },
-    set(v) {
-      this.__uuid = v;
-      if (this.__made) return;
-      this.__made = (new Error().stack || "").split("\\n").slice(2, 10).map(l => l.trim().replace(/^at /, "").replace(/https?:[/][/][^/]+[/]/, "")).join(" < ");
-      all.add(this);
-      this.addEventListener("dispose", () => all.delete(this));
-    } });
+# --trace: every texture made, with where it was made (a setter on
+# Texture.prototype's uuid, which three's constructor assigns), until it is
+# disposed. Held strongly on purpose: three keeps no reference of its own to
+# a texture it uploaded (a WeakMap), so one never disposed can be collected
+# in JS while its GL copy stays - the leak this looks for. That makes the
+# heap meaningless with it on; the counts are not affected.
+# It is set from the first texture on: three is served through a
+# stand-in module that sets the setter above on the real one's Texture and
+# re-exports it, so the boot's textures (the procedural sets, the canvases,
+# the atlases, the shadow maps, the environment) are named too
+THREE_SHIM = """import * as T from "./three-0.186.1-r2.min.js?real";
+export * from "./three-0.186.1-r2.min.js?real";
+const all = window.__texTrace = new Set();
+Object.defineProperty(T.Texture.prototype, "uuid", { configurable: true,
+  get() { return this.__uuid; },
+  set(v) {
+    this.__uuid = v;
+    if (this.__made) return;
+    this.__made = (new Error().stack || "").split("\\n").slice(2, 14).map(l => l.trim().replace(/^at /, "").replace(/https?:[/][/][^/]+[/]/, "")).join(" < ");
+    all.add(this);
+    this.addEventListener("dispose", () => all.delete(this));
+  } });
+"""
+# every traced texture alive and uploaded with the bytes WebGL holds for
+# it (window.__glmem, by its GL texture), and the GL bytes no texture of
+# three's accounts for
+BY_SOURCE = """() => {
+  const r = window.__deck.renderer, out = [], seen = new Set();
+  const bytes = e => { let s = 0; for (const k in e) if (k !== "mip") s += e[k]; return e.mip ? s * 4 / 3 : s; };
+  for (const t of window.__texTrace) {
+    const p = r.properties.get(t), gl = p.__webglTexture;
+    if (!gl) continue;
+    const e = window.__glmem.tex.get(gl);
+    if (!e || seen.has(gl)) continue;
+    seen.add(gl);
+    const im = t.image || {}, src = t.source && t.source.data;
+    out.push({ made: t.__made, name: t.name || "", type: t.constructor.name, w: im.width || (src && src.width) || 0, h: im.height || (src && src.height) || 0,
+               mips: t.mipmaps ? t.mipmaps.length : 0, gen: !!t.generateMipmaps, bytes: bytes(e) });
+  }
+  let other = 0, n = 0;
+  for (const [gl, e] of window.__glmem.tex) if (!seen.has(gl)) { other += bytes(e); n++; }
+  out.push({ made: "", name: "(GL textures three does not name)", type: "", w: n, h: 0, bytes: other });
+  return out;
 }"""
+
+# the source of a texture, from its name or where it was made: the first
+# deck.html function on its stack that says what it is
+SOURCES = [("atlas:", "room atlases (glb, KTX2/webp)"), ("map:", "bridge maps (KTX2/webp)"),
+           ("ktx2loader", "KTX2 (unnamed)"), ("env:", "environment (PMREM)"), ("frame (deck.html", "render targets (made in a frame: shadow maps)"),
+           ("EffectComposer", "post-processing targets"), ("GTAO", "post-processing targets"), ("UnrealBloom", "post-processing targets"),
+           ("RenderTarget", "render targets (other)"), ("texSet", "procedural texSets"), ("normalTex", "procedural texSets"),
+           ("loadCrew", "crew"), ("computeBoneTexture", "crew bones"), ("canvasTex", "canvases (canvasTex)"), ("CanvasTexture", "canvases (other)"),
+           ("DataTexture", "data textures"), ("does not name", "GL, unnamed")]
+
+
+# the deck's own functions on a texture's stack, nearest first ("" for none)
+def deck_frames(made):
+    out = []
+    for f in made.split(" < "):
+        if "deck.html" in f:
+            out.append(f.split(" (")[0] if " (" in f else "line " + f.rsplit(":", 2)[-2])
+    return out
+
+
+def source_of(t):
+    k = (t["name"] or "") + " " + t["made"]
+    for pat, label in SOURCES:
+        if pat in k:
+            return label
+    fr = deck_frames(t["made"])
+    return "other: " + (" < ".join(fr[:2]) if fr else t["made"].split(" < ")[0][:60] or t["type"])
+
+
+def by_source(rows):
+    agg = {}
+    for t in rows:
+        a = agg.setdefault(source_of(t), {"n": 0, "mb": 0.0, "names": {}})
+        a["n"] += 1 if t["type"] else t["w"]
+        a["mb"] += t["bytes"] / 1048576
+        nm = t["name"].split(":")[1].rsplit("_", 1)[0] if ":" in t["name"] else ""
+        if nm:
+            a["names"][nm] = a["names"].get(nm, 0) + t["bytes"] / 1048576
+    return agg
+
+
+def print_sources(where, agg):
+    tot = sum(a["mb"] for a in agg.values())
+    print(f"textures by source at {where}: {tot:.1f} MB", flush=True)
+    for k in sorted(agg, key=lambda k: -agg[k]["mb"]):
+        a = agg[k]
+        names = ", ".join(f"{n} {m:.1f}" for n, m in sorted(a["names"].items(), key=lambda x: -x[1])[:12])
+        print(f"  {a['mb']:7.1f} MB {a['n']:4d}  {k}" + (f"  [{names}]" if names else ""), flush=True)
+
+
+def print_top(rows, n=30):
+    print(f"the {n} largest:", flush=True)
+    for t in sorted(rows, key=lambda t: -t["bytes"])[:n]:
+        print(f"  {t['bytes'] / 1048576:6.2f} MB {t['w']}x{t['h']} {t['type']}{' mips' if t.get('gen') or t.get('mips', 0) > 1 else ''} "
+              f"{t['name'] or ' < '.join(deck_frames(t['made'])[:3]) or t['made'][:120]}", flush=True)
+
+
 # the traced textures still alive, uploaded (three's properties hold a GL
 # texture for them), by where they were made
 TRACE_COUNT = """() => {
@@ -184,7 +272,7 @@ TRACE_COUNT = """() => {
   }
   return by;
 }"""
-traced = []
+traced, srcs = [], []
 
 # the walkable point of a room nearest its middle, for a generated room or one of deck 8's
 SPOTS = """deck => {
@@ -227,24 +315,31 @@ def live3d(cdp):
     return n
 
 
-def stop(pg, where, loop, cdp=None):
+def stop(pg, where, loop, cdp=None, enter_ms=None):
     pg.wait_for_timeout(300)
     try:
         pg.wait_for_function("!window.__deck.modelsReady || window.__deck.modelsReady()", timeout=MODELS_WAIT)
     except Exception:
         pass
     s = pg.evaluate(SAMPLE)
-    s.update(t=round(time.time() - t0, 1), at=where, loop=loop, objects3d=live3d(cdp) if cdp else None)
+    s.update(t=round(time.time() - t0, 1), at=where, loop=loop, objects3d=live3d(cdp) if cdp else None, enter_ms=enter_ms)
     samples.append(s)
     print(f"  {s['t']:6.1f}s L{loop} d{s['deck']:<2} {where[:26]:26s} geo {s['geometries']:5d} tex {s['textures']:4d} prog {s['programs']:3d} "
           f"gpu {s['gpu_mb']:7.1f}MB (tex {s['gpu_tex_mb']:6.1f} buf {s['gpu_buf_mb']:6.1f} rb {s['gpu_rb_mb']:5.1f}) heap {s['heap_mb']}MB "
-          f"built {s['built']} models {s['models']}" + (f" live3d {s['objects3d']}" if cdp else "") + f" {s['frame_ms']}ms", flush=True)
+          f"built {s['built']} models {s['models']}" + (f" live3d {s['objects3d']}" if cdp else "") + f" {s['frame_ms']}ms" + (f" entered in {enter_ms}ms" if enter_ms is not None else ""), flush=True)
 
 
+# a room's entry: from the step into it (built in tickRooms) until its
+# models are placed, their atlases in (software GL: relative only)
 def walk(pg, spots, loop, every=1):
     for x, z, name in spots[::every]:
+        t = time.time()
         pg.evaluate("([x, z]) => { const d = window.__deck; d.setView(x, z, 0, -0.05); d.tickRooms(true); d.tickLights(0, true); }", [x, z])
-        stop(pg, name, loop)
+        try:
+            pg.wait_for_function("!window.__deck.modelsReady || window.__deck.modelsReady()", timeout=MODELS_WAIT, polling=50)
+        except Exception:
+            pass
+        stop(pg, name, loop, enter_ms=round((time.time() - t) * 1000))
 
 
 with sync_playwright() as p:
@@ -257,6 +352,8 @@ with sync_playwright() as p:
     # in an AttributeError, not a stop)
     ctx = b.new_context(viewport={"width": W, "height": H}, device_scale_factor=args.scale, has_touch=True, is_mobile=True)
     ctx.add_init_script(WEBGL_COUNT)
+    if args.trace:
+        ctx.route("**/vendor/three-0.186.1-r2.min.js", lambda rt: rt.fulfill(status=200, content_type="text/javascript", body=THREE_SHIM))
     ctx.add_init_script(f"""localStorage.setItem("lcars.deck.gfx", {json.dumps(json.dumps(args.gfx))});
                            localStorage.setItem("lcars.deck.view", JSON.stringify("first"));""")
     pg = ctx.new_page()
@@ -275,7 +372,9 @@ with sync_playwright() as p:
     pg.evaluate("() => window.gc && window.gc()")
     stop(pg, "boot", 0, cdp)
     if args.trace:
-        pg.evaluate(TRACE)
+        rows = pg.evaluate(BY_SOURCE)
+        srcs.append(("boot", by_source(rows)))
+        print_sources("boot", srcs[-1][1])
     decks = [int(n) for n in args.decks.split(",") if n.strip()]
     spots8 = pg.evaluate(SPOTS, 8)
     for loop in range(1, args.loops + 1):
@@ -292,6 +391,10 @@ with sync_playwright() as p:
         stop(pg, "end of loop (concourse)", loop, cdp)
         if args.trace:
             traced.append(pg.evaluate(TRACE_COUNT))
+            rows = pg.evaluate(BY_SOURCE)
+            srcs.append((f"loop {loop} end", by_source(rows)))
+            print_sources(f"loop {loop} end", srcs[-1][1])
+            print_top(rows)
     # the context lost and given back, as a phone's GPU process does: the
     # deck says so, and draws again (calls > 0) once it is back
     lose = pg.evaluate("""async () => {
@@ -309,19 +412,22 @@ srv.shutdown()
 
 ends = [s for s in samples if s["at"].startswith("end of loop")]
 peak = {k: max(s[k] for s in samples) for k in ("geometries", "textures", "gpu_mb", "heap_mb", "programs")}
-out = {"lose": lose, "gfx": args.gfx, "size": args.size, "scale": args.scale, "samples": samples, "ends": ends, "peak": peak, "errors": errs}
+out = {"sources": srcs, "lose": lose, "gfx": args.gfx, "size": args.size, "scale": args.scale, "samples": samples, "ends": ends, "peak": peak, "errors": errs}
 if args.json:
     pathlib.Path(args.json).write_text(json.dumps(out, indent=1))
 print(f"boot: geo {samples[0]['geometries']} tex {samples[0]['textures']} gpu {samples[0]['gpu_mb']}MB heap {samples[0]['heap_mb']}MB; "
       f"peak: geo {peak['geometries']} tex {peak['textures']} gpu {peak['gpu_mb']}MB heap {peak['heap_mb']}MB")
 for e in ends:
-    print(f"loop {e['loop']} end: geo {e['geometries']} tex {e['textures']} gpu {e['gpu_mb']}MB heap {e['heap_mb']}MB live3d {e['objects3d']}")
+    print(f"loop {e['loop']} end: geo {e['geometries']} tex {e['textures']} (crew bones {e.get('bones')}) gpu {e['gpu_mb']}MB heap {e['heap_mb']}MB live3d {e['objects3d']}")
+ent = sorted(s["enter_ms"] for s in samples if s.get("enter_ms") is not None)
+if ent:
+    print(f"room entries: {len(ent)}, median {ent[len(ent) // 2]}ms, p90 {ent[int(len(ent) * 0.9)]}ms, max {ent[-1]}ms")
 for e in errs:
     print("page error:", e, file=sys.stderr)
 # what the traced textures held at each loop's end, by where they were
 # made; a place whose count rose from one end to the next is the leak
 for i, by in enumerate(traced):
-    print(f"traced at loop {i + 1} end: {sum(by.values())} textures made since the boot")
+    print(f"traced at loop {i + 1} end: {sum(by.values())} textures alive")
     prev = traced[i - 1] if i else {}
     for k in sorted(by, key=lambda k: -by[k]):
         if i == 0 or by[k] != prev.get(k, 0):
@@ -340,7 +446,10 @@ if args.check:
     for e in ends[1:]:
         for k in ("textures", "geometries", "gpu_mb", "objects3d"):
             lim = BOUND[k]
-            if e[k] - first[k] > lim:
+            # textures less the living crew's bone textures (SAMPLE's bones)
+            if k == "textures" and e[k] - e["bones"] - (first[k] - first["bones"]) > lim:
+                bad.append(f"loop {e['loop']} ends with textures {e[k]} ({e['bones']} the crew's bones), the first loop {first[k]} ({first['bones']})")
+            elif k != "textures" and e[k] - first[k] > lim:
                 bad.append(f"loop {e['loop']} ends with {k} {e[k]}, the first loop {first[k]} (+{round(e[k] - first[k], 1)} > {lim})")
     # a creep too slow for the bounds above: up at every loop's end
     if len(ends) >= 3:

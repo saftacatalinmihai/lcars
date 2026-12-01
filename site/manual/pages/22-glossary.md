@@ -4,6 +4,7 @@
 |---|---|
 | Entry | One thing written down in the journal, on a day, with a kind. |
 | Kind | The entry's type, named in your own words. A new journal starts with `personal_log`. |
+| Tag | A word after the entry's kind, past a comma (`workout, running`). An entry has any number; the filters' **Tags** group shows them. |
 | Role | The job a kind does for a feature: the log, the task, the trip, and so on. Set in Config → Kinds. |
 | Day | The day an entry was written. The list is grouped by it. |
 | The console | The web app this manual covers. |
@@ -17,6 +18,7 @@
 | A crew note | A line in your entry that starts with `@` and a crew member's name, and their answer beside it. |
 | Open questions | What Number One and the crew ask of you, answered in the console. |
 | A report | A page the crew or Number One published for you to read, kept as an entry. |
+| A variable | A name in an entry's text, written `{=name}`, that the reader shows as its value. A global is defined by a `global.name::` line, or a line in the Vars entry. |
 | A task | A line that starts with `TODO` (or `DOING`, `NOW`, `LATER`, `WAITING`). |
 | A view | A saved search, filters and sort, kept in this browser. |
 | The stack | Entries pinned beside the open one, at a desk. |

@@ -121,7 +121,7 @@ def serve_and_cli(one, cli, tmp):
     claude.chmod(0o755)
     (tmp / "home").mkdir()
     stub_out = tmp / "claude.json"
-    chat_env = config.base_env(LCARS_CHAT="1", LCARS_CLAUDE_BIN=str(claude), LCARS_CHAT_DIR=str(tmp / "home"),
+    chat_env = config.base_env(LCARS_CHAT="1", LCARS_TITLER="0", LCARS_CLAUDE_BIN=str(claude), LCARS_CHAT_DIR=str(tmp / "home"),
                                STUB_OUT=str(stub_out))
     s = config.Run(one, cwd, ["--data", str(d)], chat_env, port, tmp / "serve.log")
     try:

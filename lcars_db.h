@@ -220,6 +220,9 @@ static void InitDB(sqlite3 *db) {
   // encrypted in the browser. Every row there is reads as Unclassified.
   EnsureEntryColumn(db, "classification", "classification INTEGER DEFAULT 0");
   EnsureEntryColumn(db, "sealed", "sealed TEXT DEFAULT ''");
+  // Tags (lcars_tags.h): one comma-joined list, '' for none. Added, never
+  // rewritten: every row there is reads as having no tags.
+  EnsureEntryColumn(db, "tags", "tags TEXT DEFAULT ''");
 
   // A new journal holds nothing: no seed row (docs/design/kinds.md, 4).
   // The page draws an empty journal's own empty states, and the first

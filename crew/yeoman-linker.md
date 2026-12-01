@@ -201,6 +201,11 @@ substantial enough to name. The applier enforces the boundary: a title for an
 entry the user titled themselves, or retitled since the scan, is dropped and
 logged, never written.
 
+An entry a yeoman proposal already titles is not flagged, even in the
+placeholder: most get one within seconds of being written (the titler,
+docs/design/titler.md), and it waits by the entry's title for the captain to
+apply or dismiss. Leave it; a dismissed one is the captain's no, not an opening.
+
 Any kind can be titled, including the frozen ones — a placeholder-titled
 `<kind:sleep>`, `<kind:drive>` or import row appears in the scan too, marked
 `editable: false`, with no candidates. For those the title is the only write

@@ -97,6 +97,7 @@ the VPS until step 3's switch.
 | UI | — | `LCARS_UI_DIR` | disk `./lcars-ui` if the build has no embedded UI (every build the VPS makes); the embedded copy in a release build | unchanged: the VPS build is not the embedded one |
 | CLI dir for the chat | — | `LCARS_CLI_DIR` | `$HOME/lcars/lcars-cli`; one-binary: a `lcars-cli` symlink to the running binary in `$DATA/bin/`, made at start | unchanged |
 | Chat sessions dir | — | `LCARS_CHAT_DIR` | `$HOME` | unchanged |
+| The yeoman's title on write | — | `LCARS_TITLER` | on where claude is found; `0` is off | unchanged |
 | Media cache | — | `LCARS_MEDIA_CACHE` | `~/.cache/lcars-media` | unchanged |
 | engineer.py | — | `LCARS_ENGINEER_SCRIPT` | `$CWD/scripts/engineer.py`; python3 hard-coded as `/usr/bin/python3` → take it from PATH | unchanged |
 

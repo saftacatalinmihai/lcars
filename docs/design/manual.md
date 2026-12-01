@@ -56,7 +56,7 @@ the console, the deck, Number One) are its glossary's.
    edited entry with it; a spoken order is no tap, so a refused tab becomes a
    toast whose Open is). `test/uigzip.py` holds the serving.
 3. **The report**, `build.py --inline OUT`: one file, the pictures as
-   `data:` URIs, under 400 KB, for the media store, where the HTML report
+   `data:` URIs, under 512 KB (400 until 2026-11-08), for the media store, where the HTML report
    sandbox allows no other file. Never committed: built when published.
 
 None carries a script. The landing's adds the landing's Antonio face and a
@@ -98,7 +98,7 @@ check), so every deploy runs it. It fails when:
 - (d) a `**label**{ui}` is not text in `index.html` (its entities read;
   `N`, a number or `…` split the label, each part found);
 
-and when the report's inline build is over 400 KB, or a `[t](#id)` has no
+and when the report's inline build is over 512 KB, or a `[t](#id)` has no
 heading. CLAUDE.md's rule: a change to the web UI that the manual describes
 updates its page and rebuilds it.
 

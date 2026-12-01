@@ -97,7 +97,7 @@ class Server:
         claude.write_text(CLAUDE)
         claude.chmod(0o755)
         (tmp / "home").mkdir()
-        env = dict(os.environ, LCARS_EMBED="0", LCARS_CHAT="1", LCARS_CLAUDE_BIN=str(claude),
+        env = dict(os.environ, LCARS_EMBED="0", LCARS_CHAT="1", LCARS_TITLER="0", LCARS_CLAUDE_BIN=str(claude),
                    LCARS_CHAT_DIR=str(tmp / "home"), STUB_OUT=str(self.stub_out), STUB_MODE=str(self.mode_file),
                    LCARS_MEDIA_ROOT=str(tmp / "nas"), LCARS_MEDIA_CACHE=str(tmp / "cache"),
                    LCARS_AUTH_USER=MAIN[0], LCARS_AUTH_PASS=MAIN[1],

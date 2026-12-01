@@ -656,3 +656,28 @@ phone's screen in Ten Forward and the lounge. So its cost is per pixel:
 - The detail is spent on the saucer top and the shell (k 6 and k 7),
   which the windows see. The nacelles and the engineering hull, seen only
   far off, are left as they are.
+
+## 7. No outlines on the overlays
+
+The console's rule (ui-rules.md, "No outlines on rounded elements"; the
+captain's of 12 Nov 2026, "Remove those curved lines bordering buttons or
+other elements") holds for the deck's HTML over the scene: no border,
+outline, ring or glow on a rounded chip, slot, tile, field or button.
+
+- **The hand's slots** are filled blocks; the one in hand is filled in the
+  orange, its words in ink (no orange ring and glow).
+- **The voice chip and the receptionist's chip** are dark fills over the
+  scene; their state is their words' colour (the voice's amber dot, the
+  receptionist's blue, dim while waiting, red on a failure).
+- **A media tile** is its picture; held, its label is lit orange. The
+  sheets' fields (the PADD's filters, the transporter's name) are a fill.
+- **Here** in the lift and the helm is a fill of the button, not an
+  outline. The stick and the walk-to mark are translucent discs.
+- **Kept: the elbows.** A sheet's and the start card's thick left bar
+  (28px, 12 on a phone) curving into the sheet's rounded top corner is the
+  LCARS frame, not a line round the sheet: it stays, its colour the
+  sheet's (purple, the lift's orange, the transporter's blue, the helm's
+  purple, the holodeck's gold, the talk sheet's sky).
+
+Check: `lcars-ui/test/rules.py` [outlines] reads deck.html's style the
+same way as the console's, the elbows named in its `DECK_OK`.

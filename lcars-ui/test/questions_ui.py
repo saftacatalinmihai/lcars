@@ -18,7 +18,12 @@ phone's size against a scratch server with Number One's login:
      #id the journal does not hold is drawn gone, says so, and goes nowhere;
   6. Later snoozes one (0.299.0): its choices, the card gone and the Chats
      button's count down at once, kept across a reload in the Later row,
-     opened there to answer, Now bringing it back.
+     opened there to answer, Now bringing it back;
+  7. the hold (docs/design/questions.md): Send's card counts down with Undo,
+     nothing told in the count; at zero POST /engineer/answered once, the
+     card "In Number One's inbox" while they are mid-turn and asked again
+     until "Delivered"; Undo inside it tells no one; a reload resumes the
+     count; a refused post says the sweep carries it, with Retry.
 
     python3 test/questions_ui.py               # builds the server first (~30s)
     python3 test/questions_ui.py --shots DIR   # and keeps the snooze's phone screenshots
@@ -32,12 +37,33 @@ import pathlib
 import re
 import shutil
 import sys
+import time
 
 import killclean  # its scratch and servers go when the run is killed
 import features as F
 
 UI = F.UI
 NO1 = ("no1-test", "n" * 20)
+KEY = "questionsKEY1234567890"
+# engineer.py's `answered`, stood in for: each call logged, its answer as the
+# test's flag file says
+STAND_IN = r"""
+import json, sys
+a = sys.argv[1:]
+if a[:1] != ["answered"]:
+    print(json.dumps({"ok": True, "engineers": []}))
+    sys.exit(0)
+flag = open(%(flag)r).read().strip()
+if flag == "fail":
+    print(json.dumps({"error": "the journal is down"}))
+    sys.exit(1)
+seen = open(%(said)r, "a+")
+seen.seek(0)
+if a[1] not in seen.read().split():   # asked again, it tells nothing twice
+    seen.write(a[1] + "\n")
+seen.close()
+print(json.dumps({"ok": True, "state": flag, "status": "working"}))
+"""
 check, fails, checks = F.check, F.fails, F.checks
 DRAFT = "Ship it, after the phone check."
 
@@ -100,6 +126,9 @@ def run(b, srv, qa, qb):
 
         p.tap(ca + " [data-oqdone]")
         p.wait_for_function(f"!document.querySelector('{ca}')", timeout=5000)
+        pend = f'#oqrows [data-oqpend="{qa}"]'
+        p.wait_for_selector(pend + " [data-oqundo]", timeout=3000)
+        check(DRAFT in p.inner_text(pend + " .oqpans"), "the hold's card shows the answer")
         r = row(srv, qa)
         c = r.get("content", "")
         check(re.match(r"Answer \(captain, \d{4}-\d\d-\d\d \d\d:\d\d\): " + re.escape(DRAFT) + "\n\n", c) is not None,
@@ -107,10 +136,9 @@ def run(b, srv, qa, qb):
         check(c.endswith("My recommendation: ship.\n" + "more\n" * 8), "the context kept under it")
         check(r.get("done_bool") == 1, "and done")
         check(p.evaluate("oqCount()") == 1, "the count drops")
-        p.wait_for_selector("#toast.on .tact", timeout=3000)
-        check(p.text_content("#toast .tact").strip() == "Undo", "a toast with Undo")
-        p.click("#toast .tact")
+        p.tap(pend + " [data-oqundo]")
         p.wait_for_selector(ca, timeout=5000)
+        check(p.query_selector(pend) is None, "Undo: the hold's card goes")
         r = row(srv, qa)
         check(r.get("done_bool") == 0 and r.get("content") == "Sato built them.\nMy recommendation: ship.\n" + "more\n" * 8,
               "Undo: open again, the content as it was")
@@ -164,6 +192,97 @@ def snooze(b, srv, qd, shots):
         check(w <= 390, f"no wider than the phone ({w})")
         p.tap(f'#oqrows [data-oqwake="{qd}"]')
         check(p.query_selector(cd) is not None and p.evaluate("oqCount()") == n0, "Now: back in the list, counted")
+        check(errs == [], f"no page errors ({errs[:2]})")
+    finally:
+        ctx.close()
+
+
+def hold(b, srv, qs, said, flag, shots):
+    ctx = b.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, device_scale_factor=2)
+    cfg = {"base": f"http://127.0.0.1:{srv.port}", "user": F.USER, "pass": F.PASS}
+    ctx.add_init_script(f"localStorage.setItem('lcars.cfg', {json.dumps(json.dumps(cfg))});"
+                        f"localStorage.setItem('lcars.deck.engkey', {json.dumps(json.dumps(KEY))});")
+    p = ctx.new_page()
+    errs = []
+    p.on("pageerror", lambda e: errs.append(str(e)))
+    calls = lambda: said.read_text().split() if said.exists() else []
+    shot = lambda name: shots and p.screenshot(path=str(pathlib.Path(shots) / f"{name}.png"))
+    q1, q2, q3 = qs
+    pend = lambda q: f'#oqrows [data-oqpend="{q}"]'
+
+    def send(q):
+        c = f'#oqrows [data-oqid="{q}"]'
+        p.wait_for_selector(c + " .oqa", timeout=5000)
+        p.fill(c + " .oqa", "Yes, go.")
+        p.tap(c + " [data-oqdone]")
+        p.wait_for_selector(pend(q) + " .oqsec", timeout=5000)
+        top = p.evaluate(f"document.querySelector('{pend(q)}').getBoundingClientRect().top - $('#oqrows').getBoundingClientRect().top")
+        check(0 <= top < 200, f"the count in sight, however low the card answered was ({top})")
+    try:
+        p.goto(cfg["base"] + "/ui/")
+        p.wait_for_function(f"typeof oqCount === 'function' && st.byId.has({q3})", timeout=20000)
+        p.evaluate("openQuestions()")
+
+        # Undo inside the hold: nobody told, then or after
+        send(q1)
+        n = int(p.text_content(pend(q1) + " .oqsec"))
+        check(8 <= n <= 10, f"the count starts at ten ({n})")
+        check(row(srv, q1).get("done_bool") == 1, "written at once: the answer is safe in the hold")
+        shot("1-hold")
+        p.wait_for_timeout(1600)
+        check(int(p.text_content(pend(q1) + " .oqsec")) < n, "the seconds count down")
+        w = p.evaluate(f"document.querySelector('{pend(q1)} .oqbar i').getBoundingClientRect().width")
+        full = p.evaluate(f"document.querySelector('{pend(q1)} .oqbar').getBoundingClientRect().width")
+        check(0 < w < full, f"the bar drains ({w} of {full})")
+        p.tap(pend(q1) + " [data-oqundo]")
+        p.wait_for_selector(f'#oqrows [data-oqid="{q1}"]', timeout=5000)
+        check(row(srv, q1).get("done_bool") == 0, "Undo: open again")
+        # a card left mid-Undo (another tab, a reload) is settled by the row, never told
+        p.evaluate(f"oqPendPut({q1}, {{ s: 'undoing', t: Date.now(), u: Date.now() - 6000, title: 'x', block: '' }}); oqPendArm()")
+        p.wait_for_function(f"!oqPends()[{q1}]", timeout=5000)
+        check(calls() == [], f"mid-Undo: nobody told ({calls()})")
+
+        # a reload in the hold resumes it; mid-turn the inbox, then delivered
+        flag.write_text("inbox")
+        send(q2)
+        p.wait_for_timeout(2000)
+        p.reload()
+        p.wait_for_function("typeof oqCount === 'function' && st.all.length > 0", timeout=20000)
+        p.evaluate("openQuestions()")
+        p.wait_for_selector(pend(q2) + " .oqsec", timeout=5000)
+        check(p.query_selector(pend(q2) + " [data-oqundo]") is not None, "a reload: still counting, Undo still there")
+        check(calls() == [], f"nothing told in the hold ({calls()})")
+        p.wait_for_selector(pend(q2) + " .oqst.wait", timeout=14000)
+        check(calls() == [str(q2)], f"at zero: POST /engineer/answered, once ({calls()})")
+        check("mid-turn" in p.inner_text(pend(q2)), "mid-turn: the card says it waits for the turn's end")
+        check(p.query_selector(pend(q2) + " [data-oqundo]") is None, "and Undo is gone")
+        shot("2-inbox")
+        flag.write_text("typed")
+        p.wait_for_selector(pend(q2) + " .oqst.ok", timeout=9000)
+        check("Delivered to Number One" in p.inner_text(pend(q2)), "then Delivered to Number One")
+        shot("3-delivered")
+
+        # the server refuses: the sweep's, with Retry
+        flag.write_text("fail")
+        send(q3)
+        p.wait_for_selector(pend(q3) + " [data-oqretry]", timeout=14000)
+        check("next sweep" in p.inner_text(pend(q3)), "a failed post: the sweep carries it")
+        shot("4-sweep")
+        flag.write_text("typed")
+        p.tap(pend(q3) + " [data-oqretry]")
+        p.wait_for_selector(pend(q3) + " .oqst.ok", timeout=5000)
+        check(True, "Retry: delivered")
+
+        # Send now: the hold cut short, told once, delivered long before ten seconds
+        send(q1)
+        check(p.query_selector(pend(q1) + " [data-oqnow]") is not None, "the hold has Send now beside Undo")
+        t0 = time.time()
+        p.tap(pend(q1) + " [data-oqnow]")
+        p.wait_for_selector(pend(q1) + " .oqst.ok", timeout=5000)
+        check(time.time() - t0 < 5, f"Send now: delivered at once ({time.time() - t0:.1f}s)")
+        check(calls().count(str(q1)) == 1, f"and told once ({calls()})")
+        w = p.evaluate("document.documentElement.scrollWidth")
+        check(w <= 390, f"no wider than the phone ({w})")
         check(errs == [], f"no page errors ({errs[:2]})")
     finally:
         ctx.close()
@@ -242,7 +361,11 @@ def main():
     d = tmp / "srv"
     (d / "home").mkdir(parents=True)
     (d / "bin").mkdir()
+    said, flag, script = tmp / "said", tmp / "flag", tmp / "engineer-stand-in.py"
+    flag.write_text("typed")
+    script.write_text(STAND_IN % {"flag": str(flag), "said": str(said)})
     env = {"HOME": str(d / "home"), "PATH": str(d / "bin"), "LCARS_EMBED": "0", "LCARS_CHAT": "0",
+           "LCARS_ENGINEER": "1", "LCARS_ENGINEER_KEY": KEY, "LCARS_ENGINEER_SCRIPT": str(script), "LCARS_PYTHON": sys.executable,
            "LCARS_MEDIA_ROOT": str(d / "nowhere"), "LCARS_CLAUDE_BIN": str(d / "no-claude"),
            "LCARS_UI_DIR": str(UI), "LCARS_NO1_USER": NO1[0], "LCARS_NO1_PASS": NO1[1]}
     srv = F.Server(binary, d, env)
@@ -267,6 +390,15 @@ def main():
                                  "content": "Ten Forward's sign reads Lounge.\nQ1: Rename it Ten Forward?\nOptions: A) yes, now B) after the refit\n"
                                             "Recommendation: A\nQ2: Light the windows at night?"})
             snooze(b, srv, qd, shots)
+            qs = [post(srv, NO1, {"kind": "task_no1", "title": f"Hold question {i}?", "created_at_utc": f"2026-10-20 0{i}:00:00",
+                                  "content": "ctx"}) for i in (1, 2, 3)]
+            hold(b, srv, qs, said, flag, shots)
+            import http.client
+            for bad in ('{"id": "1;rm"}', '{"id": "-1"}', '{}'):
+                c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+                c.request("POST", "/engineer/answered", bad, {"Authorization": F.auth(F.USER, F.PASS), "X-LCARS-Engineer-Key": KEY})
+                check(c.getresponse().status == 400, f"the route refuses {bad}")
+                c.close()
             b.close()
     finally:
         srv.stop()

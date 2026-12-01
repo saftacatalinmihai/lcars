@@ -25,6 +25,9 @@ var FEATURES = null;
 // (id, body) giving {code, data}. PUBLISH_CARD: POST /publish/card's card,
 // null a 404.
 var PUBLISH = null, PUBLISH_CARD = null;
+// POST /titler/<id> (lcars_titler.h): a test's function (id) -> {code, data};
+// null is a server older than the route
+var TITLER = null;
 // /entries/<id>/caldav: a task's kept iCalendar lines, keyed by id. CDAV_NEXT
 // is a one-shot status for the next PUT (412: Reminders wrote meanwhile).
 var CDAV = {}, CDAV_SEQ = 0, CDAV_NEXT = 0;
@@ -42,6 +45,30 @@ function kindsAnswer() {
              set: !!(m && m.kind), name: (m && m.name) || "",
              rows: kinds.reduce(function (n, k) { return n + (live[k] || 0); }, 0) };
   }) };
+}
+/* The kind field rule (lcars_tags.h, docs/design/tags.md 2): a kind with a
+   comma is its first token and tags; `tags` (an array or a comma string)
+   after them; the list replaces the row's when either said anything, and a
+   kind alone drops a tag equal to it. `r` is the row written into. */
+function tagWrite(r, body) {
+  var norm = function (t) { return String(t).trim().replace(/\s+/g, "_"); };
+  var said = false, list = [];
+  if (typeof body.kind === "string" && body.kind.indexOf(",") >= 0) {
+    var toks = body.kind.split(",");
+    body.kind = norm(toks[0]);
+    list = toks.slice(1);
+    said = true;
+  }
+  if (body.tags !== undefined) {
+    var bt = body.tags;
+    list = list.concat(Array.isArray(bt) ? bt : typeof bt === "string" && bt ? bt.split(",") : []);
+    said = true;
+  }
+  delete body.tags;
+  var kind = body.kind !== undefined ? body.kind : r.kind;
+  var seen = {}; seen[kind || ""] = 1;
+  var src = said ? list : (r.tags || []);
+  r.tags = src.map(norm).filter(function (t) { return t && !seen[t] && (seen[t] = 1); });
 }
 function cdavTaskish(k) { return k === "task" || /^task_./.test(k || ""); }
 function dbFind(id) { for (var i = 0; i < DB.length; i++) if (DB[i].id === +id) return DB[i]; return null; }
@@ -141,6 +168,10 @@ function route(method, path, qs, body) {
     return PUBLISH ? PUBLISH(+pbm[1], typeof body === "string" ? JSON.parse(body) : body)
       : { code: 404, data: { error: "No route for POST " + path } };
   }
+  var tlm = /^\/titler\/(\d+)$/.exec(path);
+  if (tlm && method === "POST") {
+    return TITLER ? TITLER(+tlm[1]) : { code: 404, data: { error: "No route for POST " + path } };
+  }
   if (path === "/publish/card" && method === "POST") {
     var cb = typeof body === "string" ? JSON.parse(body) : body;
     if (!cb || typeof cb.url !== "string") return { code: 400, data: { error: "Body must be JSON: {\"url\": ...}" } };
@@ -163,6 +194,8 @@ function route(method, path, qs, body) {
   if (m && method === "PUT") {
     var r2 = dbFind(m[1]);
     if (!r2) return { code: 404, data: { error: "no such entry" } };
+    body = JSON.parse(JSON.stringify(body));
+    tagWrite(r2, body);
     for (var k in body) if (k !== "id" && k !== "last_modified_at_utc") r2[k] = body[k];
     if (body.last_modified_at_utc !== undefined) DBLOG.push("!! PUT carried last_modified_at_utc");
     r2.last_modified_at_utc = "2099-01-01 00:00:00";
@@ -178,6 +211,8 @@ function route(method, path, qs, body) {
       if (rp2.deleted) return { code: 409, data: { error: "deleted" } };
       if (String(body.if_modified) !== String(rp2.last_modified_at_utc)) return { code: 412, data: { error: "the entry changed since it was read" } };
     }
+    body = JSON.parse(JSON.stringify(body));
+    tagWrite(rp2, body);
     for (var kp in body) if (kp !== "id" && kp !== "last_modified_at_utc" && kp !== "if_modified") rp2[kp] = body[kp];
     rp2.last_modified_at_utc = "2099-01-01 00:00:0" + (TEST.patchSeq = ((TEST.patchSeq || 0) + 1) % 10);
     clen(rp2);
@@ -194,7 +229,9 @@ function route(method, path, qs, body) {
     for (var j = 0; j < DB.length; j++) if (DB[j].id > max) max = DB[j].id;
     var row = { id: max + 1, kind: "", title: "", content: "", value_int: 0, value_float: 0,
                 done_bool: 0, deleted: 0, created_at_utc: "", last_modified_at_utc: "",
-                start_date: "", end_date: "" };
+                start_date: "", end_date: "", tags: [] };
+    body = JSON.parse(JSON.stringify(body));
+    tagWrite(row, body);
     for (var k2 in body) row[k2] = body[k2];
     if (!row.last_modified_at_utc) row.last_modified_at_utc = row.created_at_utc;
     // lcars_http.h's HandlePostEntry does this, and a fake that did not was

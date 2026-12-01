@@ -8,7 +8,7 @@ To change many entries together, tap **Select**{ui} above the list (or press **x
 2. Tap the rows you want. **All**{ui} picks every row the list shows; once all are picked it reads **None**{ui}, which unpicks them (or say "computer, pick none"). At a desk, Shift-click picks everything from the last pick to here, and Ctrl-click (⌘-click) picks a row without leaving the list.
 3. **Done**{ui}, beside the count, leaves select mode.
 
-The actions are **Kind**{ui}, **Schedule**{ui}, **Join**{ui} and **Delete**{ui}. On a phone they sit at the bottom of the screen, where **New** was, with **Delete**{ui} set apart in red. At a desk they are one row in the bar, **Delete**{ui} apart before **Done**{ui}.
+The actions are **Kind**{ui}, **Tags**{ui}, **Schedule**{ui}, **Join**{ui}, **Recipe**{ui} (see [Recipes](#chat)) and **Delete**{ui}. On a phone they sit at the bottom of the screen, where **New** was, with **Delete**{ui} set apart in red; **Recipe**{ui} stays at the top, beside **All**{ui}. At a desk they are one row in the bar, **Delete**{ui} apart before **Done**{ui}.
 
 Up to 200 entries can be changed or deleted at once. Narrow the list first with a search or a filter.
 
@@ -21,6 +21,10 @@ If a change fails on some entries, the line says so, and the picks become just t
 ### Change their kind
 
 Tap **Kind**{ui} and choose a kind. Every picked entry gets it. **Undo**{ui}, in the message, puts each one's old kind back.
+
+### Tag them
+
+Tap **Tags**{ui}. The list shows the tags the picked entries already carry first, with how many carry each ("2 of 3"), then the rest of the journal's tags. Tap a tag to add it to every picked entry; each keeps the tags it had. A tag every picked entry already has is ticked, and a tap takes it off them all. Type a name nobody has used and take the last row, **new tag**{ui}, to start a new one. **Undo**{ui}, in the message, puts each entry's own tags back. Say "computer, tag them" to add one, or "computer, untag them" to see only their tags and take one off.
 
 ### Schedule them
 

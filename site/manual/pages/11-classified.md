@@ -8,7 +8,7 @@ Only you, on a device where you have unlocked it. Everyone else sees an entry ma
 
 ![A locked Secret entry at a desk: the title reads Classified, the kind and the time show, and a box says the entry is Secret, its title and text encrypted, with an Unlock button.](img/classified.webp "A Secret entry while the page is locked.")
 
-What stays visible: the kind, when it was written, its schedule and whether it is done. What is sealed: the title, the text and any value it holds, such as a weight.
+What stays visible: the kind, when it was written, its schedule and whether it is done. What is sealed: the title, the text and any value it holds, such as an amount.
 
 Limits:
 
@@ -54,7 +54,7 @@ With the recovery code:
 
 ### Change the password
 
-In **Config → Classified**, tap **Change the password…**{ui}: the password now, then the new one twice. No entry is rewritten: the entries keep their key, and only the password that opens it changes.
+In **Config → Classified**, tap **Change the password…**{ui}: the password now, then the new one twice. "Computer, change the classified password" opens the same dialog; the passwords are typed, never said. No entry is rewritten: the entries keep their key, and only the password that opens it changes.
 
 ### Declassify an entry
 

@@ -155,7 +155,14 @@ with sync_playwright() as p:
     check(kept == TEXT, "the save is kept in this browser's storage")
 
     # ---- views that work on the fixture ----
-    for name, js in [("tasks", "openTasks()"), ("the month", "openMonth()"), ("the star chart", "openStars()"),
+    page.evaluate("showAs('tasks')")
+    page.wait_for_timeout(600)
+    check(page.evaluate("st.lay === 'tasks' && !!document.querySelector('#tkrows .tkrow') && "
+                        "!document.querySelector('#ov').classList.contains('on')"), "tasks is drawn in the pane")
+    check(page.evaluate("location.hash").startswith("#tasks"), "at the demo's own url for it (#tasks, the open entry in its query)")
+    page.evaluate("showAs('list')")
+    page.wait_for_timeout(300)
+    for name, js in [("the month", "openMonth()"), ("the star chart", "openStars()"),
                      ("the link graph", "openGraph()"), ("the media view", "openMediaView()"),
                      ("the readings", "openExplore('weight')"), ("the chats", "openChat()")]:
         try:
@@ -231,7 +238,7 @@ with sync_playwright() as p:
 
     d = page.evaluate(HIT)
     check(d["hit"] and d["paneTop"] >= d["barBottom"] - 0.5, f"desktop: the reader sits under the strip, Reset on top ({d})")
-    page.evaluate("openTasks()")
+    page.evaluate("openStats()")
     page.wait_for_timeout(400)
     mark_clear("desktop, a view open")
     page.evaluate("closeOv()")
@@ -240,7 +247,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(400)
     check(page.evaluate("document.body.dataset.pane") == "edit", "phone: the entry is open in the reader")
     mark_clear("phone, an entry open")
-    page.evaluate("openTasks()")
+    page.evaluate("openStats()")
     page.wait_for_timeout(400)
     mark_clear("phone, a view open")
     page.evaluate("closeOv()")

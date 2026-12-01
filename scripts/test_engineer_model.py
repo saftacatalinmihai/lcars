@@ -479,6 +479,16 @@ class Route(unittest.TestCase):
     def test_get_is_a_405(self):
         self.assertEqual(self.req("GET", "/engineer/ada/model")[0], 405)
 
+    def test_an_effort_reaches_the_script_as_argv(self):
+        """POST /engineer/<name>/effort: the allowlist's own string as argv."""
+        for e in ("none", "low", "medium", "high", "xhigh", "max"):
+            st, j = self.req("POST", "/engineer/number-one/effort", {"effort": e})
+            self.assertEqual((st, j), (200, {"argv": ["effort", "number-one", e]}))
+        for body in ({"effort": "ultra"}, {"effort": ""}, {"effort": "-high"}, {"effort": "--help"},
+                     {"effort": "high; rm"}, {"effort": "HIGH"}, {}, {"effort": "x" * 40}):
+            self.assertEqual(self.req("POST", "/engineer/ada/effort", body)[0], 400, body)
+        self.assertEqual(self.req("GET", "/engineer/ada/effort")[0], 405)
+
     def test_a_job_cancel_reaches_the_script_as_argv(self):
         """POST /engineer/<name>/job-cancel (the Queue view's Cancel)."""
         st, j = self.req("POST", "/engineer/ada/job-cancel", {"id": "ada-20261021-140200"})
@@ -492,7 +502,11 @@ class Route(unittest.TestCase):
         st, j = self.req("GET", "/engineer/ada?off=-1&past=0a1b-c2d3")
         self.assertEqual((st, j), (200, {"argv": ["poll", "ada", "-1", "-1", "0a1b-c2d3", "-"]}))
         self.assertEqual(self.req("GET", "/engineer/ada?off=5")[1], {"argv": ["poll", "ada", "5", "-1", "-", "-"]})
-        for bad in ("x;rm", "..%2Fetc", "ABC"):
+        # Number One's in Hermes: `local-<64 hex>` (70 characters) and a gateway's, whole
+        for sid in ("local-" + "cfce39d4" * 8, "20261103_telegram_1", "a" * 128):
+            self.assertEqual(self.req("GET", "/engineer/number-one?off=-1&past=" + sid)[1],
+                             {"argv": ["poll", "number-one", "-1", "-1", sid, "-"]}, sid)
+        for bad in ("x;rm", "..%2Fetc", "a/b", "a%20b", "-x", "--help", "a" * 129):
             self.assertEqual(self.req("GET", "/engineer/ada?past=" + bad)[0], 400, bad)
 
     def test_number_one_s_threads_reach_the_script(self):
@@ -529,6 +543,9 @@ class Route(unittest.TestCase):
         st, j = self.req("POST", "/engineer/queue/remove", {"name": "ada", "expect": "bob,ada"})
         self.assertEqual((st, j), (200, {"argv": ["queue-remove", "ada", "bob,ada"]}))
         self.assertEqual(self.req("POST", "/engineer/queue/restore", {}), (200, {"argv": ["queue-restore", ""]}))
+        self.assertEqual(self.req("POST", "/engineer/queue/pair", {"name": "ada"}), (200, {"argv": ["queue-pair", "ada"]}))
+        self.assertEqual(self.req("POST", "/engineer/queue/unpair", {"name": "ada"}), (200, {"argv": ["queue-unpair", "ada"]}))
+        self.assertEqual(self.req("POST", "/engineer/queue/pair", {})[0], 400)
         self.assertEqual(self.req("POST", "/engineer/queue/restore", {"name": "ada"})[1],
                          {"argv": ["queue-restore", "ada"]})
         for path, body in (("move", {"name": "ada"}), ("move", {"name": "a;b", "to": "up"}),

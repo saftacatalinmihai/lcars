@@ -4,7 +4,8 @@
 Drives scratch builds of the real server over an empty database, with
 LCARS_UI_DIR on a scratch copy of a few lcars-ui files, and checks:
 
-  1. deck.html, index.html (and a page url), a glb and a small css come back
+  1. deck.html, index.html (and a page url; every view the router opens,
+     cold, at its bare url and with its segments: the console, never a 404), a glb and a small css come back
      gzipped when gzip is offered: Content-Encoding, Vary, the file's
      Content-Type, the bytes the file's own once inflated; deck.html's wire
      bytes under half; the big ones cached (a Content-Length), the small
@@ -30,7 +31,8 @@ LCARS_UI_DIR on a scratch copy of a few lcars-ui files, and checks:
   9. the user manual (lcars-ui/manual/, site/manual/build.py's app copy),
      from disk and from the embedded copy: /ui/manual/ its index.html with
      the manual's title, a picture beside it, and /manual, /manual/ and
-     /ui/manual (a query or not) a 301 to /ui/manual/.
+     /ui/manual (a query or not) a 301 to /ui/manual/; the pages' old
+     names (/ui/ask, /ui/engineers/x, /ui/crew/x) a 301 to /ui/chats.
 
     python3 test/uigzip.py            # builds two servers first (~40s)
     LCARS_TEST_BIN=/path/to/lcars python3 test/uigzip.py   # 8 builds its own
@@ -52,11 +54,12 @@ import killclean  # its scratch goes when the run is killed
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from caldav import build  # noqa: E402
 from metrics import Server  # noqa: E402
+from routes import routes  # noqa: E402
 
 UI = pathlib.Path(__file__).resolve().parent.parent
 REPO = UI.parent
 FILES = ["deck.html", "index.html", "icon-192.png", "deck/bridge.glb",
-         "deck/bridge_base.webp", "vendor/leaflet-1.9.4.css",
+         "deck/bridge_base.webp", "vendor/leaflet-1.9.4.css", "crew/clips.glb",
          "manual/index.html", "manual/img/" + min(p.name for p in (UI / "manual" / "img").glob("*.webp"))]
 MANUAL_TITLE = b"<title>The console: a user manual</title>"
 
@@ -135,6 +138,16 @@ def basics(port, ui):
     gz_ok(port, ui, "index.html", framing="length", ctype="text/html")
     gz_ok(port, ui, "index.html", path="/ui/tasks", framing="length", ctype="text/html")
     gz_ok(port, ui, "index.html", path="/ui/", framing="length", ctype="text/html")
+
+    # every view the router opens, cold: the console, at its bare url and with
+    # as many segments as LCARS_ROUTE_ARGS lets follow (routes.py holds the lists)
+    print("\nevery console view, cold")
+    want = (ui / "index.html").read_bytes()
+    for view, n in routes():
+        for path in ["/ui/" + view] + (["/ui/" + view + "/x" * n] if n else []):
+            st, h, body = get(port, path)
+            check(st == 200 and body == want and h.get("content-type", "").startswith("text/html"),
+                  f"GET {path} cold: the console ({st}, {len(body)} bytes)")
     gz_ok(port, ui, "deck/bridge.glb", ctype="model/gltf-binary")
     gz_ok(port, ui, "vendor/leaflet-1.9.4.css", framing="chunked", ctype="text/css")
 
@@ -202,6 +215,16 @@ def manual(port, ui):
               f"{path}: 301 to /ui/manual/ ({st}, {h.get('location')})")
     st, h, _ = get(port, "/manualx")
     check(st != 301, f"/manualx is no redirect ({st})")
+    # the pages' old names (retired 2026-11-19): a bookmark lands on the
+    # chats' list, never a 404; a file under lcars-ui/crew/ is still the file
+    for path in ("/ui/ask", "/ui/engineers", "/ui/engineers/obrien-x", "/ui/crew", "/ui/crew/ops", "/ui/ask?x=1"):
+        st, h, body = get(port, path)
+        check(st == 301 and h.get("location") == "/ui/chats" and body == b"",
+              f"{path}: 301 to /ui/chats ({st}, {h.get('location')})")
+    st, h, body = get(port, "/ui/crew/clips.glb")
+    check(st == 200 and body == (ui / "crew" / "clips.glb").read_bytes(), f"/ui/crew/clips.glb: still the deck's file ({st})")
+    st, h, _ = get(port, "/ui/asks")
+    check(st == 404, f"/ui/asks is no old page ({st})")
 
 
 def saves(port, ui, rounds=3):

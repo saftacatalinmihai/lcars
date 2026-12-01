@@ -279,7 +279,11 @@ static int ThemePut(int client_fd, Arena *arena, sqlite3 *db, const char *query,
     }
   } else {
     char q[THEME_NAME_MAX * 3 + 1];
-    if (query && query_get(query, "name", q, sizeof(q)) && q[0] != '\0') {
+    bool named = query && query_get(query, "name", q, sizeof(q));
+    if (g_conn_query_cut) { // a cut name would save the theme as another
+      return QueryCutRefuse(client_fd);
+    }
+    if (named && q[0] != '\0') {
       char *n = (char *)arena_alloc(arena, strlen(q) + 1);
       memcpy(n, q, strlen(q) + 1);
       name = n;

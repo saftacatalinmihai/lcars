@@ -1,0 +1,58 @@
+{
+ "_doc": "Made up, from a scratch Hermes and a stand-in model (no owner data): the asks the poll carries for scripts/testdata/hermes/resume-*.json (scripts/hermes_gateway.py's ask_of), and the screens a blocked Hermes TUI shows for them (the fallback card's fixtures).",
+ "asks": {
+  "clarify": {
+   "kind": "clarify",
+   "id": "srq-0a1b2c3d4e5f",
+   "questions": [
+    {
+     "qid": "q0",
+     "text": "Which branch takes the fix?",
+     "choices": [
+      "main",
+      "a new branch"
+     ],
+     "rec": true,
+     "multi": false,
+     "done": false
+    },
+    {
+     "qid": "q1",
+     "text": "Which checks should run?",
+     "choices": [
+      "make check",
+      "the behaviour suite",
+      "perf"
+     ],
+     "rec": true,
+     "multi": true,
+     "done": false
+    },
+    {
+     "qid": "q2",
+     "text": "What should the commit say?",
+     "choices": [],
+     "rec": false,
+     "multi": false,
+     "done": false
+    }
+   ]
+  },
+  "approval": {
+   "kind": "approval",
+   "id": "5f4e3d2c1b0a49388776655443322110",
+   "gen": 1,
+   "command": "make check",
+   "why": "a made-up rule",
+   "choices": [
+    "once",
+    "session",
+    "deny"
+   ]
+  }
+ },
+ "screens": {
+  "approval": " └─ ▾ Tool calls (1)\n   └─ ● Clarify(\"Which branch takes the fix?\") (61.7s)\n └─ ▾ Tool calls (1)\n   └─ ● ⠀ Terminal(\"make check\") (12s)\n ╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗\n ║ ⚠ approval required · a made-up rule                                                                            ║\n ║  make check                                                                                                     ║\n ║ ▸ 1. Allow once                                                                                                    ║\n ║   2. Allow this session                                                                                            ║\n ║   3. Always allow                                                                                                  ║\n ║   4. Deny                                                                                                          ║\n ║ ↑/↓ select · Enter confirm · 1-4 quick pick · Esc/Ctrl+C deny                                                      ║\n ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝\n ─ ಠ_ಠ reflecting…    · 1m 15s │ stub │ 10/256k │ [░░░░░░░░░░] 0% │ 1m 39s │ ◷ 0.5s │ ↑ 11 t/s          ─  scratch-ask",
+  "clarify": " ❯ please ask me\n └─ ▾ Tool calls (1)\n   └─ ● ⢔ Clarify(\"Which branch takes the fix?\") (19s)\n ask 3 questions\n ▸ Which branch takes the fix?\n   ▸ 1. main (Recommended)\n     2. a new branch\n     3. Other (type your answer)\n · Which checks should run?\n · What should the commit say?\n 0/3 answered · ↑/↓ select · Enter lock answer · Tab/Shift+Tab switch question · Esc/Ctrl+C cancel\n ─ (°ロ°) pondering…     · 20s │ stub │ 45s │ voice off │ 1 session                                     ─  scratch-ask"
+ }
+}

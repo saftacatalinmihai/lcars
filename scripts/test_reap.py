@@ -516,6 +516,124 @@ class Salvage(Scratch):
         E.reap_scratch()
         self.assertTrue(os.path.isfile(os.path.join(d, "scratchpad", "shots", "a.png")))
 
+    # the early rule: the size is a test's, the rules the real ones
+    def big(self, d, kb=64):
+        """Put `kb` of what can be made again in scratch `d`, as old as it."""
+        t = E.newest_mtime(d)
+        f = os.path.join(d, "scratchpad", "venv.so")
+        with open(f, "wb") as o:
+            o.write(b"x" * kb * 1024)
+        os.utime(f, (t, t))
+        os.utime(os.path.dirname(f), (t, t))
+        return f
+
+    def early(self, age=3 * 3600, name="geordi-c1", sid=IDS[0]):
+        d = self.pad(self.project(os.path.join("lcars-eng", name)), sid, age=age)
+        self.big(d)
+        return d
+
+    def test_a_big_idle_session_goes_early(self):
+        d = self.early()
+        self.engineer("geordi-c1", IDS[0])
+        why = {}
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 0.03):
+            gone, freed = E.reap_scratch(why=why)
+        key = f"{os.path.basename(os.path.dirname(d))}/{IDS[0]}"
+        self.assertEqual(gone, [key])
+        self.assertIn("big, so early", why[key])
+        self.assertGreaterEqual(freed, 64 * 1024)
+        self.assertFalse(os.path.exists(os.path.join(d, "scratchpad", "venv.so")))
+        self.assertTrue(os.path.exists(os.path.join(d, "scratchpad", E.SCRATCH_NOTE)))
+
+    def test_a_big_ended_session_goes_early(self):
+        d = self.early()
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 0.03):
+            self.assertEqual(len(E.reap_scratch()[0]), 1)
+        self.assertFalse(os.path.exists(d))
+
+    def test_a_small_idle_session_waits_its_day(self):
+        d = self.early()
+        self.engineer("geordi-c1", IDS[0])
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 1.0):
+            self.assertEqual(E.reap_scratch()[0], [])
+        self.assertTrue(os.path.exists(os.path.join(d, "scratchpad", "venv.so")))
+
+    def test_a_big_session_under_the_two_hours_is_kept(self):
+        d = self.early(age=3600)
+        self.engineer("geordi-c1", IDS[0])
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 0.03):
+            self.assertEqual(E.reap_scratch()[0], [])
+        self.assertTrue(os.path.exists(os.path.join(d, "scratchpad", "venv.so")))
+
+    def test_big_mb_lowers_the_size_for_one_call(self):
+        self.early()
+        self.engineer("geordi-c1", IDS[0])
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 1.0):
+            self.assertEqual(len(E.reap_scratch(dry=True, big_mb=0.03)[0]), 1)
+            self.assertEqual(E.reap_scratch(dry=True)[0], [])
+
+    def test_a_big_session_a_job_names_is_kept(self):
+        d = self.early()
+        self.engineer("geordi-c1", IDS[0])
+        self.jobs = [json.dumps({"cmd": f"python3 {d}/scratchpad/run.py"})]
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 0.03):
+            self.assertEqual(E.reap_scratch()[0], [])
+
+    def test_number_ones_big_session_is_kept(self):
+        d = self.early(name=E.NO1)
+        self.engineer(E.NO1, IDS[0])
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 0.03):
+            self.assertEqual(E.reap_scratch()[0], [])
+        self.assertTrue(os.path.exists(os.path.join(d, "scratchpad", "venv.so")))
+
+    def test_a_big_session_a_process_holds_is_kept(self):
+        d = self.early()
+        self.engineer("geordi-c1", IDS[0])
+        f = open(os.path.join(d, "scratchpad", "venv.so"))
+        self.addCleanup(f.close)
+        p = subprocess.Popen(["sleep", "300"], stdin=f, cwd=self.tmp)
+        self.procs.append(p)
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 0.03):
+            self.assertEqual(E.reap_scratch()[0], [])
+
+    def test_a_big_session_a_process_runs_from_is_kept(self):
+        """The binary is in the scratch, and its command line says `sleep`."""
+        d = self.early()
+        self.engineer("geordi-c1", IDS[0])
+        exe = os.path.join(d, "scratchpad", "server")
+        shutil.copy(shutil.which("sleep"), exe)
+        self.age(d, 3 * 3600)
+        p = subprocess.Popen(["sleep", "300"], executable=exe, cwd=self.tmp)
+        self.procs.append(p)
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 0.03):
+            self.assertEqual(E.reap_scratch()[0], [])
+
+    def test_a_big_session_a_process_has_mapped_is_kept(self):
+        """A library in the scratch: mapped, its file closed, named nowhere else."""
+        d = self.early()
+        self.engineer("geordi-c1", IDS[0])
+        # libc's mmap, not Python's: Python's keeps a dup of the descriptor,
+        # which the open-files check would see first
+        code = ("import ctypes,os,time\n"
+                "c=ctypes.CDLL(None); c.mmap.restype=ctypes.c_void_p\n"
+                "c.mmap.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_long]\n"
+                "fd=os.open(os.environ['LIB'],os.O_RDONLY); c.mmap(None,4096,1,2,fd,0); os.close(fd)\n"
+                "print('up',flush=True); time.sleep(300)\n")
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=self.tmp, stdout=subprocess.PIPE,
+                             env=dict(os.environ, LIB=os.path.join(d, "scratchpad", "venv.so")))
+        self.procs.append(p)
+        self.addCleanup(p.stdout.close)
+        p.stdout.readline()
+        with mock.patch.object(E, "SCRATCH_BIG_MB", 0.03):
+            self.assertEqual(E.reap_scratch()[0], [])
+
+    def age(self, d, secs):
+        t = time.time() - secs
+        for top, dirs, files in os.walk(d):
+            for n in dirs + files:
+                os.utime(os.path.join(top, n), (t, t))
+        os.utime(d, (t, t))
+
     def test_a_file_that_cannot_move_stays(self):
         w, d, _ = self.mixed("geordi-c1", IDS[0])
         with mock.patch.object(E.shutil, "move", side_effect=OSError("disk full")):

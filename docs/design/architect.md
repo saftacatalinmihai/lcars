@@ -767,6 +767,125 @@ context and the screenshot; the live apply; the entries; replay at load;
   applies no patch there).
 - Left: see TODO.md, "The architect, the rest".
 
+### Phase 2, as built: the console's half (Number One's order of 2026-10-30)
+
+- **The layer** (index.html, "the console's patches", after the architect's
+  block): kind `ui_patch`, content `{v, id: "ui-…", seq, scope: "page", on,
+  css, code, title, says, by, asked, api: 1, replaces}`. `uiPatchOp(x, op)`
+  (also `window.lcarsUiPatch`) applies, revises or switches one; `uiSync`
+  brings the page from what is applied to what is wanted as `patchSync`
+  does (undo back to the first difference, apply the rest by `seq`).
+  CSS: a `<style data-patch=id>` after the page's own. JS: `ui` (below), run
+  as a strict async function; `ui.replace(name, fn)` swaps a property of the
+  global object, which a classic script's `function` declarations are, so
+  every caller by name gets the new one (the test: `clockText`, which the
+  header's clock calls each second). Within 6.1's limits and no more: a
+  `const` is refused by name ("not a page function declared with
+  `function`"), a closure is unreachable, and a captured reference keeps
+  the old function until a reload.
+- **When**: from the mirror's rows at boot (before the first sync, so a kept
+  header colour is there with the list), at the end of every load
+  (`settleLoad`) and on a sync that brings a `ui_patch` row (`deltaSync`).
+  The behaviour suite runs over the live journal's rows, so the layer is off
+  there (`uip.off` while `TEST` is defined) except in its own checks;
+  perf.py's fake journal holds none.
+- **The thread**: the same `arch` thread. In the deck its context is the
+  deck's (and a `ui-patch` fence there changes the console in the frame);
+  the console alone (`openArchitect` no longer refuses) opens it in the
+  chats, and Send carries `uiSees()`: the page and its url, the open entry,
+  the device, the main tokens and their values, where things are
+  (`UI_MAP`), the console's patches and their state; no picture (6.2).
+  Fences: ```` ```css ui-patch ```` (first line `/* new: <title> */`) and
+  ```` ```js ui-patch ```` (`// new: <title>`), the first fence of either
+  kind in the answer. Applied as it closes, written once the answer ends
+  (`archKeep`, the kind by the fence), "Applied as <id>.", the Undo chip, the
+  error turn once and Retry: the deck's code paths, each choosing
+  `uiPatchOp` for a `ui` patch.
+- **Orders**: "architect {*}" ("computer, architect make the header blue":
+  the thread opened and the words sent), "console patches" (the list), and
+  palette rows for both. The list is the thread's sheet ("The console's
+  patches", in its ⋯): each patch with its state, a tap switching it off or
+  on at once (pending, then the entry PATCHed with `if_modified`). A patch
+  this device has not seen before says so in a toast at load, with Show.
+- **The guards** (section 8): the server's `X-LCARS-Client` rule already
+  covered `ui_patch`; `?nopatch` boots the console with none; the hang
+  sentinel (`lcars.ui.patching` in sessionStorage) skips the patch that
+  froze the last load; a patch that throws is undone to where it got and
+  never kept; no code patch runs while classified entries are unlocked, and
+  one that has run refuses the unlock (`clsPatched`: `uip.ran`). A CSS
+  patch is not code, and with no `url()` but `data:`, no `@import` and no
+  `image-set()` (refused) it can make no request, so it applies while
+  unlocked and does not block the unlock: the one way a stylesheet leaks
+  is an attribute selector fetching a url on a match (the Config form's
+  password is a `value` attribute), and that is the url refused.
+- **The login and the engineer key: what is enforced, plainly.** Nothing in
+  one JavaScript realm can take the page's own reach away from code it
+  runs, so a JS patch is not sandboxed. What stands: its text is refused
+  before it runs if it names storage, the network, navigation, frames, the
+  global object (`window`, `globalThis`, `self`, `parent`, `top`,
+  `defaultView`), `eval`/`Function`/`constructor`/`import`, or the page's
+  own holders and doors (`cfg`, `vcfg`, `engKey`, `api`, `lsGet`,
+  `chatPost`, `chatSend`, the chat's kind rows and its tables of hooks
+  (`CHAT_KINDS`, `CHAT_MORE`, `LOG_TAPS`), the chat's writers with the
+  engineer key (`UI_ENG_WRITES`: deploy, clear, dismiss, refresh, pin, an
+  answer to Number One, a message sent again; and, since chat-rebuild 5a, every
+  door that reaches a send without naming it: `engNo1`, `openChat`,
+  `crewChat`, `chatTalkTo`, the recipes' runners, the Rooms', the queue's,
+  Open questions' and the routines' writes, `apiNet`/`apiOb` under `api`,
+  and `VCMDS` with the runners of an order by its words), the patch layer,
+  the classified block); it runs
+  strict, so `this` is not the global object; and `ui.replace` refuses the
+  guards themselves (`UI_KEEP`). That stops a confused patch outright and
+  makes an injected one look like what it is. A writer who knows the list
+  could still build a name out of strings and reach past it; the line that
+  holds is who can write a `ui_patch` at all: the pages alone, never
+  `lcars-cli` (the agents' tool). The residue is the deck's (8.1): the
+  architect is a chat that reads the web, and an injected architect's
+  fence runs in the captain's page. Each new patch is listed and announced.
+- **The captain's two safeguards** (his approval of 2026-10-30, the same
+  series). (1) A code patch (```` ```js ui-patch ````) does not apply as the
+  answer streams: `archWatch` holds it (`state: "held"`, its code already
+  shown in the answer as a fenced block), its line says it runs only when
+  applied, and **Apply** (or "computer, apply the patch": `archApplyHeld`)
+  runs it: "applying…" in the tap's frame, then applied and kept (the
+  entry, "Applied as <id>.") or its error where it was, sent back to the
+  architect once. Once applied it replays at load as before. CSS patches
+  and the deck's still apply live. (2) The CSP block gains `img-src`:
+  `'self' blob: data:`, the configured server, and `CSP_IMG` beside
+  `CSP_CONNECT` (the map's bases: OpenStreetMap, OpenTopoMap, Mapy.com's
+  tiles and logo at api.mapy.com; Waymarked Trails' overlays; RainViewer's
+  tile cache; and, on the captain's approval (ask 19160), the three hosts
+  his entries link pictures from: images.unsplash.com, cdn.logseq.com
+  and his blog's media host, kept out of the public builds). The street photos and the chat's pictures are fetched and
+  shown as blobs, so they need no host. A picture an entry links from any
+  other host is refused, and `mdMediaBroken` shows it as its link (the
+  cost: an outside image in an entry no longer draws inline). test/check.py
+  holds every host the page names to `CSP_IMG` or its own `NO_IMG`, and a
+  host in an image's place (a tile url, an `<img src>`, a `url()`) to
+  `CSP_IMG`; test/imgcsp.py draws each in Chromium. So a JS patch past the
+  name list can no longer carry a secret out in an image's url, though it
+  could still in a link the captain clicks (navigation is not a fetch).
+  RainViewer names its tile host in its answer: a new one there is refused
+  until it is added. sw.js is unchanged.
+- **Tests**: the behaviour suite ("the console's patches"): the fences, the
+  guard's refusals and passes, a CSS patch on, off and on, a function
+  replaced and put back (a global made in the suite: QuickJS loads the
+  bundle as a module, where the page's functions are not the global
+  object's), the refusals of `ui.replace` (a const, a guard, a built-in), a
+  patch that throws leaving no trace, the unlock refused after code ran and
+  code refused while unlocked, the console-alone thread (context, the fence
+  applied mid-answer, the entry, Undo), the list's switch, the replay from
+  the journal. `test/architect.py --console` (in the full run after the
+  round trip): the console alone on a scratch server with claude stood in
+  for - the header blue live mid-answer, the entry, `clockText` swapped
+  and the clock showing it, a const and a storage read refused, both
+  replayed on a reload, the list's switch kept in the entry and across a
+  reload, a failing patch leaving the page as it was and its fix kept,
+  `?nopatch`, and crew/architect.md carrying `UI_API_DOC` line for line.
+  The code patch held for Apply in both (nothing run or written before the
+  tap, applying at once, then applied and kept; the failing one applied by
+  the tap, its error sent back once).
+
 ### Phase 3: baking and management
 
 - The list in the sheet and the console (switch, delete, restore, the

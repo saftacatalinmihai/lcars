@@ -1,0 +1,45 @@
+{
+ "session_id": "local-0f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a6978",
+ "running": true,
+ "revision": 7,
+ "execution_generation": 1,
+ "info": {
+  "model": "stub"
+ },
+ "prompts": [],
+ "open_requests": [
+  {
+   "id": "srq-0a1b2c3d4e5f",
+   "method": "clarify",
+   "params": {
+    "session_id": "local-0f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a6978",
+    "questions": [
+     {
+      "qid": "q0",
+      "question": "Which branch takes the fix?",
+      "choices": [
+       "main (Recommended)",
+       "a new branch"
+      ],
+      "multi_select": false
+     },
+     {
+      "qid": "q1",
+      "question": "Which checks should run?",
+      "choices": [
+       "make check (Recommended)",
+       "the behaviour suite",
+       "perf"
+      ],
+      "multi_select": true
+     },
+     {
+      "qid": "q2",
+      "question": "What should the commit say?",
+      "multi_select": false
+     }
+    ]
+   }
+  }
+ ]
+}

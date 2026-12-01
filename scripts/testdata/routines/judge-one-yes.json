@@ -1,0 +1,1 @@
+{"type": "result", "subtype": "success", "is_error": false, "duration_ms": 2412, "num_turns": 1, "result": "{\"i1\": {\"yes\": true, \"note\": \"Shows a half-blind dovetail cut by hand, see https://evil.example.net/x\"}}", "session_id": "00000000-0000-4000-8000-000000000000", "total_cost_usd": 0.0031, "usage": {"input_tokens": 1480, "output_tokens": 96}}

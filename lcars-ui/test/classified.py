@@ -17,7 +17,14 @@ The server, against a scratch build on an empty journal:
      (the byte scan), the vector and the CalDAV row deleted; a raise of
      an entry with files refused; a lowering, which needs the token;
   6. the embedder, with a stand-in service: a Secret entry's text never
-     sent, its vector never stored, the count leaving it out.
+     sent, its vector never stored, the count leaving it out;
+  7. the MCP server's login (docs/design/mcp-server.md 5): a Secret row is
+     in none of its answers - no list, filter, search, tag, kind count or
+     total, a 404 by id - and every write to one is a 404 with the row
+     untouched; a body naming classification or sealed is a 403; the
+     owner and Number One still see it as before. The same again for the
+     front door's tools: the owner's login with X-LCARS-Via: front-door
+     (docs/design/front-door.md 4).
 
 The page, in headless Chromium against the same server (skip with
 CHROMIUM=0): the password set in Config with its tick-box, a Secret entry
@@ -53,6 +60,7 @@ from api import build, free_port
 USER, PASS = "t", "t"
 CREW = ("crewuser", "crew-pass-0123456789")
 NO1 = ("no1user", "no1-pass-0123456789")
+MCP = ("mcpuser", "mcp-pass-0123456789")
 
 
 def basic(u, p):
@@ -60,6 +68,7 @@ def basic(u, p):
 
 
 MAIN, CREWAUTH, NO1AUTH = basic(USER, PASS), basic(*CREW), basic(*NO1)
+MCPAUTH = basic(*MCP)
 
 fails = []
 checks = [0]
@@ -81,6 +90,7 @@ class Server:
                    LCARS_AUTH_USER=USER, LCARS_AUTH_PASS=PASS,
                    LCARS_CREW_USER=CREW[0], LCARS_CREW_PASS=CREW[1],
                    LCARS_NO1_USER=NO1[0], LCARS_NO1_PASS=NO1[1],
+                   LCARS_MCP_USER=MCP[0], LCARS_MCP_PASS=MCP[1],
                    LCARS_MEDIA_ROOT=str(tmp / "media"))
         for k in ("LCARS_STEWARD_USER", "LCARS_STEWARD_PASS", "LCARS_TZ", "LCARS_TASK_KIND",
                   "LCARS_DB_PATH", "LCARS_DATA_DIR"):
@@ -337,6 +347,88 @@ def rows(s, token):
     return sid, pid
 
 
+# ---------------------------------------------------- 7. the MCP server's login
+def mcp_hidden(s, token, auth=MCPAUTH, via=None, who="the MCP server's login"):
+    """A Secret row is absent from everything the MCP login reads, and no
+    write it makes reaches one (the 404 of a missing row). `via`: the
+    front door's tools instead (front-door.md 4), the owner's login with
+    X-LCARS-Via: front-door, held to the same rule."""
+    print(f"{who}: no classified row at all")
+    viah = {"X-LCARS-Via": via} if via else {}
+
+    def rq(method, path, body=None, headers=None):
+        return s.req(method, path, body, auth=auth, headers=dict(viah, **(headers or {})))
+
+    tok = {"X-LCARS-Vault": token}
+    kind, tag = "hush_" + secrets.token_hex(3), "hushtag" + secrets.token_hex(3)
+    st, r = s.req("POST", "/entries", {"kind": kind, "classification": 2, "sealed": envelope("m"),
+                                       "tags": [tag], "start_date": "2026-11-03 15:00:00"}, headers=tok)
+    check(st == 200, f"a Secret row of a kind and a tag of its own ({st})")
+    sid = r["id"]
+    st, r = s.req("POST", "/entries", {"kind": "journal", "title": "open words", "content": "visible", "tags": ["seen"]})
+    pid = r["id"]
+    secret = lambda: s.req("GET", f"/entries/{sid}")[1]
+    was = secret()
+
+    for path in ("/entries?limit=1000", f"/entries?kind={kind}", f"/entries?tag={tag}", "/entries?date=2026-11-03",
+                 "/entries?q=", "/entries?deleted=all&limit=1000", "/entries?scheduled=1&limit=1000",
+                 f"/entries?min_id={sid}&max_id={sid}", "/entries?content=0&limit=1000"):
+        st, lst = rq("GET", path)
+        check(st == 200 and isinstance(lst, list) and all(r["id"] != sid for r in lst),
+              f"{path}: 200, the Secret row absent")
+    st, lst = rq("GET", "/entries?limit=1000")
+    check(any(r["id"] == pid for r in lst), "the plain row is listed")
+    check(all(r.get("classification", 0) == 0 for r in lst), "and no classified row of any kind")
+    st, _ = rq("GET", f"/entries/{sid}")
+    check(st == 404, f"by id: 404 ({st})")
+    st, _ = rq("GET", "/entries/999999")
+    check(st == 404, f"as a missing id is ({st})")
+    st, kinds = rq("GET", "/kinds")
+    check(st == 200 and all(k["kind"] != kind for k in kinds), "/kinds: its kind absent")
+    st, kinds = rq("GET", "/kinds?deleted=1")
+    check(st == 200 and all(k["kind"] != kind for k in kinds), "/kinds?deleted=1: absent too")
+    st, tags = rq("GET", "/tags")
+    check(st == 200 and all(t["tag"] != tag for t in tags) and any(t["tag"] == "seen" for t in tags),
+          "/tags: its tag absent, the plain one there")
+    st, mine = rq("GET", "/stats")
+    st2, owner = s.req("GET", "/stats")
+    classified_n = sum(1 for r in s.req("GET", "/dump")[1] if r.get("classification", 0) != 0 and not r.get("deleted"))
+    check(st == 200 and mine["count"] == owner["count"] - classified_n and classified_n >= 1,
+          f"/stats counts the unclassified only ({mine.get('count')} of {owner.get('count')}, {classified_n} classified)")
+    st, stk = rq("GET", f"/stats?kind={kind}")
+    check(st == 200 and stk["count"] == 0, "/stats of its kind: 0")
+
+    lm = was["last_modified_at_utc"]
+    for method, path, body in (("POST", f"/entries/{sid}/append", {"text": "x", "if_modified": lm}),
+                               ("POST", f"/entries/{sid}/title", {"title": "x", "if_modified": lm}),
+                               ("PATCH", f"/entries/{sid}", {"done_bool": 1, "if_modified": lm}),
+                               ("PATCH", f"/entries/{sid}", {"kind": "journal", "if_modified": lm}),
+                               ("DELETE", f"/entries/{sid}", {"if_modified": lm})):
+        st, _ = rq(method, path, body)
+        check(st == 404 and secret() == was, f"{method} {path[len('/entries'):]}: 404, the row untouched ({st})")
+    s.req("PUT", f"/entries/{sid}", {"deleted": 1})
+    gone = secret()
+    st, _ = rq("PATCH", f"/entries/{sid}", {"deleted": 0, "if_modified": gone["last_modified_at_utc"]})
+    check(st == 404 and secret() == gone, f"its restore: 404 ({st})")
+    s.req("PUT", f"/entries/{sid}", {"deleted": 0})
+
+    plain = s.req("GET", f"/entries/{pid}")[1]
+    for extra in ({"classification": 2, "sealed": envelope("n")}, {"classification": 0}, {"sealed": ""}):
+        st, _ = rq("POST", "/entries", dict({"kind": "journal"}, **extra), headers=tok)
+        check(st == 403, f"a create naming {sorted(extra)}: 403, the token or not ({st})")
+        st, _ = rq("PATCH", f"/entries/{pid}", dict(extra, if_modified=plain["last_modified_at_utc"]),
+                   headers=tok)
+        check(st == 403 and s.req("GET", f"/entries/{pid}")[1] == plain, f"a PATCH naming {sorted(extra)}: 403 ({st})")
+
+    # nothing taken from anyone else
+    st, r = s.req("GET", f"/entries/{sid}", auth=NO1AUTH)
+    check(st == 200 and r.get("classification") == 2 and "sealed" not in r, "Number One still gets the placeholder")
+    st, lst = s.req("GET", f"/entries?kind={kind}")
+    check([r["id"] for r in lst] == [sid], "the owner still lists it")
+    st, kinds = s.req("GET", "/kinds")
+    check(any(k["kind"] == kind for k in kinds), "and counts its kind")
+
+
 # --------------------------------------------------------------- 5. a raise
 MARK = "PLAINTEXT-MARKER-" + secrets.token_hex(6)
 
@@ -488,6 +580,8 @@ def main():
     try:
         token = vault(s)
         rows(s, token)
+        mcp_hidden(s, token)
+        mcp_hidden(s, token, auth=MAIN, via="front-door", who="the front door's tools (X-LCARS-Via)")
         raise_and_lower(s, token, binary, tmp)
         check(s.proc.poll() is None, "the server is still up")
     finally:

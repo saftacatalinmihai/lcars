@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""The Rooms page (docs/design/rooms.md, section 6; openRooms in index.html)
-in headless Chromium at an iPhone's 393x852, against a scratch server with
+"""The rooms in the chats (docs/design/rooms.md, section 6; chat-rebuild.md
+5.6, 6b: a section of the Chats list, a room a thread of its mount) in
+headless Chromium at an iPhone's 393x852, against a scratch server with
 the engineer routes on and engineer.py stood in for: the stand-in writes
 each say's crew_msg row and each room's crew_room row through the API, as
 the real one does with the seat's login, so the page reads what it sent
 back from the journal.
 
-  1. the door: the Chats list's Rooms row opens ./rooms; project rooms
-     first, then Number One's and each engineer's;
+  1. the door: the Chats list's Rooms section, a room's row opening
+     ./chats/room-<id>; project rooms first, then Number One's and each
+     engineer's (in the Crew rooms fold);
   2. a send: the bubble at once ("sending…"), then its row in the journal
      (captain → no1 #deck, the header the page's) and the bubble the row's;
   3. the To chip: an engineer picked, their say with the room; one not in
@@ -16,13 +18,13 @@ back from the journal.
      the bubble with its picture, the say's attachments, and the row's
      "Attached file:" line in the journal and its thumbnail in the log;
   4. a failure: "not sent" on the bubble, Retry, the words back in the box;
-  5. New room: the room at once, "opening…", then its row; Close (under
-     Closed, the row done) and Reopen;
+  5. New room (+'s Room…, the heading asked): the room at once,
+     "opening…", then its row; Close (⋯, under Closed, the row done) and
+     Reopen;
   6. Back: a room to the list, the list out; Escape the same; the page no
      wider than the phone;
-  7. at a desk's 1280x800 (rooms.md 20): the chats' two panes, the list
-     kept beside a room with its row marked, a row's tap swapping the
-     right pane, the room's ‹ a level up to the chats.
+  7. at a desk's 1280x800: the chats' two panes, the list kept beside a
+     room with its row marked, a row's tap swapping the right pane.
 
     python3 test/rooms_ui.py               # builds the server first (~30s)
     python3 test/rooms_ui.py --shots DIR   # and keeps the phone screenshots
@@ -45,6 +47,14 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 KEY = "roomsKEY1234567890abcd"
 check, fails, checks = F.check, F.fails, F.checks
 SAID, MEDIA = [""], [""]   # the stand-in's log of says with files, the media root
+# a room is a thread of the chats' mount (6b): its parts by class
+TH = "#dlg .chth"
+LOG, BOX, SEND, TO, MORE = TH + " .chlog", TH + " .chbox", TH + " .chsend", TH + " .chtochip", TH + " .chmore"
+BACK, STAT, ACT = TH + " .chhdr .chback", TH + " .chhdr .chstat", TH + ' .chsheet [data-act="%s"]'
+
+
+def ROW(rid, within=""):
+    return f'#chrows {within} [data-id="room-{rid}"]'.replace("  ", " ")
 
 
 def _png(w=400, h=300):
@@ -152,6 +162,7 @@ def seed(srv):
     import rooms as R
     api(srv, "POST", "/entries", {"kind": R.ROOM_KIND, "title": "Deck redesign", "content": "id:: deck\nby:: captain"})
     for frm, to, rm, text, done in (("captain", "no1", "deck", "How are the chairs?", 1),
+                                    ("obrien-x", "", "deck", "The legs are in `deck.c:12`, as in kim-x:app.js:3-4, not at 10:30.", 1),
                                     ("no1", "obrien-x", "deck", "[No.1] Fix the chairs, then report.", 1),
                                     ("obrien-x", "", "deck", "Report: done. The chairs are fixed.\n\n" +
                                      "\n".join(f"- step {i}" for i in range(1, 19)), 1),
@@ -185,49 +196,48 @@ def run(b, srv, shots):
         p.wait_for_function("typeof openRooms === 'function' && st.all.some(e => e.kind === 'crew_msg')", timeout=20000)
         # 1. the door
         p.evaluate("chatsUp(); chatsList(); engListFetch(true)")
-        p.wait_for_selector("#chrows [data-rooms]", timeout=5000)
-        p.tap("#chrows [data-rooms]")
-        p.wait_for_selector("#rmlist [data-rm]", timeout=5000)
-        check(url() == "/ui/rooms", f"the Chats list's Rooms row opens ./rooms ({url()})")
-        p.wait_for_function("document.querySelectorAll('#rmlist [data-rm]').length >= 4", timeout=5000)
-        order = p.evaluate("[...document.querySelectorAll('#rmlist [data-rm]')].map(b => b.dataset.rm)")
+        p.wait_for_selector("#chrows [data-rmsec]", timeout=5000)
+        p.wait_for_selector("#chrows [data-id^=room-]", state="attached", timeout=5000)
+        check(not p.query_selector("#chrows [data-rooms]") and url() == "/ui/chats", f"the Chats list: a Rooms section, no pill ({url()})")
+        p.wait_for_function("document.querySelectorAll('#chrows [data-id^=room-]').length >= 4", timeout=5000)
+        order = p.evaluate("[...document.querySelectorAll('#chrows [data-id^=room-]')].map(b => b.dataset.id.slice(5))")
         check(order[:4] == ["deck", "main", "obrien-x", "kim-x"], f"project rooms first, then Number One's, then each engineer's ({order})")
         check(wide() <= W, f"the list no wider than the phone ({wide()})")
         shot("1-list")
         # 2. a room, a send
-        p.tap("#rmlist [data-rm=deck]")
-        p.wait_for_selector("#rmlog .rmm", timeout=5000)
-        check(url() == "/ui/rooms/deck", f"a room: ./rooms/deck ({url()})")
-        check(p.text_content("#rmto") == "To No.1", "the box goes to Number One in a project room")
-        check(p.evaluate("[...document.querySelectorAll('#rmlog [data-rmfold]')].length") == 1, "the long report folded, with More")
+        p.tap("#chrows [data-id=room-deck]")
+        p.wait_for_selector(".chth .chlog .rmm", timeout=5000)
+        check(url() == "/ui/chats/room-deck", f"a room: ./chats/room-deck ({url()})")
+        check(p.text_content(".chth .chtochip") == "To No.1 ▾", "the box goes to Number One in a project room")
+        check(p.evaluate("[...document.querySelectorAll('.chth .chlog [data-rmfold]')].length") == 1, "the long report folded, with More")
         shot("2-room")
         n0 = len(msgs(srv))
-        p.fill("#rmbox", "Check the table too, please.")
-        p.tap("#rmsend")
-        check("sending" in (p.text_content("#rmlog .rmm:last-child") or ""), "the bubble at once, sending…")
+        p.fill(".chth .chbox", "Check the table too, please.")
+        p.tap(".chth .chsend")
+        check("sending" in (p.text_content(LOG + " .rmm:last-child") or ""), "the bubble at once, sending…")
         shot("3-sending")
-        p.wait_for_function("rm.pend.length === 0 && [...document.querySelectorAll('#rmlog .rmm.me')].some(m => m.textContent.includes('Check the table too'))",
+        p.wait_for_function("rm.pend.length === 0 && [...document.querySelectorAll('.chth .chlog .rmm.me')].some(m => m.textContent.includes('Check the table too'))",
                             timeout=10000)
         new = msgs(srv)[n0:]
         check(len(new) == 1 and new[0]["title"].startswith("captain → no1 #deck:") and
               new[0].get("content", "").startswith("room:: deck\nCheck the table too"),
               f"its row: captain → no1 #deck, the header the page's ({[(x['title'], x.get('content', '')[:40]) for x in new]})")
-        check(p.evaluate("[...document.querySelectorAll('#rmlog .rmm.me')].filter(m => m.textContent.includes('Check the table too')).length") == 1,
+        check(p.evaluate("[...document.querySelectorAll('.chth .chlog .rmm.me')].filter(m => m.textContent.includes('Check the table too')).length") == 1,
               "one bubble: the row's")
         shot("4-sent")
         # 2b. a file: the picker's chip at once, the bubble's picture, the row's line
         n0 = len(msgs(srv))
-        check(p.is_visible("#rmattach"), "the room's box has the chat's + for files")
-        p.set_input_files("#rmpick", files=[{"name": "deck shot.png", "mimeType": "image/png", "buffer": PNG}])
-        check(p.evaluate("!!document.querySelector('#rmfiles:not([hidden]) .chfchip.img img')"), "the chip at once, its thumbnail")
-        p.wait_for_function("(rm.att.get('deck') || []).every(f => f.state === 'done')", timeout=10000)
-        p.fill("#rmbox", "The chairs, as built.")
-        p.tap("#rmsend")
-        check(p.evaluate("!!document.querySelector('#rmlog .rmm:last-child .chimg img') && "
-                         "document.querySelector('#rmlog .rmm:last-child').textContent.includes('sending')"),
+        check(p.is_visible(".chth .chplus"), "the room's box has the chat's + for files")
+        p.set_input_files(".chth .chpick", files=[{"name": "deck shot.png", "mimeType": "image/png", "buffer": PNG}])
+        check(p.evaluate("!!document.querySelector('.chth .chfiles:not([hidden]) .chfchip.img img')"), "the chip at once, its thumbnail")
+        p.wait_for_function("rmThread('deck').att.every(f => f.state === 'done')", timeout=10000)
+        p.fill(".chth .chbox", "The chairs, as built.")
+        p.tap(".chth .chsend")
+        check(p.evaluate("!!document.querySelector('.chth .chlog .rmm:last-child .chimg img') && "
+                         "document.querySelector('.chth .chlog .rmm:last-child').textContent.includes('sending')"),
               "the bubble at once with its picture, sending…")
-        check(p.evaluate("document.querySelector('#rmfiles').hidden"), "the chips gone from above the box")
-        p.wait_for_function("rm.pend.length === 0 && [...document.querySelectorAll('#rmlog .rmm.me')].some(m => m.textContent.includes('The chairs, as built'))",
+        check(p.evaluate("document.querySelector('.chth .chfiles').hidden"), "the chips gone from above the box")
+        p.wait_for_function("rm.pend.length === 0 && [...document.querySelectorAll('.chth .chlog .rmm.me')].some(m => m.textContent.includes('The chairs, as built'))",
                             timeout=10000)
         said = [json.loads(l) for l in open(SAID[0]).read().splitlines()]
         att = said[-1].get("attachments") or []
@@ -236,7 +246,7 @@ def run(b, srv, shots):
         new = msgs(srv)[n0:]
         line = f"Attached file: {MEDIA[0]}/{att[0]['path'] if att else ''} (deck shot.png, image/png,"
         check(len(new) == 1 and line in new[0].get("content", ""), f"its crew_msg row has the file's line ({[x.get('content') for x in new]})")
-        bub = "[...document.querySelectorAll('#rmlog .rmm.me')].find(m => m.textContent.includes('The chairs, as built'))"
+        bub = "[...document.querySelectorAll('.chth .chlog .rmm.me')].find(m => m.textContent.includes('The chairs, as built'))"
         check(p.evaluate(f"(() => {{ const b = {bub}; const i = b && b.querySelector('.chimg img'); "
                          f"return !!i && i.getAttribute('src').includes({json.dumps(att[0]['path'] if att else 'x')}) && !b.textContent.includes('Attached file'); }})()"),
               "the row's bubble: the picture from the journal's line, the line itself not shown")
@@ -244,73 +254,75 @@ def run(b, srv, shots):
         check(True, "its picture loads from GET /media/")
         shot("4b-file")
         # 3. To an engineer not in the seat: waiting for the seat
-        p.tap("#rmto")
-        p.wait_for_selector("#rmtopick [data-rmto=kim-x]", timeout=3000)
-        p.tap("#rmtopick [data-rmto=kim-x]")
-        check(p.text_content("#rmto") == "To Kim", "the To chip: Ensign Kim picked")
+        p.tap(".chth .chtochip")
+        p.wait_for_selector(".chth .chsheet [data-rmto=kim-x]", timeout=3000)
+        p.tap(".chth .chsheet [data-rmto=kim-x]")
+        check(p.text_content(".chth .chtochip") == "To Kim ▾", "the To chip: Ensign Kim picked")
         n0 = len(msgs(srv))
-        p.fill("#rmbox", "Run the tests.")
-        p.tap("#rmsend")
-        p.wait_for_function("[...document.querySelectorAll('#rmlog .rmm.me')].some(m => m.textContent.includes('Run the tests') && m.textContent.includes('waiting for the seat'))",
+        p.fill(".chth .chbox", "Run the tests.")
+        p.tap(".chth .chsend")
+        p.wait_for_function("[...document.querySelectorAll('.chth .chlog .rmm.me')].some(m => m.textContent.includes('Run the tests') && m.textContent.includes('waiting for the seat'))",
                             timeout=10000)
         check(True, "to one not in the seat: waiting for the seat")
         p.wait_for_function("rm.pend.length === 0", timeout=10000)
         new = msgs(srv)[n0:]
         check(len(new) == 1 and new[0]["title"].startswith("captain → kim-x #deck:") and new[0]["done_bool"] == 0 and
               new[0].get("content", "").startswith("to:: kim-x\n"), f"its row: to:: kim-x in deck, done 0 ({new})")
-        check("waiting for the seat" in p.evaluate("[...document.querySelectorAll('#rmlog .rmm.me')].pop().textContent"),
+        check("waiting for the seat" in p.evaluate("[...document.querySelectorAll('.chth .chlog .rmm.me')].pop().textContent"),
               "the row still says waiting for the seat")
         shot("5-waiting")
         api(srv, "PATCH", f"/entries/{new[0]['id']}", {"done_bool": 1})  # the seat delivers it
-        p.wait_for_function("![...document.querySelectorAll('#rmlog .rmm.me')].pop().textContent.includes('waiting for the seat')",
+        p.wait_for_function("![...document.querySelectorAll('.chth .chlog .rmm.me')].pop().textContent.includes('waiting for the seat')",
                             timeout=10000)
         check(True, "delivered: the mark goes")
         # 4. a failure, Retry
-        p.fill("#rmbox", "FAIL on purpose")
-        p.tap("#rmsend")
-        p.wait_for_selector("#rmlog [data-rmresend]", timeout=10000)
-        check("not sent" in p.evaluate("[...document.querySelectorAll('#rmlog .rmm.me')].pop().textContent"), "a failure on the bubble")
-        check(p.input_value("#rmbox") == "FAIL on purpose", "the words given back to the box")
+        p.fill(".chth .chbox", "FAIL on purpose")
+        p.tap(".chth .chsend")
+        p.wait_for_selector(".chth .chlog [data-rmresend]", timeout=10000)
+        check("not sent" in p.evaluate("[...document.querySelectorAll('.chth .chlog .rmm.me')].pop().textContent"), "a failure on the bubble")
+        check(p.input_value(".chth .chbox") == "FAIL on purpose", "the words given back to the box")
         shot("6-failed")
-        p.fill("#rmbox", "")
+        p.fill(".chth .chbox", "")
         # 5. New room, Close, Reopen; Back
-        p.tap("#rmroomback")
-        p.wait_for_selector("#rmlist", timeout=3000)
-        p.wait_for_function("location.pathname === '/ui/rooms'", timeout=3000)
-        check(url() == "/ui/rooms", f"‹: the list ({url()})")
-        p.tap("#rmplus")
-        p.fill("#rmnewhead", "Motion graphics")
-        p.tap("[data-rmnewgo]")
-        p.wait_for_function("rm.open === 'motion-graphics'", timeout=2000)
-        check("opening" in p.text_content("#rmstat"), "New room: the room at once, opening…")
+        p.tap(".chth .chhdr .chback")
+        p.wait_for_selector("#chrows", timeout=3000)
+        p.wait_for_function("location.pathname === '/ui/chats'", timeout=3000)
+        check(url() == "/ui/chats", f"‹: the list ({url()})")
+        p.tap("#chnew")
+        p.tap("#chnewsc [data-new=room]")
+        p.fill("#lcIn", "Motion graphics")
+        p.tap("#lcOk")
+        p.wait_for_function("rmOn() === 'motion-graphics'", timeout=2000)
+        check("opening" in p.text_content(".chth .chhdr .chstat"), "New room: the room at once, opening…")
         shot("7-opening")
-        p.wait_for_function("!/opening/.test(document.querySelector('#rmstat').textContent)", timeout=10000)
+        p.wait_for_function("!/opening/.test(document.querySelector('.chth .chhdr .chstat').textContent)", timeout=10000)
         made = [r for r in rooms(srv) if "id:: motion-graphics" in (r.get("content") or "")]
         check(len(made) == 1 and made[0]["title"] == "Motion graphics" and not made[0]["done_bool"], f"its row ({made})")
-        p.tap("#rmmore")
-        p.tap("[data-rmclose]")
-        p.wait_for_selector("#rmlist details[data-rmclosed]", timeout=10000)
+        p.tap(".chth .chmore")
+        p.tap(".chth .chsheet [data-act=close]")
+        p.wait_for_selector("#chrows details[data-rmclosed]", timeout=10000)
         p.wait_for_function("!rm.ov.size", timeout=10000)
         made = [r for r in rooms(srv) if "id:: motion-graphics" in (r.get("content") or "")]
         check(made and made[0]["done_bool"] == 1, "Close: its row done, the room under Closed")
-        p.tap("#rmlist details[data-rmclosed] summary")
-        p.tap("#rmlist details[data-rmclosed] [data-rm=motion-graphics]")
-        p.wait_for_selector("#rmmore", timeout=3000)
-        p.tap("#rmmore")
-        p.tap("[data-rmclose]")
+        p.tap("#chrows details[data-rmclosed] summary")
+        p.tap("#chrows details[data-rmclosed] [data-id=room-motion-graphics]")
+        p.wait_for_selector(".chth .chmore", timeout=3000)
+        p.tap(".chth .chmore")
+        p.tap(".chth .chsheet [data-act=reopen]")
         p.wait_for_function("!rm.ov.size", timeout=10000)
         made = [r for r in rooms(srv) if "id:: motion-graphics" in (r.get("content") or "")]
         check(made and made[0]["done_bool"] == 0, "Reopen: done 0 again")
         check(wide() <= W, f"a room no wider than the phone ({wide()})")
         # 5b. Archive (rooms.md 17): from a crew room's ⋯, kept in the journal
         # (a settings entry titled rooms), the row under Archived; Restore
-        p.tap("#rmroomback")
-        p.wait_for_selector("#rmlist", timeout=3000)
-        p.tap("#rmlist [data-rm=obrien-x]")
-        p.wait_for_selector("#rmmore", timeout=3000)
-        p.tap("#rmmore")
-        p.tap("[data-rmarchone]")
-        p.wait_for_selector("#rmlist details[data-rmarchd] [data-rm=obrien-x]", state="attached", timeout=3000)
+        p.tap(".chth .chhdr .chback")
+        p.wait_for_selector("#chrows", timeout=3000)
+        p.tap("#chrows details[data-rmcrew] summary")
+        p.tap("#chrows [data-id=room-obrien-x]")
+        p.wait_for_selector(".chth .chmore", timeout=3000)
+        p.tap(".chth .chmore")
+        p.tap(".chth .chsheet [data-act=arch]")
+        p.wait_for_selector("#chrows details[data-rmarchd] [data-id=room-obrien-x]", state="attached", timeout=3000)
         check(True, "Archive: the room off the list at once, under Archived")
         p.wait_for_function("!rm.arch.size", timeout=10000)
         st, rows = api(srv, "GET", "/entries?kind=settings&limit=50")
@@ -318,41 +330,59 @@ def run(b, srv, shots):
         check(len(mark) == 1 and json.loads(mark[0]["content"]).get("archived") == ["obrien-x"],
               f"the mark in the journal: settings 'rooms', archived [obrien-x] ({[m.get('content') for m in mark]})")
         shot("7b-archived")
-        p.tap("#rmlist details[data-rmarchd] summary")
-        p.tap("#rmlist details[data-rmarchd] [data-rmunarch=obrien-x]")
-        p.wait_for_function("!document.querySelector('#rmlist details[data-rmarchd]') && !rm.arch.size", timeout=10000)
+        p.tap("#chrows details[data-rmarchd] summary")
+        p.tap("#chrows details[data-rmarchd] [data-id=room-obrien-x]")
+        p.tap(".chth .chmore")
+        p.tap(".chth .chsheet [data-act=unarch]")
+        p.wait_for_function("!document.querySelector('#chrows details[data-rmarchd]') && !rm.arch.size", timeout=10000)
         st, rows = api(srv, "GET", "/entries?kind=settings&limit=50")
         mark = [r for r in rows if r["title"] == "rooms"] if st == 200 else []
         check(mark and json.loads(mark[0]["content"]).get("archived") == [], "Restore: back on the list, out of the entry")
-        p.tap("#rmlist [data-rm=deck]")
-        p.wait_for_selector("#rmlog", timeout=3000)
+        p.tap(BACK)
+        p.tap("#chrows [data-id=room-deck]")
+        p.wait_for_selector(".chth .chlog", timeout=3000)
         # 6. Back and Escape
-        p.tap("#rmroomback")
-        p.wait_for_selector("#rmlist", timeout=3000)
-        p.tap("#rmlist [data-rm=deck]")
-        p.wait_for_selector("#rmlog", timeout=3000)
-        p.wait_for_function("location.pathname === '/ui/rooms/deck'", timeout=3000)
+        p.tap(".chth .chhdr .chback")
+        p.wait_for_selector("#chrows", timeout=3000)
+        p.tap("#chrows [data-id=room-deck]")
+        p.wait_for_selector(".chth .chlog", timeout=3000)
+        p.wait_for_function("location.pathname === '/ui/chats/room-deck'", timeout=3000)
         p.go_back()
-        p.wait_for_selector("#rmlist", timeout=3000)
-        check(url() == "/ui/rooms", f"Back from a room: the list ({url()})")
+        p.wait_for_function("location.pathname === '/ui/chats' && !rmOn()", timeout=3000)
+        check(url() == "/ui/chats", f"Back from a room: the list ({url()})")
         p.go_back()
-        p.wait_for_function("!location.pathname.startsWith('/ui/rooms') && !document.querySelector('#rmpage')", timeout=3000)
-        check(url() == "/ui/chats", f"Back from the list: out of the rooms, to the chats it was opened from ({url()})")
+        p.wait_for_function("!document.querySelector('#ov').classList.contains('on')", timeout=3000)
+        check(url() == "/ui/", f"Back from the list: out of the chats ({url()})")
         p.evaluate("openRooms('deck')")
-        p.wait_for_selector("#rmlog", timeout=3000)
+        p.wait_for_function("rmOn() === 'deck'", timeout=3000)
         p.keyboard.press("Escape")
-        p.wait_for_selector("#rmlist", timeout=3000)
+        p.wait_for_function("!rmOn() && !!document.querySelector('#chrows [data-rmsec]')", timeout=3000)
         check(True, "Escape: a room to the list")
         p.keyboard.press("Escape")
-        p.wait_for_function("!document.querySelector('#rmpage') && !!document.querySelector('#chrows')", timeout=3000)
-        check(True, "Escape again: out, to the chats it was opened over")
-        p.keyboard.press("Escape")
         p.wait_for_function("!document.querySelector('#ov').classList.contains('on')", timeout=3000)
+        check(True, "Escape again: out")
         p.evaluate("openRooms()")
-        p.wait_for_selector("#rmlist", timeout=3000)
+        p.wait_for_selector("#chrows [data-rmsec]", timeout=3000)
         p.keyboard.press("Escape")
         p.wait_for_function("!document.querySelector('#ov').classList.contains('on')", timeout=3000)
         check(True, "opened from the journal: Escape closes it")
+        # 7. A path:line in a room (code-pairing.md 2.2): the sender's worktree,
+        # or the one the long form names, and Back is the room
+        p.evaluate("openRooms('deck')")
+        p.wait_for_selector(".chth .chlog a.codref", timeout=3000)
+        check(p.locator(".chth .chlog a.codref").count() == 2, "two links in a room, and no time made one")
+        p.locator(".chth .chlog a.codref").first.tap()
+        p.wait_for_function("location.pathname === '/ui/code/obrien-x/file'", timeout=5000)
+        check("f=deck.c" in p.url and "l=12" in p.url, f"the sender's worktree, at the line ({p.url})")
+        p.tap("#codback")
+        p.wait_for_selector(".chth .chlog a.codref", timeout=5000)
+        p.wait_for_function("location.pathname === '/ui/chats/room-deck'", timeout=5000)
+        check(p.evaluate("rmOn()") == "deck", "Back from the code: the room")
+        p.locator(".chth .chlog a.codref").first.scroll_into_view_if_needed()
+        shot("8-room-links")
+        p.locator(".chth .chlog a.codref").nth(1).tap()
+        p.wait_for_function("location.pathname === '/ui/code/kim-x/file'", timeout=5000)
+        check("h=4" in p.url, f"the long form: the engineer it names ({p.url})")
         check(errs == [], f"no page errors ({errs[:2]})")
     finally:
         ctx.close()
@@ -372,41 +402,30 @@ def run_desk(b, srv, shots):
     try:
         p.goto(cfg["base"] + "/ui/")
         p.wait_for_function("typeof openRooms === 'function' && st.all.some(e => e.kind === 'crew_msg')", timeout=20000)
-        # 7. the desk: the door from the chats, both panes
+        # 7. the desk: the list's Rooms beside a room
         p.evaluate("chatsUp(); chatsList(); engListFetch(true)")
-        p.wait_for_selector("#chrows [data-rooms]", timeout=5000)
-        chats_list = box("#dlg .chlistp")
-        p.click("#chrows [data-rooms]")
-        p.wait_for_selector("#rmlist [data-rm=deck]", timeout=5000)
-        lst, pick = box("#rmpage"), p.evaluate("getComputedStyle(document.querySelector('#rmroom .chnone')).display")
-        check(lst and chats_list and lst[0] < 2 and lst[1] == chats_list[1], f"desk: the rooms' list where the chats' list is, its width ({lst} vs {chats_list})")
-        check(pick == "block", f"desk: no room open, the right pane says pick one ({pick})")
-        p.click("#rmlist [data-rm=deck]")
-        p.wait_for_selector("#rmlog .rmm", timeout=5000)
-        room = box("#rmroom")
-        check(p.is_visible("#rmlist [data-rm=main]") and room and room[1] > 1280 * 0.6,
+        p.wait_for_selector("#chrows [data-id=room-deck]", timeout=5000)
+        p.click("#chrows [data-id=room-deck]")
+        p.wait_for_selector(".chth .chlog .rmm", timeout=5000)
+        room = box("#dlg .chth")
+        check(p.is_visible("#chrows [data-rmsec]") and room and room[1] > 1280 * 0.6,
               f"desk: a room in the right pane, most of the screen ({room}), the list still beside it")
-        check(p.evaluate("document.querySelector('#rmlist [data-rm=deck]').classList.contains('on')"), "desk: the open room's row marked")
-        check(p.is_visible("#rmto") and p.is_visible("#rmbox"), "desk: the box and its To chip in the room's pane")
+        check(p.evaluate("document.querySelector('#chrows [data-id=room-deck]').classList.contains('on')"), "desk: the open room's row marked")
+        check(p.is_visible(".chth .chtochip") and p.is_visible(".chth .chbox"), "desk: the box and its To chip in the room's pane")
+        check(not p.is_visible(".chth .chhdr .chback"), "desk: no ‹ in the room, the list beside it (5c)")
         if shots:
             p.screenshot(path=str(shots / "8-desk.png"))
-        p.click("#rmlist [data-rm=main]")
-        p.wait_for_function("location.pathname === '/ui/rooms/main' && document.querySelector('#rmstat').textContent.includes(\"Number One's room\")",
+        p.click("#chrows details[data-rmcrew] summary")
+        p.click("#chrows [data-id=room-main]")
+        p.wait_for_function("location.pathname === '/ui/chats/room-main' && document.querySelector('.chth .chhdr .chtitle').textContent === \"Number One's room\"",
                             timeout=3000)
-        check(p.is_visible("#rmlist [data-rm=deck]") and
-              p.evaluate("document.querySelector('#rmlist [data-rm=main]').classList.contains('on') && "
-                         "!document.querySelector('#rmlist [data-rm=deck]').classList.contains('on')"),
+        check(p.is_visible("#chrows [data-id=room-deck]") and
+              p.evaluate("document.querySelector('#chrows [data-id=room-main]').classList.contains('on') && "
+                         "!document.querySelector('#chrows [data-id=room-deck]').classList.contains('on')"),
               "desk: another row swaps the right pane, the list kept, the mark moved")
         p.go_back()
-        # one room to another is not a step (the chats' rule): Back is the list
-        p.wait_for_function("location.pathname === '/ui/rooms' && !rm.open && !!document.querySelector('#rmroom .chnone')", timeout=3000)
-        check(p.is_visible("#rmlist [data-rm=deck]"), "desk: Back from a room is the list (a history step), the list still there")
-        p.click("#rmlist [data-rm=deck]")
-        p.wait_for_function("location.pathname === '/ui/rooms/deck'", timeout=3000)
-        p.click("#rmroomback")
-        p.wait_for_function("!document.querySelector('#rmpage') && !!document.querySelector('#chrows') && location.pathname === '/ui/chats'",
-                            timeout=3000)
-        check(True, "desk: the room's ‹ goes up a level, to the chats")
+        p.wait_for_function("location.pathname === '/ui/chats' && !rmOn()", timeout=3000)
+        check(p.is_visible("#chrows [data-id=room-deck]"), "desk: Back from a room is the list, the list still there")
         check(errs == [], f"desk: no page errors ({errs[:2]})")
     finally:
         ctx.close()

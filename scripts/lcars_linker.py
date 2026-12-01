@@ -18,8 +18,10 @@ entry is byte-identical, and that is checked with a hash before each write.
 
 Titles are the one composed exception: entries created over the raw HTTP
 endpoint arrive as the server placeholder "HTTP Entry", which is nobody's
-words. The scan flags those `needs_title`, the agent may send a `title` line
-for them, and apply refuses a title for any entry whose title a person chose.
+words. The scan flags those `needs_title`, unless a yeoman proposal already
+titles the entry (the titler's, on write: the captain's to apply or dismiss),
+the agent may send a `title` line for them, and apply refuses a title for any
+entry whose title a person chose.
 
 Reads and writes go through lcars-cli against the HTTP API — never ~/lcars/lcars.db.
 The server holds the journal in memory and rewrites the file wholesale on a
@@ -297,6 +299,21 @@ def scan_entry(entry, targets, pattern):
     return out
 
 
+def yeoman_titled():
+    """The ids a yeoman proposal titles, whatever became of it: pending is the
+    captain's to apply, dismissed is his no, for good, and the page's strip
+    shows the proposal by the entry's title (docs/design/titler.md). Imported
+    here: only a night with a placeholder entry needs crew_tool at all."""
+    import crew_tool
+    reports = run_cli(["list", "--kind", "crew_yeoman", "--limit", "1000", "--content", "--json"])
+    ids = set()
+    for change in crew_tool.yeoman_ledger(reports):
+        m = re.match(r"title (\d+) to ", change)
+        if m:
+            ids.add(int(m.group(1)))
+    return ids
+
+
 def cmd_scan(args):
     targets = build_targets()
     keys = sorted(targets, key=len, reverse=True)      # longest title wins
@@ -313,18 +330,23 @@ def cmd_scan(args):
     )
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     payload, skipped = [], []
+    generic = lambda e: (e.get("title") or "").strip().lower() in GENERIC_TITLES
+    proposed = yeoman_titled() if any(generic(e) and not e.get("deleted") for e in entries) else set()
 
     for e in entries:
         if e.get("deleted"):
             continue
         title = e.get("title") or ""
-        needs_title = title.strip().lower() in GENERIC_TITLES
+        # With a yeoman proposal the title is the captain's call, not ours: the
+        # applier then drops a title for it, as for any entry not flagged.
+        needs_title = generic(e) and e["id"] not in proposed
         editable = e["kind"] in EDITABLE_KINDS
         # A frozen kind still shows up when it wears the placeholder title:
         # titles are metadata, not the body, so any kind may be named. It goes
         # into the scan with no candidates and its body stays untouchable.
         if not editable and not needs_title:
-            skipped.append({"id": e["id"], "why": "kind %s is not editable" % e["kind"]})
+            why = "a yeoman title proposal stands" if generic(e) else "kind %s is not editable" % e["kind"]
+            skipped.append({"id": e["id"], "why": why})
             continue
         content = e.get("content") or ""
         if not content.strip():

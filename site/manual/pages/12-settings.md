@@ -4,7 +4,7 @@ The console keeps working without a connection: what you write is kept on this d
 
 ### Working offline
 
-When the server cannot be reached, the header says **offline**{ui}, with how many changes are waiting (for example "2 waiting"). Keep writing as usual.
+When the server cannot be reached, the header says **offline**{ui}, with how many changes are waiting (for example "2 waiting"; a phone has room for **offline**{ui} alone). Keep writing as usual.
 
 - When the connection is back, the waiting changes are sent by themselves. A tap on **offline**{ui} tries at once.
 - If an entry was changed both here and elsewhere, the header says how many there are to resolve. Tap it; for each one, choose **Overwrite**{ui} (send your edit; **the other version is lost**) or **Load theirs**{ui} (throw your edit away and keep the server's).
@@ -28,6 +28,7 @@ You can also open **Config**{ui} and, under **this app**{ui}:
 **Config**{ui} is under **More**{ui} (⋯) in the header, or say "computer, settings". It is one dialog, titled **Connection**{ui}: **Connect**{ui}, at its foot, saves what you changed and **Cancel**{ui} drops it (the volume and Kinds save as you change them). It holds:
 
 - **base url**{ui} and your login: the server's address and who you are.
+- **parse dates as I type**{ui}: read a task's words for a date ([Tasks](#tasks)). It saves as you tick it.
 - **drag a row right**{ui} and **drag a row left**{ui}: what a sideways drag on a list row does. For example, done / not done, delete / restore, or open in the editor.
 - **speech recognition**, the **volume** of the console's sounds, what the **chat voice says**, when the **voice turns off**, **quick answers**, and when **ambient mode** starts on its own.
 - **Server — what it can do**{ui}: each feature, on or off, and what an off one needs. **W** opens the same list.

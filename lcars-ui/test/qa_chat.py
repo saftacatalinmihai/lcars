@@ -83,6 +83,7 @@ class Fake:
                                {"r": "them", "t": f"{who} answer {i} " + "words " * 15} for i in range(n)]
         self.log, self.hold, self.held = [], False, []
         self.say_queued = False
+        self.pin_refused = False
 
     def say(self, route, request):
         """/say (a voice: three seconds of PCM a line) and /say/token."""
@@ -106,7 +107,8 @@ class Fake:
             route.fulfill(status=s, content_type="application/json", body=json.dumps(o))
         if path in ("", "/") and request.method == "GET":
             return j({"engineers": [dict(name=k, title=v["title"], status=v["status"], task=v["task"], active=NOW - i * 600,
-                                         dismissed=v.get("dismissed", False), model="opus", ctx=167000)
+                                         dismissed=v.get("dismissed", False), model="opus", ctx=167000,
+                                         remote_name="Ana Reyes · a task", **({"pinned": v["pinned"]} if v.get("pinned") else {}))
                                     for i, (k, v) in enumerate(self.eng.items())],
                       "deploy": {}, "seat": {"holder": "mendez-b2", "queue": [], "waiting": []}})
         parts = path.strip("/").split("/")
@@ -121,6 +123,11 @@ class Fake:
                 self.trans[st["session"]].append({"r": "me", "t": body.get("message", "")})
             elif parts[1] in ("dismiss", "recall"):
                 st["dismissed"] = parts[1] == "dismiss"
+            elif parts[1] in ("pin", "unpin"):
+                if self.pin_refused:
+                    return j({"error": "the seat is stopped"}, 500)
+                st["pinned"] = 1794000000 if parts[1] == "pin" else 0
+                return j({"ok": True, "pinned": st["pinned"], "remote_name": "Ana Reyes · a task", "starting": False})
             return j({"ok": True})
         ev = self.trans[q.get("past") or st["session"]]
         off, before = int(q.get("off", "-1")), int(q.get("before", "-1"))
@@ -135,7 +142,8 @@ class Fake:
         return j({"name": parts[0], "title": st["title"], "task": st["task"], "status": st["status"],
                   "session": st["session"], "past": st["past"], "viewing": q.get("past", ""),
                   "git": {"branch": "eng/" + parts[0], "ahead": 1}, "deploy": {}, "preview": "", "model": "opus", "ctx": 167000,
-                  "events": evs, "next": nxt, "first": first})
+                  "events": evs, "next": nxt, "first": first, "remote_name": "Ana Reyes · a task",
+                  **({"pinned": st["pinned"]} if st.get("pinned") else {}), **st.get("poll", {})})
 
     def chat(self, route, request):
         body = json.loads(request.post_data or "{}")
@@ -318,10 +326,10 @@ def swipe_pass(b):
     # it there and wait or tap it, so the tap below is the summary's
     b.ev("() => dismissToast()")
     b.wait(250)
-    b.tap("#chrows details.chold:not([data-eng-off]) > summary")
-    check(b.ev("() => document.querySelector('#chrows details.chold:not([data-eng-off])').open"),
+    b.tap("#chrows details.chold:not([data-eng-off]):not([data-rmcrew]):not([data-rmclosed]):not([data-rmarchd]):not([data-cold]) > summary")
+    check(b.ev("() => document.querySelector('#chrows details.chold:not([data-eng-off]):not([data-rmcrew]):not([data-rmclosed]):not([data-rmarchd]):not([data-cold])').open"),
           "swipe: after an Archive, the next tap (Archived's summary) opens Archived")
-    b.ev("() => { const d = document.querySelector('#chrows details.chold:not([data-eng-off])'); d.open = true; chats.oldOpen = true; }")
+    b.ev("() => { const d = document.querySelector('#chrows details.chold:not([data-eng-off]):not([data-rmcrew]):not([data-rmclosed]):not([data-rmarchd]):not([data-cold])'); d.open = true; chats.oldOpen = true; }")
     arch_open = b.swiped()
     check(not arch_open, f"swipe: the archived row is not shown swiped open (open: {arch_open})")
     # Bring back from Archived by swipe (the archive's toast, over the
@@ -385,19 +393,24 @@ def swipe_pass(b):
     b.tap('#chrows .chrowl.swiped .chacts [data-arch]')
     b.ev("() => chatArchive('computer-2', false)")
     b.wait(200)
+    # its row clear of the toast at the foot (the list's line under the buttons made the header a row taller, 8c)
+    b.ev("s => document.querySelector(s).scrollIntoView({ block: 'center' })", R1)
     x, y = b.mid(R1)
     b.drag(370, y, 300, y, mid=lambda: b.ev("() => chatListPaint()"))
     check(b.swiped() == ["first thread"], f"repaint: a repaint mid-drag does not lose the swipe (open: {b.swiped()})")
     check(b.ev("() => !chatSw.drag && !chatSw.missed"), "repaint: the held repaint ran on letting go")
 
-    # engineers: Dismiss, then Bring back; Number One does not slide
+    # engineers: no Dismiss on the swipe (the Crew card's since 8b); a
+    # dismissed one's Bring back; Number One does not slide
     b.boot()
     x, y = b.mid(b.row('data-eng="reyes-a1"'))
     b.drag(370, y, 300, y)
-    b.tap('#chrows .chrowl.swiped .chacts [data-dismiss]')
+    check(b.swiped() == [] and not b.ev("() => !!document.querySelector('#chrows [data-dismiss]')"),
+          f"swipe: an engineer's row offers no Dismiss ({b.swiped()})")
+    b.ev("() => crewAct('dismiss', 'reyes-a1')")
     b.wait(400)
     check(b.ev("() => !!eng.list.find(x => x.name == 'reyes-a1').dismissed") and b.url() == "chats",
-          f"swipe: Dismiss dismisses (url {b.url()})")
+          f"swipe: dismissed from its card, the list stays (url {b.url()})")
     b.tap("#chrows details[data-eng-off] > summary")
     check(b.ev("() => document.querySelector('#chrows details[data-eng-off]').open"),
           "swipe: after a Dismiss, the next tap (Dismissed's summary) opens Dismissed")
@@ -486,17 +499,49 @@ def thread_pass(b):
 GAUGE = """() => { const g = document.querySelector('.chth .chgauge'), r = g.getBoundingClientRect(), m = document.querySelector('.chth .chmore').getBoundingClientRect();
   return { t: g.textContent.replace(/\\s+/g, ''), in: !g.hidden && r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight,
            clip: g.scrollWidth > g.clientWidth + 1, title: Math.round(document.querySelector('.chth .chtitle').getBoundingClientRect().width),
-           row1: Math.abs((r.top + r.bottom) / 2 - (m.top + m.bottom) / 2) < 12, w: Math.round(r.width), vw: innerWidth }; }"""
+           row1: (t => Math.abs((t.top + t.bottom) / 2 - (m.top + m.bottom) / 2) < 12)(document.querySelector('.chth .chtitle').getBoundingClientRect()), w: Math.round(r.width), vw: innerWidth }; }"""
+
+
+def pin_steps(b):
+    """Pin from their Crew card (⋯'s Crew card ›, 8b): the name asked about,
+    the mark at once on the card, a refusal put back with Retry, Unpin."""
+    card = "document.querySelector('#qtl .qcard[data-qeng=\"reyes-a1\"]')"
+    mark = "() => ({ head: !!" + card + " && / pinned|>pinned</.test(" + card + ".innerHTML) })"
+    name = "Ana Reyes · a task"
+    b.tap(".chth .chmore")
+    b.tap('.chth .chsheet button[data-act="card"]')
+    b.wait(800)
+    check(b.url().startswith("queue") and b.ev("() => !!" + card), f"pin: ⋯ Crew card › opens the Crew view at their card ({b.url()})")
+    b.tap('#qtl [data-verb="pin"][data-eng="reyes-a1"]')
+    body = b.ev("() => document.querySelector('#qscrim .chsbody').textContent")
+    check(name in body and "until you unpin" in body, f"pin: the confirm says what it does and names the app's session ({body})")
+    b.fake.pin_refused = True
+    b.tap('#qscrim button.pill[data-act="yes"]')
+    b.wait(400)
+    check(not b.ev(mark)["head"], "pin: a refusal takes the mark back off the card")
+    check("could not pin" in b.ev("() => document.querySelector('#toast').textContent"), "pin: the toast says it did not take")
+    b.fake.pin_refused = False
+    b.tap("#toast .tact")  # Retry, which the refusal's toast offers
+    b.wait(600)
+    m = b.ev(mark)
+    check(m["head"], f"pin: the card has the mark ({m})")
+    t = b.ev("() => document.querySelector('#toast').textContent")
+    # the toast draws its facts apart (factsSet): the name's " · " is the gap between two spans
+    check(all(w in t for w in name.split(" · ")), f"pin: the toast names the app's session ({t})")
+    b.tap('#qtl [data-verb="unpin"][data-eng="reyes-a1"]')
+    b.tap('#qscrim button.pill[data-act="yes"]')
+    b.wait(400)
+    check(not b.ev(mark)["head"], "unpin: the mark is gone")
 
 
 def engineer_pass(b):
     """An engineer's conversation: scroll back, earlier conversations, send, Dismiss."""
     b.boot()
-    # their context in the Crew row, beside the when, the name not crowded out
-    rc = b.ev("""() => { const r = document.querySelector('.chrow[data-eng="reyes-a1"]'), c = r && r.querySelector('.chrc');
-      if (!c) return null; const cr = c.getBoundingClientRect();
-      return { t: c.textContent, in: cr.width > 0 && cr.right <= r.getBoundingClientRect().right, name: Math.round(r.querySelector('.chrt b').getBoundingClientRect().width) }; }""")
-    check(rc and rc["t"] == "84%" and rc["in"] and rc["name"] >= 120, f"engineer: the Crew row gives their context, 84%, the name keeps its room ({rc})")
+    # their context in the Crew row only past the handover mark (ID-5): at
+    # 84% none there (the thread's CTX has it), and the name keeps its room
+    rc = b.ev("""() => { const r = document.querySelector('.chrow[data-eng="reyes-a1"]');
+      return r && { over: !!r.querySelector('.chrc.over'), name: Math.round(r.querySelector('.chrt b').getBoundingClientRect().width) }; }""")
+    check(rc and not rc["over"] and rc["name"] >= 120, f"engineer: the Crew row has no context chip at 84%, under the mark, the name keeps its room ({rc})")
     b.tap(b.row('data-eng="reyes-a1"'))
     b.wait(800)
     check(b.url() == "chats/eng-reyes-a1", f"engineer: the row opens their thread ({b.url()})")
@@ -508,14 +553,18 @@ def engineer_pass(b):
     if b.ev("() => document.querySelector('.chth .chvoice').getAttribute('aria-pressed')") != "true":
         b.tap(".chth .chvoice")
     g = b.ev(GAUGE)
-    check(g["t"] == "ctx84%" and g["in"] and not g["clip"] and g["title"] >= 80 and g["row1"],
-          f"engineer: the context gauge reads 84% (of the 200k handover mark), whole and on screen at 390 with Voice on ({g})")
+    # under 600 the gauge shows only past its mark (8c): at 84% its figure is the Crew card's, the room the title's
+    check(g["t"] == "ctx84%" and not g["in"] and g["title"] >= 80 and g["row1"],
+          f"engineer: at 390 with Voice on, the gauge under its mark stands aside, the title 80px+ on one row ({g})")
+    # past its mark it is a control (the refresh) and shows, in the row
+    o = b.ev("() => { const g = document.querySelector('.chth .chgauge'); g.classList.add('over'); const r = (%s)(); g.classList.remove('over'); return r; }" % GAUGE)
+    check(o["in"] and o["row1"], f"engineer: at 390, past its mark, the gauge shows in the row ({o})")  # clip: its hit area's ::before
     # and with the fallback font of a cold start (#14): still one row
     b.ev("() => { const s = document.createElement('style'); s.id = 'nofont';"
          " s.textContent = '.chhdr, .chhdr * { font-family: \"Liberation Sans\", Arial, sans-serif !important }'; document.head.append(s) }")
     g = b.ev(GAUGE)
     b.ev("() => document.querySelector('#nofont').remove()")
-    check(g["in"] and not g["clip"] and g["row1"] and g["title"] >= 80, f"engineer: and with the fallback font, the title 80px+ ({g})")
+    check(not g["clip"] and g["row1"] and g["title"] >= 80, f"engineer: and with the fallback font, the title 80px+ ({g})")
     b.tap(".chth .chvoice")
     # Until both are reached, not a fixed nine drags: each drag pages in 20
     # events through the fake fetch and a render, and on the one-core VPS
@@ -553,10 +602,12 @@ def engineer_pass(b):
     check("queued" in " ".join(b.last(2)) or "seat" in " ".join(b.last(2)), f"send: queued for the seat is said ({b.last(2)})")
     b.fake.say_queued = False
     b.ev("() => document.activeElement.blur()")
-    b.tap(".chth .chmore")
-    b.tap('.chth .chsheet button[data-act="dismiss"]')
+    pin_steps(b)
+    b.tap('#qtl [data-verb="dismiss"][data-eng="reyes-a1"]')
     b.wait(600)
-    check(b.url() == "chats" and b.ev("() => !!eng.list.find(x => x.name == 'reyes-a1').dismissed"), "⋯ Dismiss: dismissed, back to the list")
+    check(b.ev("() => !!eng.list.find(x => x.name == 'reyes-a1').dismissed") and
+          b.ev("() => !!document.querySelector('#qtl details [data-verb=\"recall\"][data-eng=\"reyes-a1\"]')"),
+          "the card's Dismiss: dismissed, folded at the foot with Bring back")
     # a desk keeps the status line to one line (last: the resize unsettles the pass)
     b.boot("chats/eng-mendez-b2")
     b.wait(800)
@@ -580,11 +631,44 @@ VOICE = [  # (said, the order expected, or None for no order)
     ("mark read", "mark read"), ("mark all read", "mark all read"), ("clear the conversation", "clear the conversation"),
     ("earlier conversation first job", "earlier conversation {*}"), ("earlier conversations", "earlier conversations"),
     ("earlier messages", "earlier messages"), ("current conversation", "current conversation"),
-    ("close the chat", "close the chat window"), ("close the chats", "close the chats"), ("read it out", "read aloud"), ("archive this chat", "archive this chat"),
+    ("close the chats", "close the chats"), ("read it out", "read aloud"), ("archive this chat", "archive this chat"),
     ("voice on", "voice on"), ("turn the voice off", "voice off"), ("start conversation", "start conversation"),
     ("lets talk", "start conversation"), ("end conversation", "end conversation"), ("stop the conversation", "end conversation"),
     ("stop speaking", "stop reading"),
+    ("pin this engineer", "pin this engineer"), ("unpin this engineer", "unpin this engineer"), ("who is pinned", "who is pinned"),
+    ("pin engineer reyes", "pin engineer {*}"), ("unpin engineer reyes", "unpin engineer {*}"),
 ]
+
+
+def chip_pass(b):
+    """The model chip with a level: the header's one row at 390, whatever the font."""
+    b.fake.eng["reyes-a1"]["poll"] = {"model": "sonnet", "effort": "xhigh", "efforts": ["low", "high", "xhigh"]}
+    b.fake.eng["number-one"]["poll"] = {"harness": "hermes", "model": "opus", "model_asked": "fable", "model_fallback": "opus",
+                                        "model_why": "You've reached your Fable limit", "effort": "high", "efforts": ["low", "high"]}
+    for name, want in (("reyes-a1", "Sonnet x high ▾"), ("number-one", "Opus high ▾")):
+        b.boot("chats/eng-" + name)
+        b.wait(800)
+        chip = b.ev("() => document.querySelector('.chth .chmodel').textContent")
+        check(chip == want, f"chip: {name}'s says the model and the level ({chip!r})")
+        if b.ev("() => document.querySelector('.chth .chvoice').getAttribute('aria-pressed')") != "true":
+            b.tap(".chth .chvoice")
+        g = b.ev(GAUGE)
+        check(not g["clip"] and g["row1"] and g["title"] >= 80, f"chip: {name}'s header is one row at 390 with Voice on ({g})")
+        whole = b.ev("() => [...document.querySelectorAll('.chth .chmn span')].every(s => s.scrollWidth <= s.clientWidth)")
+        check(whole, f"chip: {name}'s words are whole in Antonio")
+        b.ev("() => { const s = document.createElement('style'); s.id = 'nofont';"
+             " s.textContent = '.chhdr, .chhdr * { font-family: \"Liberation Sans\", Arial, sans-serif !important }'; document.head.append(s) }")
+        g = b.ev(GAUGE)
+        b.ev("() => document.querySelector('#nofont').remove()")
+        check(not g["clip"] and g["row1"] and g["title"] >= 80, f"chip: and with the fallback font ({g})")
+        c = b.ev("""() => { const c = document.querySelector('.chth .chmodel'), r = c.getBoundingClientRect(), n = c.querySelector('.chmn').getBoundingClientRect();
+          return n.top >= r.top && n.bottom <= r.bottom; }""")
+        check(c, "chip: both lines inside the chip")
+        b.tap(".chth .chvoice")
+    check("Fable asked, Opus answered" in b.ev("() => document.querySelector('.chth .chstat').textContent"), "chip: the status line says the pick a limit moved off")
+    b.tap(".chth .chmodel")
+    check(b.ev("() => document.querySelector('.chth .chsheet button[data-model=\"fable\"]').getAttribute('aria-pressed')") == "true", "chip: the sheet's tick is the pick")
+    check("Fable limit" in b.ev("() => document.querySelector('.chth .chsheet').textContent"), "chip: and it says why")
 
 
 def voice_pass(b):
@@ -797,6 +881,52 @@ def talk_pass(b):
           "talk: Voice off ends the conversation, stops the voice and hides the row")
 
 
+def boot_pass(b):
+    """A cold load straight into an engineer's thread: the crew's list is
+    fetched at load, not at the 20 s watch's first tick (stage 1 lost the
+    dock's fetch, and with it the names, the CREW rows, the Chats count and
+    Number One's toast until Chats was opened or the tick came)."""
+    who = "desk" if not b.phone else "phone"
+    b.fake.eng["number-one"]["status"] = "blocked"
+
+    # the list answered late, as on a slow line: the thread is up, titled
+    # by its slug, before it comes (chatshots.py's pictures caught that)
+    def late(route, request):
+        if urllib.parse.urlparse(request.url).path.rstrip("/") == "/engineer":
+            time.sleep(1.5)
+        b.fake.engineer(route, request)
+    b.page.unroute("**/engineer**")
+    b.page.route("**/engineer**", late)
+    t0 = time.time()
+    b.boot("chats/eng-reyes-a1")
+    for _ in range(40):
+        if b.ev("() => !!eng.list"):
+            break
+        b.wait(200)
+    b.wait(300)
+    check(time.time() - t0 < 15, f"{who} boot: looked at well before the 20 s watch's first tick")
+    lists = [x for x in b.fake.log if x[0] == "GET" and x[1] in ("", "/")]
+    check(len(lists) == 1, f"{who} boot: the crew's list asked for once, at load ({len(lists)})")
+    title = b.ev("() => { const m = chatFm(); return m && m.title.textContent; }")
+    check(title == "Lt. Reyes", f"{who} boot: the thread's header names the engineer ({title!r})")
+    ph = b.ev("() => { const m = chatFm(); return m && m.box.placeholder; }")
+    check(ph.startswith("Message Lt. Reyes"), f"{who} boot: and so does the box ({ph!r})")
+    rows = b.ev("() => [...document.querySelectorAll('#chrows .chrow[data-eng]')].map(r => r.dataset.eng)")
+    check("reyes-a1" in rows and "number-one" in rows, f"{who} boot: the CREW rows are drawn ({rows})")
+    check(not b.ev("() => /reporting/.test(document.querySelector('#chrows').textContent)"), f"{who} boot: not stuck on reporting")
+    n = b.ev("() => (document.querySelector('#bChat .hcount') || {}).textContent || ''")
+    # computer-1's two unread answers (threads()) and Number One's wait
+    check(n == "3", f"{who} boot: the header's Chats counts Number One's wait with the unread ({n!r})")
+    check("Number One is waiting on your answer" in b.toast(), f"{who} boot: and the toast says it ({b.toast()!r})")
+    # hidden, then shown again: asked again at once
+    b.fake.log.clear()
+    b.ev("() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }")
+    b.ev("() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }")
+    b.wait(500)
+    lists = [x for x in b.fake.log if x[0] == "GET" and x[1] in ("", "/")]
+    check(len(lists) == 1, f"{who} boot: shown again, the list asked for at once ({len(lists)})")
+
+
 def desk_pass(b):
     b.boot()
     # a hover lays the actions over the row: its title and last words keep
@@ -902,6 +1032,36 @@ def quote_pass(b):
                    return el.textContent.includes('answer 28') && r.top >= l.top - 1 && r.top < l.bottom; }"""),
           "jump: a tap on the quote scrolls to the message it came from")
     check(b.ev("() => document.documentElement.scrollWidth <= innerWidth"), "phone: nothing wider than the screen")
+    quote_files_steps(b)
+
+
+# His bubble holds his files since stage 7 (#10): what the swipe and the ❝
+# handle pick (chatBlockAt) is his words, from anywhere in it, never a
+# file's name; a bubble of files alone gives no quote
+QUOTE_FILES = """() => { const t = chatFind('computer-2');
+  const f = (n, m) => ({ name: n, mime: m, state: 'done', path: 'media/chat/2026/11/' + n, url: mediaUrl('media/chat/2026/11/' + n), bytes: 9000 });
+  t.msgs.push({ role: 'user', text: '> answer 29\\n\\nthe words of mine', at: Date.now(), files: [f('sketch.png', 'image/png'), f('notes.pdf', 'application/pdf')] },
+              { role: 'user', text: '', at: Date.now(), files: [f('only.pdf', 'application/pdf')] });
+  chatDraw(t);
+  const ms = [...document.querySelectorAll('.chth .chlog > .chm.me')].slice(-2), pick = n => { const x = n && chatBlockAt(n); return x ? chatBlockText(x) : null; };
+  return { tile: pick(ms[0].querySelector('.chftile .chfn')), pic: pick(ms[0].querySelector('.chimg')), words: pick(ms[0].querySelector('.chbt .chqtext')),
+           alone: pick(ms[1].querySelector('.chftile .chfn')), one: ms[0].querySelectorAll('.chbub').length,
+           tw: Math.round(ms[0].querySelector('.chftile').getBoundingClientRect().width), fw: Math.round(ms[0].querySelector('.chfls').getBoundingClientRect().width),
+           as: [...ms[0].querySelectorAll('.chftile a')].map(a => { const r = a.getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); }),
+           touch: matchMedia('(pointer:coarse)').matches }; }"""
+
+
+def quote_files_steps(b):
+    q = b.ev(QUOTE_FILES)
+    names = ("sketch.png", "notes.pdf")
+    check(q["one"] == 1 and q["words"] == "the words of mine", f"quote, his files: his words alone from the words ({q})")
+    for k in ("tile", "pic"):
+        check(q[k] and "the words of mine" in q[k] and not any(n in q[k] for n in names),
+              f"quote, his files: picked on the {k}, his words, never a file's name ({q[k]!r})")
+    check(q["alone"] is None, f"quote, his files: a bubble of files alone gives no quote ({q['alone']!r})")
+    # 8c (Uhura 4): the tile as wide as the bubble's files, its Download and Open 44px under a finger
+    check(q["tw"] >= q["fw"] - 1 and q["as"] and min(q["as"]) >= (44 if q["touch"] else 32),
+          f"his files: the tile stretched to the bubble ({q['tw']} of {q['fw']}px), Download and Open {q['as']}px (touch {q['touch']})")
 
 
 def quote_desk_pass(b):
@@ -1202,7 +1362,8 @@ def deck_pass(b):
     f.click(".chth .chmore")
     b.wait(300)
     acts = fev("() => [...document.querySelectorAll('.chth .chsheet .chopt b')].map(x => x.textContent)")
-    check("Deploy" in acts and "Clear conversation" in acts, f"deck: their ⋯ has Deploy and Clear ({acts})")
+    check("Crew card ›" in acts and "Clear conversation" in acts and "Deploy" not in acts,
+          f"deck: their ⋯ has Clear and Crew card ›, Deploy on the card (8b) ({acts})")
     fev("() => chatSheet('')")
     b.fake.say_queued = True
     f.fill(".chth .chbox", "deck order")
@@ -1348,10 +1509,360 @@ def links_pass(b):
     check(b.url() == "chats/role-crew_yeoman", f"links: Back is the role's thread ({b.url()})")
 
 
+SHOTS = os.environ.get("QA_SHOTS", "")
+
+
+def shot(b, name):
+    if SHOTS:
+        b.page.screenshot(path=os.path.join(SHOTS, f"recipes-{name}-{'phone' if b.phone else 'desk'}.png"))
+
+
+def press(b, sel):
+    if b.phone:
+        b.tap(sel)
+    else:
+        b.page.click(sel)
+        b.wait(250)
+
+
+def recipes_steps(b):
+    """Recipes (docs/design/recipes.md) on the scratch server's real rows, the
+    model faked: the starters' sheet, the "/" list, a run and its result, Add
+    to #id, Run again; what gets written, and only on a tap."""
+    # the phone's pass wrote to the same scratch journal
+    b.boot()
+    b.ev("""async () => { for (const e of await api('/entries?limit=500')) if (e.kind === 'recipe') await api('/entries/' + e.id, { method: 'DELETE' }); }""")
+    b.boot()
+    count = "async () => (await api('/entries?limit=500')).filter(e => !e.deleted && e.kind === 'recipe').length"
+    press(b, b.row('data-id="computer-2"'))
+    box = ".chth .chbox"
+    press(b, box)
+    b.page.keyboard.type("/")
+    b.wait(150)
+    check(b.ev("() => !document.querySelector('.chrcpl').hidden"), "recipes: / opens the list")
+    check(b.ev("() => document.activeElement.classList.contains('chbox')"), "recipes: the box keeps the focus")
+    check(b.ev(count) == 0, "recipes: no recipe exists until a tap")
+    press(b, ".chrcpl .chrcps")
+    check(b.ev("() => !!document.querySelector('.chsheet[data-which=\"starters\"]')"), "recipes: the starters' sheet opens")
+    check(b.ev(count) == 0, "recipes: opening the sheet writes nothing")
+    shot(b, "starters")
+    # a refused write: said on its row, no success said, All still there
+    def refuse(r):
+        r.fulfill(status=500, body="{}") if r.request.method == "POST" else r.fallback()
+    b.page.route("**/entries", refuse)
+    press(b, '.chsheet [data-rcpnew="1"]')
+    b.wait(400)
+    row = b.ev("() => document.querySelector('.chsheet [data-rcpnew=\"1\"]').textContent")
+    check("not made" in row, f"recipes: a refused starter says so on its row ({row})")
+    shot(b, "starter-failed")
+    press(b, '.chsheet [data-rcpnew="all"]')
+    b.wait(1200)
+    check(b.ev(count) == 0, "recipes: All refused writes nothing")
+    check(b.ev("() => !document.querySelector('.chsheet [data-rcpnew=\"all\"]').hidden"), "recipes: and All stays for another try")
+    check("made:" not in b.ev("() => document.querySelector('#toast').textContent"), "recipes: and no success is said")
+    b.page.unroute("**/entries", refuse)
+    press(b, '.chsheet [data-rcpnew="0"]')
+    b.wait(400)
+    check(b.ev(count) == 1, "recipes: a tap makes that one")
+    check("made" in b.ev("() => document.querySelector('.chsheet [data-rcpnew=\"0\"]').textContent"), "recipes: and says so on its row")
+    press(b, '.chsheet [data-rcpnew="all"]')
+    b.wait(1200)
+    check(b.ev(count) == 8, f"recipes: All makes the rest ({b.ev(count)})")
+    b.ev("() => chatSheet('')")
+
+    ent = b.ev("""async () => { const r = await api('/entries', { method: 'POST', body: { kind: 'personal_log', title: 'Boiler day', content: 'We chose the small boiler.' } });
+                  const f = await api('/entries/' + r.id); if (!st.byId.has(f.id)) insertRow(f); st.sel = st.byId.get(f.id); return f.id; }""")
+    press(b, box)
+    b.page.keyboard.type("/")
+    b.wait(200)
+    n = b.ev("() => document.querySelectorAll('.chrcpl .chrcpr[data-rcprow]').length")
+    check(n == 8, f"recipes: the list has the eight ({n})")
+    if b.phone:
+        small = b.ev("() => [...document.querySelectorAll('.chrcpl .chrcpr')].filter(x => x.getBoundingClientRect().height < 44).length")
+        check(small == 0, "recipes: every row a 44px target")
+    shot(b, "list")
+    b.page.keyboard.type("deci")
+    b.wait(200)
+    names = b.ev("() => [...document.querySelectorAll('.chrcpl .chrcpr[data-rcprow] b')].map(x => x.textContent)")
+    check(names == ["decisions"], f"recipes: narrowed as he types ({names})")
+    if not b.phone:
+        b.page.keyboard.press("Escape")
+        b.wait(150)
+        check(b.ev("() => document.querySelector('.chrcpl').hidden"), "recipes: Escape shuts the list")
+        check(b.ev("() => document.querySelector('.chth .chbox').value") == "/deci", "recipes: and leaves his words")
+        check(b.ev("() => !!document.querySelector('.chth .chbox').offsetParent"), "recipes: and the thread is still up")
+        b.page.keyboard.press("Backspace")
+        b.page.keyboard.press("Backspace")
+        b.page.keyboard.press("Backspace")
+        b.page.keyboard.press("Backspace")
+        b.page.keyboard.press("Backspace")
+        b.page.keyboard.type("/")
+        b.wait(150)
+        b.page.keyboard.press("ArrowDown")
+        sel = b.ev("() => document.querySelector('.chrcpl [aria-selected=\"true\"] b').textContent")
+        check(sel.lower() != "a table", f"recipes: an arrow moves the mark ({sel})")
+        b.page.keyboard.press("ArrowUp")
+        b.page.keyboard.type("deci")
+        b.wait(150)
+        b.page.keyboard.press("Tab")
+        b.wait(100)
+        check(b.ev("() => document.querySelector('.chth .chbox').value") == "/decisions ", "recipes: Tab fills the name in")
+    before = len(b.fake.log)
+    b.fake.hold = True
+    if b.phone:
+        press(b, ".chrcpl .chrcpr[data-rcprow]")
+    else:
+        b.page.keyboard.press("Enter")
+    b.wait(250)
+    check(b.ev("() => document.querySelector('.chrcpl').hidden"), "recipes: the list goes as it runs")
+    check(b.ev("() => document.querySelector('.chth .chbox').value") == "", "recipes: the box is emptied")
+    check(b.ev("() => !!document.querySelector('.chth .chlog .chrcph')"), "recipes: the head is there before the answer")
+    b.fake.hold = False
+    route, body = b.fake.held.pop()
+    b.fake.answer(route, body)
+    b.wait(500)
+    sent = [x for x in b.fake.log[before:] if x[1] == "/chat"]
+    check(len(sent) == 1, f"recipes: one call to the model ({len(sent)})")
+    check(body.get("tools") == "none", "recipes: with no tools")
+    check("We chose the small boiler." in body.get("message", ""), "recipes: with the entry's text")
+    head = b.ev("() => document.querySelector('.chth .chlog .chrcph b').textContent")
+    check(head.lower() == "decisions", f"recipes: the result is headed with its name ({head})")
+    check("ran: List every decision" in b.ev("() => document.querySelector('.chth .chlog .chrcpf').textContent"), "recipes: its folded ran: line")
+    press(b, ".chth .chlog .chrcpf")
+    check(b.ev(f"() => !!document.querySelector('.chth .chlog .chrcpe[data-entry=\"{ent}\"]')"), "recipes: opened, what was sent")
+    shot(b, "result")
+    txt = "async id => (await api('/entries/' + id)).content"
+    check(b.ev(txt, ent) == "We chose the small boiler.", "recipes: nothing written by the run")
+    press(b, ".chth .chlog [data-rcp='add']")
+    b.wait(600)
+    got = b.ev(txt, ent)
+    check("> Computer added, " in got and "> **decisions**" in got and got.startswith("We chose the small boiler."),
+          f"recipes: the tap adds a crew block ({got[:120]!r})")
+    check("added to #" in b.ev("() => document.querySelector('.chth .chlog .chrcpa').textContent"), "recipes: and says so where the button was")
+    check(b.ev("id => st.byId.get(id).content.includes('Computer added')", ent), "recipes: the row here has it too")
+    # moved under it: a 412, said on the row, and Retry lands
+    press(b, ".chth .chlog [data-rcp='again']")
+    b.wait(500)
+    b.ev("id => { st.byId.get(id).last_modified_at_utc = '2020-01-01T00:00:00Z'; }", ent)
+    press(b, ".chth .chlog .chm:last-child [data-rcp='add']")
+    b.wait(600)
+    check("changed since" in b.ev("() => document.querySelector('.chth .chlog .chm:last-child .chrcpa').textContent"), "recipes: a moved entry refuses the add, said in place")
+    shot(b, "add-failed")
+    press(b, ".chth .chlog .chm:last-child [data-rcp='add']")
+    b.wait(600)
+    check(b.ev(txt, ent).count("Computer added") == 2, "recipes: Retry adds it once")
+    if not b.phone:
+        b.ev("() => { closeOv(); }")
+        b.wait(300)
+        b.ev("() => pickMode(true)")
+        b.ev("id => pickToggle(id)", ent)
+        b.wait(150)
+        check(b.ev("() => !document.querySelector('#pkrcp').disabled"), "recipes: Recipe is live with a pick")
+        press(b, "#pkrcp")
+        b.wait(300)
+        shot(b, "pick")
+        check(b.ev("() => document.querySelector('#pkq') && !!document.querySelector('#pkq').offsetParent"), "recipes: it asks which")
+        b.page.keyboard.type("timeline")
+        b.wait(200)
+        b.page.keyboard.press("Enter")
+        b.wait(600)
+        check(b.ev("() => (chat.msgs.filter(m => m.rcp).pop() || {rcp:{}}).rcp.name") == "a timeline", "recipes: and runs on the picks")
+        b.ev("() => pickMode(false)")
+
+
+def recipes_pass(b):
+    recipes_steps(b)
+
+
+# The + sheet with a toast up (Number One's review of 5c): a sheet's choices
+# never under the toast, whichever came first, at 393x852 and at 320 wide;
+# and the list opened under a finger leaves no focus ring on its back button.
+OVERLAP = """() => { const t = document.querySelector('#toast'), r = t.getBoundingClientRect();
+  if (!t.classList.contains('on')) return 'no toast';
+  return [...document.querySelectorAll('#chnewsc .chopt')].map(o => o.getBoundingClientRect())
+    .filter(o => o.width && o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top).length; }"""
+
+
+def plus_pass(b):
+    TOAST = "() => toast('Number One is waiting on your answer', false, { label: 'Answer', fn() {} })"
+    for w, h in ((393, 852), (320, 852)):
+        b.page.set_viewport_size({"width": w, "height": h})
+        b.boot("chats")
+        b.wait(400)
+        on = b.ev("() => document.activeElement && document.activeElement.id")
+        check(on != "chclose", f"plus {w}: the list opened under a finger leaves the focus off its back button ({on!r})")
+        b.ev(TOAST)
+        b.wait(300)
+        b.tap("#chnew")
+        b.wait(400)
+        check(b.ev("() => !document.querySelector('#chnewsc').hidden"), f"plus {w}: + opens the sheet")
+        n = b.ev(OVERLAP)
+        check(n == 0, f"plus {w}: a toast up first sits over none of the sheet's choices ({n})")
+        b.ev(TOAST)   # and one that comes while the sheet is up
+        b.wait(400)
+        n = b.ev(OVERLAP)
+        check(n == 0, f"plus {w}: a toast arriving over the sheet sits over none of its choices ({n})")
+        b.ev("() => chatNewSheet(false)")
+        b.wait(200)
+        bot = b.ev("() => document.querySelector('#toast').style.bottom")
+        check(not bot or b.ev("() => { const r = document.querySelector('#toast').getBoundingClientRect(); return r.bottom > innerHeight - 120; }"),
+              f"plus {w}: the sheet gone, the toast back at the foot ({bot!r})")
+
+
+# Number One's question card and the wait's toast (Uhura's final verdict,
+# 3a and 3b): the card inside the thread's pane with equal insets, its last
+# choice inside it; and "Number One is waiting on your answer" never over
+# his own thread - a cold load straight into it, or his row tapped with the
+# toast up - while it still shows over the list, the journal and another
+# engineer's thread.
+CARD = """() => { const c = document.querySelector('.chth .chqcard');
+  if (!c || c.hidden) return null;
+  const r = c.getBoundingClientRect(), q = c.closest('.chth').getBoundingClientRect(), R = Math.min(q.right, innerWidth);
+  const ps = [...c.querySelectorAll('.oqc')].map(b => b.getBoundingClientRect()).filter(b => b.width);
+  return { l: Math.round(r.left - q.left), r: Math.round(R - r.right), pill: Math.round(R - Math.max(...ps.map(b => b.right))), n: ps.length }; }"""
+TOAST_ON = "() => { const t = document.querySelector('#toast'); return t.classList.contains('on') ? t.textContent : ''; }"
+
+
+def no1_pass(b):
+    b.fake.eng["number-one"]["status"] = "blocked"
+    b.fake.eng["number-one"]["poll"] = {"ask": json.loads((pathlib.Path(__file__).parent / "hermes_asks.json").read_text())["asks"]["clarify"]}
+    for w, h in ((393, 852), (320, 852), (669, 867)) if b.phone else ((1280, 800),):
+        b.page.set_viewport_size({"width": w, "height": h})
+        # the cold load straight into his thread: the list lands before #ov is up
+        b.boot("chats/eng-number-one")
+        b.wait(1500)
+        c = b.ev(CARD)
+        check(c and c["n"] >= 2, f"no1 {w}: his question card is up with its choices ({c})")
+        if c:
+            check(c["l"] >= 0 and c["r"] >= 0 and abs(c["l"] - c["r"]) <= 1,
+                  f"no1 {w}: the card inside the pane, equal insets left and right ({c})")
+            check(c["pill"] >= c["r"], f"no1 {w}: its last choice inside the card ({c})")
+        t = b.ev(TOAST_ON)
+        check("waiting on your answer" not in t, f"no1 {w}: a cold load into his thread puts no wait toast over it ({t!r})")
+    # the toast over the list, then his row tapped instead of its Answer;
+    # beside the list (the desk) the chats open on his thread, so no toast
+    if b.phone:
+        b.page.set_viewport_size({"width": 393, "height": 852})
+    b.boot("chats")
+    b.wait(1200)
+    t = b.ev(TOAST_ON)
+    check(("waiting on your answer" in t) == b.phone and (b.ev(PANE) == "eng-number-one") != b.phone,
+          f"no1: over the phone's list the wait is said, beside it his thread is shown instead ({t!r}, {b.ev(PANE)!r})")
+    if b.phone:
+        b.tap(b.row('data-eng="number-one"'))
+    else:
+        b.page.locator(b.row('data-eng="number-one"')).first.click(position={"x": 24, "y": 20})
+    b.wait(600)
+    check(b.url() == "chats/eng-number-one", f"no1: his row opens his thread ({b.url()})")
+    t = b.ev(TOAST_ON)
+    check("waiting on your answer" not in t, f"no1: his thread opened from the row takes the wait toast down ({t!r})")
+    for path, where in (("", "the journal"), ("chats/eng-reyes-a1", "another engineer's thread")):
+        b.boot(path)
+        b.wait(1200)
+        t = b.ev(TOAST_ON)
+        check("waiting on your answer" in t, f"no1: over {where}, the wait is still said ({t!r})")
+    # the Crew view opened cold: its ‹ given no ring nobody chose (Uhura's #5
+    # holdout), as the chats' list leaves its back button alone
+    b.boot("queue")
+    b.wait(600)
+    on = b.ev("() => document.activeElement && document.activeElement.id")
+    check(on != "qback", f"no1: the Crew view opened leaves the focus off its back button ({on!r})")
+
+# The closing polish (Number One's order of 11-30, after the rebuild's
+# acceptance): 1. the split opens on Number One's thread when he waits on an
+# answer, shown and not read until a tap in it, the phone's list unchanged;
+# 2. at 669 the toast over the thread's pane, never the list's rows; 3. Notes,
+# Open questions, Routines and the Code picker open with the focus on their
+# heading, no ring round a ‹ nobody chose; 4. the Computer's older threads
+# folded under one "Older (n)", nothing unread in the fold; 5. a long seat
+# name cut on the list's one line, its header the thread's height.
+SEEN = "() => (JSON.parse(localStorage.getItem('lcars.eng.seen') || '{}'))['number-one']"
+PANE = "() => { const m = chatFull(); return m && m.id && getComputedStyle(m.title).display !== 'none' && m.title.getBoundingClientRect().width ? m.id : ''; }"
+UNDER = """() => { const t = document.querySelector('#toast').getBoundingClientRect(), rows = document.querySelector('#chrows'), rr = rows.getBoundingClientRect();
+  const th = document.querySelector('.chth').getBoundingClientRect();
+  const n = [...rows.querySelectorAll('.chrow')].map(b => b.getBoundingClientRect())
+    .filter(b => b.bottom > rr.top && b.top < rr.bottom && b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top).length;
+  const m = document.querySelector('#toast .tmsg'), lh = parseFloat(getComputedStyle(m).lineHeight) || 18;
+  return { lines: Math.round(m.getBoundingClientRect().height / lh), n, inPane: t.left >= th.left - 1 && t.right <= th.right + 1, t: [t.left | 0, t.right | 0], th: [th.left | 0, th.right | 0] }; }"""
+HDR = """() => { const s = document.querySelector('#chlstat'), f = s.lastElementChild, h = q => document.querySelector(q).getBoundingClientRect().height;
+  const lh = parseFloat(getComputedStyle(s).lineHeight) || 20;
+  return { lines: Math.round(s.getBoundingClientRect().height / lh), clipped: !f || f.getBoundingClientRect().right <= s.getBoundingClientRect().right + 1,
+           list: Math.round(h('.chlistp .chhdr')), th: Math.round(h('.chth .chhdr')), text: s.textContent }; }"""
+OLDER = """() => { const d = [...document.querySelectorAll('#chrows details.chold')].find(x => /^Older/.test(x.querySelector('summary').textContent));
+  const ids = [...document.querySelectorAll('#chrows .chrow[data-id^="computer-"]')].filter(b => !b.closest('details')).map(b => b.dataset.id);
+  return { sum: d ? d.querySelector('summary').textContent.trim() : '', folded: d ? [...d.querySelectorAll('.chrow')].map(b => b.dataset.id) : [], ids }; }"""
+
+
+def polish_pass(b):
+    w0 = 1280 if not b.phone else 393
+    # 1. Number One not waiting: the split's pane says "pick a conversation"
+    if not b.phone:
+        b.boot("chats")
+        b.wait(1200)
+        check(b.ev(PANE) == "", f"polish 1: nothing waits, nothing picked: the pane stays empty ({b.ev(PANE)!r})")
+    b.fake.eng["number-one"]["status"] = "blocked"
+    b.fake.eng["number-one"]["poll"] = {"ask": json.loads((pathlib.Path(__file__).parent / "hermes_asks.json").read_text())["asks"]["clarify"]}
+    for w, h in ((669, 867), (600, 867), (393, 852)) if b.phone else ((1280, 800),):
+        b.page.set_viewport_size({"width": w, "height": h})
+        b.boot("")
+        # his last words not seen: an old mark, kept until a tap in his thread
+        b.ev("() => { const m = JSON.parse(localStorage.getItem('lcars.eng.seen') || '{}'); m['number-one'] = 5; localStorage.setItem('lcars.eng.seen', JSON.stringify(m)); }")
+        b.boot("chats")
+        b.wait(2500)
+        want = "" if w < 600 else "eng-number-one"
+        check(b.ev(PANE) == want, f"polish 1 {w}: the chats opened, {'the list alone' if not want else 'his waiting thread in the pane'} ({b.ev(PANE)!r})")
+        check(b.url() == "chats", f"polish 1 {w}: the url still the list's ({b.url()})")
+        check(b.ev(SEEN) == 5, f"polish 1 {w}: nothing marked read without his tap ({b.ev(SEEN)})")
+        if want and w == 669 and b.ev(PANE):
+            b.tap(".chth .chlog")
+            b.wait(2500)
+            check((b.ev(SEEN) or 0) > 5, f"polish 1 {w}: a tap in his thread reads it ({b.ev(SEEN)})")
+    b.fake.eng["number-one"]["status"] = "idle"
+    # 2. the toast over the thread's pane, the list's rows clear; words that
+    # fit on one line (Number One's review: from the pane's middle it wrapped)
+    for w, h in ((669, 867), (393, 852)) if b.phone else ((1280, 800),):
+        b.page.set_viewport_size({"width": w, "height": h})
+        b.boot("chats")
+        b.wait(1000)
+        b.ev("() => toast('archived: the boiler quote', false, { label: 'Undo', fn: () => {} })")
+        b.wait(600)
+        u = b.ev(UNDER)
+        if w > 600:
+            check(u["n"] == 0 and u["inPane"], f"polish 2 {w}: the toast over the thread's pane, on none of the list's rows ({u})")
+        check(u["lines"] == 1, f"polish 2 {w}: words that fit stand on one line ({u})")
+    # 3. the views open with the focus on their heading, not their ‹
+    for path, back in (("notes", "ntback"), ("questions", "oqback"), ("routines", "rtback"), ("code", "codpback")):
+        b.boot(path)
+        b.wait(600)
+        on = b.ev("() => document.activeElement && document.activeElement.id")
+        check(on != back and b.ev("() => getComputedStyle(document.activeElement).outlineStyle === 'none'"),
+              f"polish 3 {path}: opened with no ring, the focus off its back button ({on!r})")
+    # 4. the Computer's older threads folded, an unread one never
+    b.page.set_viewport_size({"width": w0, "height": 852 if b.phone else 800})
+    b.boot("chats")
+    b.ev("() => { chatFind('computer-19').mark = true; chatListPaint(); }")
+    o = b.ev(OLDER)
+    check(o["sum"] == "Older (6)", f"polish 4: the older six under one row ({o['sum']!r})")
+    check("computer-1" in o["ids"] and "computer-19" in o["ids"] and not {"computer-1", "computer-19"} & set(o["folded"]),
+          f"polish 4: the unread kept out of the fold ({o})")
+    check(len(o["ids"]) == 6, f"polish 4: the newest five and the unread one shown ({o['ids']})")
+    # 5. a long seat name: the list's line one row, cut, the headers one height
+    if b.phone:
+        b.fake.eng["mendez-b2"]["title"] = "Lieutenant Commander Annabelle Featherstone-Whittingham"
+        for w in (669, 600):
+            b.page.set_viewport_size({"width": w, "height": 867})
+            b.boot("chats/eng-reyes-a1")
+            b.wait(1200)
+            hd = b.ev(HDR)
+            check("working:" in hd["text"] and hd["lines"] == 1 and hd["clipped"], f"polish 5 {w}: the seat's long name cut on one line ({hd})")
+            check(abs(hd["list"] - hd["th"]) <= 1, f"polish 5 {w}: the list's header the thread's height ({hd})")
+        b.fake.eng["mendez-b2"]["title"] = "Lt. Mendez"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", choices=["chromium", "webkit"], default="chromium")
-    ap.add_argument("--only", default="", help="comma list: swipe,thread,reports,engineer,voice,talk,desk,quote,quotedesk,blocks,blocksdesk,deck,deckdesk,links")
+    ap.add_argument("--only", default="", help="comma list: boot,bootdesk,swipe,thread,reports,engineer,chip,voice,talk,desk,quote,quotedesk,blocks,blocksdesk,deck,deckdesk,links,recipes,recipesdesk,plus,no1,no1desk,polish,polishdesk")
     o = ap.parse_args()
     tmp = pathlib.Path(killclean.mkdtemp(prefix="lcars-qachat-", dir=os.path.expanduser("~/.cache")))
     binary = os.environ.get("LCARS_TEST_BIN")
@@ -1360,13 +1871,17 @@ def main():
         rig.build(binary)
     os.environ["LCARS_UI_DIR"] = str(rig.UI)
     srv = rig.Server(binary, tmp)
-    passes = [("swipe", swipe_pass, True), ("thread", thread_pass, True), ("reports", reports_pass, True), ("engineer", engineer_pass, True),
+    passes = [("boot", boot_pass, True), ("bootdesk", boot_pass, False), ("swipe", swipe_pass, True), ("thread", thread_pass, True), ("reports", reports_pass, True), ("engineer", engineer_pass, True), ("chip", chip_pass, True),
               ("voice", voice_pass, True), ("talk", talk_pass, True), ("desk", desk_pass, False),
               ("quote", quote_pass, True), ("quotedesk", quote_desk_pass, False),
               ("blocks", blocks_pass, True), ("blocksdesk", blocks_desk_pass, False), ("deck", deck_pass, True),
               ("deckdesk", deck_desk_pass, False),
               # last: its crew report would be one more in the reports pass's
-              ("links", links_pass, True)]
+              ("links", links_pass, True),
+              # after it: they write real rows to the scratch journal
+              ("recipes", recipes_pass, True), ("recipesdesk", recipes_pass, False), ("plus", plus_pass, True),
+              ("no1", no1_pass, True), ("no1desk", no1_pass, False),
+              ("polish", polish_pass, True), ("polishdesk", polish_pass, False)]
     try:
         with sync_playwright() as p:
             for name, fn, phone in passes:

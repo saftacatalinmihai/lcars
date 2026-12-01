@@ -192,16 +192,16 @@
   },
   "quarters": {
    "size": 1024,
-   "wire": 597676,
+   "wire": 600266,
    "base": {
     "codec": "etc1s",
     "size": 1024,
-    "bytes": 155849
+    "bytes": 158459
    },
    "norm": {
     "codec": "etc1s",
     "size": 1024,
-    "bytes": 102496
+    "bytes": 102476
    },
    "orm": {
     "codec": "etc1s",

@@ -1,0 +1,1 @@
+{"type": "result", "subtype": "error_during_execution", "is_error": true, "duration_ms": 2412, "num_turns": 1, "result": "Failed to authenticate. API Error: 401 OAuth session expired", "session_id": "00000000-0000-4000-8000-000000000000", "total_cost_usd": 0, "usage": {"input_tokens": 1480, "output_tokens": 96}}

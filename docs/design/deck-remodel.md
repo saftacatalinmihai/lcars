@@ -543,6 +543,674 @@ estimate includes one re-roll of its images.
     2026-10-30): the arboretum's pot plant generated and not kept, the
     troughs' greens not made (slice 9's "Built" says why).
 
+11. **Texture memory on a walk** (Number One's order, 2026-10-31): the
+    textures held after deckmem's iPhone walk (graphics low, 393x852 at
+    3x) under 180 MB, the GPU's peak under 400 MB, with no look changed,
+    no slower room entry, no new draw call. **Built** (2026-10-31):
+    deckmem `--trace` first, the textures by where they were made (three
+    served through a stand-in that hooks `Texture.uuid`; the atlases,
+    the bridge's maps and the environment named `atlas:`, `map:`,
+    `env:`) and each room's entry timed. Then the cuts: deck 8's floor
+    AO an R8 `DataTexture` (one channel of four, every level);
+    `releaseAtlases()` at the end of `unloadDeck`, a generated room
+    type no placement uses giving back its atlas (deck 8's boot rooms,
+    the hull and a patch's glb held); and on low only, the panel pool 6
+    readings of 20, the spot shadows 512, the environment's PMREM 128,
+    the crew's webps and the rug 512 (`lowSize`; `applyGfx` puts each
+    back on a change of level). Measured (headless, software GL, one
+    loop before, three after):
+
+    | at the loop's end, MB | before | after |
+    |---|---|---|
+    | canvases (the panel pool, labels, the rug) | 102.5 | 59.8 |
+    | room atlases | 51.0 | 40.0 |
+    | procedural texSets | 36.3 | 36.3 |
+    | shadow maps | 32.0 | 8.0 |
+    | crew | 24.3 | 3.0 |
+    | floor AO | 10.2 | 2.6 |
+    | environment | 6.0 | 1.5 |
+    | **all textures** | **272.6** | **167.5** |
+
+    The GPU's peak (deck 12's end) 469.6 to 373.8 MB, the boot 274 to
+    205; every loop ends at 167.5, `--check` passes (the living crew's
+    bone textures, made the first frame a person is drawn, now counted
+    apart from a leak). Room entries: median 4991 to 4515 ms, p90 9840
+    to 10342 (25 entries before, 75 after: the same within the noise).
+    deckshots at low and high, main beside the branch: the same
+    pictures (a walking crewman's stride apart); at low calls down 1 to
+    11 a look (6 panel materials batch into fewer draws than 20),
+    triangles within 0.01% (high counts only the composer's last pass).
+    The texSets are left whole (halving them on low shows). An iPhone
+    holds the KTX2 atlases as ETC2, half of headless's RGBA8, so the
+    win there is mostly the canvases'. A graphics readout with
+    `WEBGL_multi_draw` and the texture bytes: slice 12. The report:
+    <https://<server>/media/reports/2026/11/deck-remodel-slice-11-texture-memory-on-a-walk-46772515.html>.
+12. **The calls on a phone** (Number One's order, 2026-10-31): a readout
+    the captain's iPhone can answer with, then the bridge's worst looks on
+    low (59-209 calls a look against a phone's ~120), with no look
+    changed. **Built** (2026-10-31):
+    - **The readout.** A tap on the fps line, or `?stats` in the URL, adds
+      a line under it (on a phone, under the hand's slots, where the
+      buttons leave it legible): the level and pixel ratio, the last
+      frame's calls and triangles (every pass: `renderer.info` reset by
+      hand at the frame's start while it is shown), the textures three
+      holds and the bytes of those the deck can find (an estimate from
+      each image's size and format), and `multi_draw yes|NO`. Nothing is
+      computed while it is off. Headless Chromium says yes.
+    - **Measured first.** deckshots `--calls-by` and a dump of every draw
+      of the bridge's aft look (yaw pi, 187 calls): ~45 were the deck's
+      merges a material (drawn in every look), ~15 the crew, and ~100
+      the rooms aft of the bridge, behind its closed doors, which only
+      frustum culling stands in front of. Of those, what repeated: 22 door
+      leaves (one material, two meshes a door), 11 door names (a canvas
+      and a material each), the ready room's six fish (a material each),
+      the concourse's hologram (seven meshes of one material), the
+      planters' four soils and the specimens' glows (a material each).
+    - **The cuts.** Deck 8's doors outside the wings' cells in one
+      `BatchedMesh` (`batchDoors`, slice 2's door batch made a function);
+      its door names on one atlas (`nameBootPlates`; mergeStatic draws
+      them in one call); the fish one `InstancedMesh`, their colours the
+      instances'; the hologram one mesh (additive, no depth written: the
+      order never showed; its normals baked by each part's plain 3x3, as
+      the shader read them - the old and new drawn side by side at five
+      poses differ by at most 1/255 but for 3 edge pixels); one soil
+      material, one specimen glow a colour.
+    - **Numbers** (deckshots, low, 390x844 at 3x, main beside the branch):
+      the 48 looks 4796 to 4495 calls; the bridge 58/60/187/56 to
+      58/58/146/55; the corridor's worst 147 to 152 (its crew nearer the
+      camera) and 137 to 117; the ready room's 132 to 106, Ten Forward's
+      118 to 99, the concourse's 200 to 171, the wing lab's 230 to 205.
+      Triangles equal look for look but where the walking crew, the
+      turning hologram, the asteroids or the plants were elsewhere (a
+      pixel diff of every pair, and the large ones seen). Boot 36.7 s to
+      36.4. High: the same pictures (the same causes). deckmem `--check`
+      on low passes, every loop ending at 168.2 MB of textures (slice 11:
+      167.5; the names' atlas filled to whole rows), the peak 374.7.
+    - **Not reached:** the bridge's aft look is still 146, over a phone's
+      ~120. What is left there is not repeated: it is the rooms aft of a
+      closed door. A cull of them while the player is on the bridge and
+      both its doors are shut (the wings' `wingCells` rule, made for the
+      bridge) would take ~70 more, and is a slice of its own.
+    - **Only a real iPhone can tell** whether Safari has
+      `WEBGL_multi_draw` (`?stats`); without it every `BatchedMesh` - the
+      generated decks' and now deck 8's doors - draws its pieces one call
+      each, and the phone's real counts are above these.
+    The report:
+    <https://<server>/media/reports/2026/11/deck-remodel-slice-12-the-calls-on-a-phone-b3fd4e76.html>.
+13. **The rooms aft of a shut bridge** (Number One's order, 2026-10-31):
+    while the player is on the bridge and its doors are shut, the rooms
+    aft of it are not drawn, and draw again in the frame a door starts to
+    part or the player steps out; the crew, the bridge, the hull, the
+    stars and the skylight left alone. **Built** (2026-11-01):
+    - **What is hidden** (`aftObjects`): every object of the scene wholly
+      aft of the bridge's bulkhead (`AFT_Z`), inside the deck, and under
+      the corridor's roof slab (`AFT_Y`) - never the shell, space, a crew
+      member (their models and instanced parts), the player, pads, an
+      architect's patch, the wings' cells, a light, or a group holding
+      one. The roof's limit is a sight line: the drum is open above the
+      corridor's mouth, and two slits beside the bulkhead over its door
+      see across the corridor's roof to the arboretum's forward wall, 18 m
+      aft (the first pair on low showed it gone; a raycast through the
+      slit found it). The list is cached, made again when the scene's
+      children change in number.
+    - **When** (`aftHidden`): deck 8, not on the map, not mid-transport,
+      not in XR, not on a frame that redraws the shadow maps, the player
+      forward of z -28.05 (the doorway), and every door within the drum
+      at rest shut - the corridor's and both lifts' (one parting, or a
+      lift's opening, draws everything: the safe side).
+    - **How**: hidden for the frame's main render only (`aftHide`, then
+      `aftShow` in a `finally`), not set for good as `wingCells` does:
+      the frame's own logic sets these objects' visibility too (the
+      arboretum's plants, the pads, a stand-in as its model lands), and a
+      lasting hide would fight it. Nothing is left to undo on a deck
+      change, a transport or a door.
+    - **Numbers** (deckshots, low, 390x844 at 3x, main beside the branch,
+      both with the drum's doors shut and the two walkers sent to the
+      corridor's far end by `--eval`; without it the look catches a door
+      open, where drawing aft is right): the bridge's aft look **124 to
+      65 calls** (triangles 870 k to 614 k, its picture identical); the
+      other three 58/58/55 to 55/56/52; every look off the bridge equal
+      within one call (the crew) and equal triangles; the 52 looks 4959
+      to 4887. Four looks added for the doorway: the door open, in the
+      doorway, a step out (aft and forward) - 134/134/131/91 to
+      135/133/128/91, the cull off in each. Every pair's pixel diff, the
+      large ones seen: the viewscreen, the asteroid, the pond, the plants,
+      the wing lab's dome, the nebula and the walkers (and a side door a
+      walker had opened), never a room missing. Boot 37.9 s to 40.0 (a
+      loaded box; the cull's cost is a list walk a frame). High (its counters
+      see only the composer's last pass, so pictures only): the bridge's
+      four looks 0.15/0.05/0.0/0.06%; elsewhere the hologram, the asteroids
+      and high's grain (3.4% in deck 12's sickbay too, where the cull
+      never runs). deckmem `--check` on low passes: 168.2 MB of textures
+      at every loop's end, the peak 374.7, as slice 12.
+    - deckboot.js's `aftCulling`: hidden behind the shut door, drawn when
+      it parts, in the doorway, in the corridor, in Ten Forward and on a
+      shadow frame.
+    The report:
+    <https://<server>/media/reports/2026/11/deck-remodel-slice-13-the-cull-aft-of-the-bridge-2c487621.html>.
+
+14. **Texture memory, round 2** (Number One's order, 2026-11-01): what
+    costs no look out of low's two big buckets on a walk, the texSets
+    (36.3 MB) and the canvases (60.6 MB). **Built** (2026-11-01):
+    - **texSets** (`greyTex`): a set's tone and roughness were two RGBA
+      canvases, 8 bytes a texel for 2 of information. They are now one
+      `DataTexture`, the tone in red and the roughness in green (the
+      channel three's roughness map reads), RG8, or R8 for a set with no
+      roughness: the set's `map` and `roughnessMap` are the one texture.
+      The map chunk reads it as grey under `GREY_MAP`
+      (`diffuseColor.rgb *= sampledDiffuseColor.rrr`), a define put in
+      by a hook (`hookShader`, so it composes with the cove's); the hook
+      is added from `Material.prototype.onBeforeRender`, which three calls
+      before it looks up the program, so a plain `.clone()` given a set's
+      maps (the bridge's wall) is caught too. The same bytes, filtering
+      and mips as before; rows written bottom up (a DataTexture has no
+      flipY). The normal maps are left RGBA. A map swapped later for a
+      colour one (bridgeTiles' KTX2 carpet and wall, over the set's) drops
+      the hook again, its key leaving the program's: the first build kept
+      it, and the bridge's maroon carpet and warm wall were read grey -
+      seen in the pairs at the >4 level (28% of the bridge's forward look),
+      not at >24; fixed, and the bridge and corridor shot again, main and
+      branch under one watch (the night watch is the clock's): low at most
+      0.25% over 24, high's bridge edges and its ring's bloom.
+    - **Numbers** (deckmem `--trace`, low, 393x852, main beside the branch):
+
+      | at the walk's end    | main     | branch   |
+      |----------------------|----------|----------|
+      | texSets              | 36.3 MB (34) | 18.5 MB (23) |
+      | canvases             | 60.6     | 60.6     |
+      | atlases              | 40.0     | 40.0     |
+      | GL, unnamed          | 8.0      | 7.3      |
+      | the rest (shadows 8, crew 3, AO, sky, ...) | 23.3 | 23.3 |
+      | all textures         | 168.2    | 149.7    |
+      | GPU in all           | 261.7    | 243.2    |
+      | textures at boot     | 134.1    | 115.6    |
+      | GPU peak             | 368.8    | 356.2    |
+      | programs (boot / end)| 57 / 69  | 60 / 72  |
+
+      deckmem `--check` passes (3 loops, every end 149.7 MB; after the
+      fix above again, 149.8). Three programs more, the GREY_MAP
+      variants; no draw call more (deckshots low: the
+      48 looks 4488 to 4496, each within one call, the crew). Room entry
+      median 4604 ms, p90 9556 (slice 11: 4515 / 10342). Every pair's
+      pixel diff, the large ones seen: the hologram, the plants, the
+      walkers and the viewscreen, never a texture. High (pictures only:
+      its counters see the composer's last pass) the same causes, the
+      hologram (27%) and the grass.
+    - **The other questions, answered:** every mip level is needed (the
+      tiles are minified across a room; without them they alias); the
+      sets held at the walk's end are deck 8's, where it ends; no two
+      are the same (the panel and the bridge's panel differ by the
+      reveal); every set uploaded is drawn (23 textures).
+    - **Canvases: nothing without a look change.** At the walk's end the
+      60.6 MB are all deck 8's: the panel pool and consoles, 11 1024x512
+      at 2.67 MB (6 pooled readings, the bridge's 4 consoles, the ready
+      room's PADD); the label atlases, 2 at 4 MB; corridorDress's 3+3+2;
+      the door names' atlas, 2; a painting, 1.7. All of it is text read up
+      close, mips needed; anything smaller is a resolution cut, which
+      shows. Letting go of deck 8's canvases on another deck would lower
+      only the peak, at a re-upload on the way back.
+    - **Offered, not done:** the normal maps as RG8 with z rebuilt in the
+      shader, ~7 MB of their ~14.7, the pixels moving a level or two (z
+      quantised, the mips averaged otherwise): a slice of its own if
+      wanted.
+    The report:
+    <https://<server>/media/reports/2026/11/deck-remodel-slice-14-texture-memory-round-2-1608d193.html>.
+
+15. **The calls on low, round 2** (Number One's order, 2026-11-01):
+    every one of deckshots' 52 low looks under a phone's ~120 calls, or
+    the numbers that say why not; no look changed. **Built**
+    (2026-11-01), three cuts, all in deck.html:
+    - **Colour families** (`famKey`, `mergeFamily` in `mergeStatic`):
+      M's materials that differ by their colour alone (the carpets on one
+      texture set, the pebble fabrics and leathers, the glows, ashlar,
+      foliage) merged as one, in a copy of the first with the colour white
+      and each member's linear colour in its vertices: diffuse x vColor is
+      1 x c, the same pixels. Not for a transparent, hooked, dressed or
+      attribute-carrying material, one whose maps change later
+      (`userData.ownMaps`, bridgeTiles' carpet and wall), or under
+      `?lightmap`. ~5 calls a deck 8 look.
+    - **The wings' cells batched** at boot as a generated deck's
+      (`batchDeck(wingCells, doors)`), their doors with them: the cells'
+      39 door leaves and their walls had been a mesh each. Wing lab 3,
+      205 to 148. An architect patch can no longer lift a code-built prop
+      out of a wing street (`propLift` refuses a batched corridor, as on
+      the generated decks).
+    - **Rooms behind shut doors** (`roomRects`, `roomsHidden`, `roomHide`,
+      `roomShow`), slice 13's aft rule made for every room of deck 8: a
+      room (a named zone's rect of 6 m² or more, not the corridor's, the
+      concourse's or a lift's) whose every door is shut, with the eye
+      outside it, is not drawn by the main render, put back the moment it
+      ends; never on a shadow frame, the map, a transition or XR. Taken:
+      what lies wholly inside one of its rects, under the corridor's roof,
+      by aftObjects' exclusions (the crew, pads, pins, patches, lights),
+      and a merge of a material found only in rooms (`roomTag`), taken
+      while every one of its rooms is. A wall is never inside a room's
+      floor rect, so the corridor's face of it stays. Tried first and
+      dropped: deck 8's merges split by room - a room's share apart from
+      the corridor's is a call more wherever both are drawn (a room's own
+      look, a door open; the bridge's aft view 132 to 144), and the shared
+      rest is drawn anyway. With tags, no material costs more than on main.
+    - **Numbers** (deckshots low, 393x852 at 3x, the bridge's drum shut
+      and the walkers away, slice 13's four doorway views; main beside
+      the branch, calls a look):
+
+      | | main | branch |
+      |---|---|---|
+      | the 52 looks' calls | 4862 | 4332 |
+      | looks over 120 | 11 | 6 |
+      | the worst | 205 (wing lab 3) | 142 (concourse 0) |
+      | corridor 0 / 2 | 124 / 123 | 101 / 112 |
+      | sickbay 0 / 3 | 126 / 129 | 95 / 94 |
+      | bridge, door open / out aft | 134 / 132 | 105 / 123 |
+
+      Boot 36.6 s to 37.7 s (the same within a run's spread).
+    - **The six still over, and why:** concourse 0 (142: the crew's
+      skinned meshes 24, the screens' canvases 31, custom shaders 19, the
+      models 57), wing lab 3 (136: deck 8's shared merges and canvases
+      seen down the wing), deck 12's sickbay 3 and corridor 3 (141, 122:
+      81 and 69 of a generated deck's cell meshes no batch takes, the
+      canvases and shader materials), the bridge's doorway and aft views
+      (121, 123: a door open, so no cull; the crew 24-28). What is left
+      is one call a canvas, a skinned walker's parts, a model's
+      materials: an atlas of the canvases, the crew instanced, or the
+      models' materials merged - each a slice of its own.
+    - Every pair's pixel diff (over 24 and over 4 of 255) looked at, low
+      and high (high: pictures only, its counters see the composer's last
+      pass): the hologram, the black hole's disc, the planet, the water,
+      the grass and leaves in the air, the walkers and a door they open,
+      high's grain; never a surface the cuts touch.
+    - **Memory** (deckmem `--check`, low, 3 loops): passes. The walk's end
+      244.3 MB GPU (main 243.2), the peak 357.2 (356.2), 36 textures more
+      (179 to 143: the batches' small data textures), programs 73 (72),
+      room entry median 4746 ms, p90 9590 (4668, 9542). Its first run
+      failed, textures rising 173 to 177 between loops: no leak, but a
+      culled room's textures (three KTX2 maps, the pond's canvas) first
+      uploaded when a door parted on loop 2. They are now uploaded when
+      the room's list is made (`roomWarm`, `renderer.initTexture`), as
+      main's first frame does: 177, 177, 179 (the crew's bones).
+    The report:
+    <https://<server>/media/reports/2026/11/deck-remodel-slice-15-the-calls-on-low-round-2-77d5754e.html>.
+16. **A generated deck's leftovers, and the sofa** (Number One's order,
+    2026-11-01): the cell meshes no batch took on a generated deck, and
+    slice 9's sofa a shade greyer than the cabins' taupe; no look changed,
+    no credits. **Built** (2026-11-01):
+    - **What escaped the batch** (a dump of one frame's draws of deck 12's
+      sickbay look 3, 141 calls): of its 82 cell draws outside a batch,
+      ~26 were floors - each corridor cell's floor occlusion is its own
+      atlas (bakeAO), so its carpet a clone of its own, a material no
+      other cell shares - and ~30 label canvases: each cell's door names'
+      and section numbers' atlases, and a lift door's plate. The rest are
+      a cell's only mesh of a material (brass, bark, the light strip: one
+      call either way), a door frame added after its cell was merged
+      (~10), shader planes (6), stand-ins.
+    - **The cut** (`packCells`, called by `batchDeck`): each kind packed
+      onto one texture for the deck, the cells' own copied whole, texel
+      for texel, onto shelves; the meshes' UVs moved to their place there
+      (an `aoUv` of (0, 0), off every floor, to the middle of its cell's
+      white corner), one material for all - the floors' one clone a floor
+      material, the labels' one a colour - which the batch then takes. A
+      label redrawn (a room renamed) draws on the packed canvas
+      (`atlas().move`); a lift's plate is an atlas of one. The packs go
+      with the deck (`dropCell`). Deck 8's wings, batched the same way,
+      are packed too.
+    - **Numbers** (deckshots low, 390x844 at 3x, the drum shut and the
+      walkers away, main beside the branch; a deck 7 cabin added):
+
+      | | main | branch |
+      |---|---|---|
+      | the 56 looks' calls | 4643 | 4456 |
+      | deck 12 sickbay 0 / 2 / 3 | 100 / 62 / 141 | 88 / 58 / 93 |
+      | deck 12 corridor 0 / 1 / 3 | 101 / 57 / 123 | 84 / 55 / 85 |
+      | deck 7 cabin 0 / 3 | 90 / 140 | 79 / 98 |
+      | wing lab 3 | 134 | 131 |
+
+      Triangles equal in every look on a generated deck; every pair's
+      pixel diff there 0.0% over 24 (at most 0.03% over 4). Elsewhere the
+      walkers, the black hole's disc, the plants. High (pictures only):
+      grain at the >4 level, the same causes; the bridge's views differed
+      by the night watch (the clock's: main shot by night, the branch by
+      day), and were shot again with it held. Boot 39.6 s to 39.2.
+    - **Memory** (deckmem `--check`, low, 3 loops): passes; the walk's end
+      244.3 MB GPU as slice 15, textures 180/180/182 (the crew's bones);
+      the peak 374 MB (slice 15: 357.2) - a packed label canvas is
+      uploaded whole the first time any of it is drawn, where a cell's was
+      uploaded as the cell came into view; median room entry 4904 ms.
+    - **The sofa** (`pull_fabric` in quarters.py, as bridge.py's
+      pull_leather): a Hue/Saturation node before the generated sofa's
+      base colour, set from its texels' means in linear light (hue 0.036
+      to 0.056, saturation x1.26, value x1.40, to `cabin_fabric`), which
+      the bake carries into the atlas. The quarters' wire 588 kB (cap
+      600). On low and high the cabin's look 3 differs on the sofa alone
+      (over 4: 17-18%, over 24: 0.3% at most).
+    - **Left over 120 on low:** the concourse's 0 (141), the wing lab's 3
+      (131) - canvases, the crew, the models (slice 15's list).
+    The report:
+    <https://<server>/media/reports/2026/11/deck-remodel-slice-16-a-generated-deck-s-leftove-95be19f7.html>.
+17. **The screens' canvases on pages** (Number One's night program of
+    17, 18 and 19, from the captain's order of 2026-11-24; no look
+    changed, no credits). **Built** (2026-11-24):
+    - **What escaped** (one frame's draws on low, main, concourse 0, the
+      drum shut and the walkers away): 29 of its 153 calls were opaque
+      canvases, each a material and so a call of its own - the six
+      pooled readings 8 times (deck 8's merge and the wings' batch each
+      drew them), 10 bridge consoles seen down the corridor, 2
+      directories, 4 door-plate and section-number atlases, slice 16's 2
+      packs, signs, the lift panel. Wing lab 3: 17 draws of the readings
+      alone, one in each cell's merge.
+    - **The cut**: a *page* is one canvas texture and one material
+      holding many canvases, each copied texel for texel onto its tile,
+      its meshes' UVs moved there, so the merges and the batches draw a
+      page in one call. The panel pool's readings are tiles of pages of
+      six, 2048 x 1536 (low has one; high's twenty four); a reading's
+      material keeps a clone of the page's texture offset to its tile, so
+      a mesh left unmerged still shows it, and `tileBake` (finishCell,
+      mergeStatic) moves a mesh onto the page's material. Deck 8's own
+      static canvases (`packScreens`, before mergeStatic: opaque
+      MeshBasic maps alone in their materials, clamped and whole, on
+      meshes neither dynamic nor in a cell) are grouped by the material's
+      colour and state and by the rooms they lie in (roomHide still takes
+      a room's screens behind its shut doors), and packed (`pagePack`, a
+      guillotine packer: shelves made three pages of 8.2 M texels for 5.4
+      M) onto pages 2048 wide and as tall as they hold; on low that is one
+      page, 2048 x 2464. A redraw (a reading, the master systems display,
+      a renamed door's plate) draws on its tile (`tileDraw`) and sends
+      only that rectangle (`copyTextureToTexture`).
+    - **The mips** (what the first build got wrong): a tile 4 texels in
+      from its page's edge is off the grid of every mip level from the
+      third, and a reading seen across a room sampled up to 66 of 255 off
+      its own canvas (its edges and text a texel softer, 1.2% of wing lab
+      3 over 4). Tiles now start on a 32-texel grid counted from the left
+      and from the bottom (where GL counts), so every level down to the
+      fifth is a box average of the canvas's own texels. Every canvas
+      packed has a black border (the readings' 31 texels, the consoles'
+      15-16, the plates' 4-8), so none needs a gutter: its neighbour's
+      edge is black, as the clamp gave (`blackRing`; one without gets a
+      stretched edge in a padded slot). A reading drawn from its page and
+      from a canvas of its own, 2.5 to 25 m off and turned 60 degrees,
+      differs by at most 1 of 255.
+    - **Numbers** (deckshots low, 390x844 at 3x, the drum shut and the
+      walkers away, the night watch held at day, main beside the branch;
+      a deck 7 cabin added):
+
+      | | main | branch |
+      |---|---|---|
+      | the 56 looks' calls | 4436 | 4039 |
+      | looks over 120 | 2 | 1 |
+      | the worst | 141 (concourse 0) | 122 (concourse 0) |
+      | concourse 0 / wing lab 3 | 141 / 131 | 122 / 109 |
+      | corridor 2 | 113 | 101 |
+      | the bridge 0 / 1 / 2 / 3 | 54 / 55 / 65 / 51 | 52 / 49 / 58 / 46 |
+      | bridge door open / doorway / out aft / out fwd | 108 / 97 / 107 / 89 | 95 / 101 / 88 / 78 |
+
+      Every look fell or held but four, by a call or two (the concourse's
+      2, deck 12's corridor 1, a door a walker opened). Triangles differ
+      in every look by 2 to 126 (a screen is 2): a page's quads are merged
+      deck-wide, so drawn with any of them in view where each screen's
+      merge was culled alone; the larger (the bridge's doorway +79723,
+      its aft look -18082, corridor 1 -2108) are a walker and a door it
+      opens. Pixels: 24 of the 56 pairs differ by at most 0.003% over 24
+      (wing lab 3 0.001%, sickbay, deck 12's, deck 7's); every other
+      difference was looked at and is the black hole's disc (concourse 2,
+      25.9%; the bridge 0, Ten Forward), the hologram (wing lab 2, stellar
+      sciences 3), the plants in the air (the arboretum), the walkers, a
+      seated one's head and a door they open (the corridors, the bridge,
+      the observation lounge 3, the bridge's doorway views), space past
+      the windows, the header's saved pill; none on a screen. High (pictures only): the grain at the
+      over-4 level everywhere (median 2.0%), and over 24 the same causes
+      (the disc's beam sweeping into the concourse's 1 and 3, the doors
+      of deck 12's sickbay mid-slide); none on a screen.
+    - **Memory** (deckmem `--check`, low, 3 loops): passes; the walk's
+      end 248.8 MB GPU (main 244.3), the peak 378.5 (374.0), textures 162
+      (181). The 4.5 MB is there from boot: the bridge's consoles share
+      the corridor's page (the bridge is no room of roomHide's; it has
+      its own cull, of what lies aft of it), so they are sent with the
+      first frame that draws any of the page, where main sends a
+      console's canvas when the bridge is first seen, and the walk never
+      looks at the bridge. After a look round the bridge and down the
+      corridor, the canvases on the GPU are 80.7 MB to main's 77.6 (the
+      page's slack and canvases main has still not drawn). A page of the
+      bridge's own would give that back for a call more on every look
+      down the corridor (concourse 0 back to 123). Room entry median
+      5620 ms (main 5155).
+    - **The architect**: every object of every deck 8 room lifted by a
+      patch (`deck.obj(name).move`), main and the branch alike: the same
+      1091, no error. None draws a page or a packed canvas (the consoles'
+      screens and the plates are code-built, no architect props), so
+      nothing it could lift is lost; a lifted or tinted mesh that did
+      draw one keeps its moved UVs and the page's material (`tint`
+      clones it), so its own picture.
+    - **Also**: deckshots fails a run whose page never boots (the first
+      build's throw ran on, and the job said passed), the page's errors
+      in report.json and on stderr.
+    - **Left over 120 on low:** concourse 0 (122): the crew's skinned
+      meshes (slice 18), the models' materials (slice 19).
+    The report:
+    <https://<server>/media/reports/2026/11/deck-remodel-slice-17-the-screens-canvases-on-pa-e4ca75d5.html>.
+18. **The crew, one draw a person** (Number One's night program, the
+    second of three; no look changed, no credits). **Built** (2026-11-25):
+    - **What escaped** (one frame's draws on low, main, concourse 0, the
+      crew held): a rigged person was five or six calls - the body (12.5
+      k triangles, its uniform painted in its own shader), the eyes, the
+      brows, the hair (and a beard, one in five men), each a SkinnedMesh
+      of its own on the person's one skeleton and so a call, the brows
+      and hair in a material for each tint and style; and the insignia, a
+      mesh riding the chest bone. Six walkers in that frame were 30 calls
+      (5 insignia, 18 eyes, brows and hair, 6 bodies, a PADD); the
+      four views out of the bridge's door 13 to 24 calls of theirs.
+    - **The cut**: a body's parts are one pool of vertices (`crewPool`):
+      the body, its eyes and brows, every hair style that body wears and
+      the insignia of every rank, in one set of buffers sent once (a
+      man's 24.2 k vertices, a woman's 42.6 k, 61 bytes each: the
+      quantized body read out as float, the weights the same bytes); a
+      person's geometry is those buffers with an index of their own
+      parts (`crewGeoOf`, one for each combination worn, shared). One
+      material (`crewBodyMat`, keyed by body, uniform, tone and hair
+      tint) draws each part, by a `part` attribute (a flat varying), as
+      its own material did: the eyes' map and gloss, the hair's two maps
+      and tint, the insignia's gold, metal and glow; the body keeps every
+      line of its shader. The brows and hair were two-sided: each has a
+      second copy of its triangles, wound the other way with its normal
+      turned (how DoubleSide drew their backs); the body and the insignia
+      stay one-sided (the insignia's material is two-sided only on the
+      map, where `topSides` turns this one too). The insignia is skinned
+      to the chest bone alone, placed by the matrix its mesh rode on,
+      its normals carried by that matrix itself, not its normal matrix:
+      skinning carries a normal so, and the chest's slimmed inverse bind
+      (`slimBody`) is undone only that way (its faces and normals agree
+      to 0.006 degrees). Not instancing: three draws no instanced or
+      batched skinned mesh, and each person has a pose of their own.
+    - **Held**: deckshots' pages for both sides are patched alike
+      (scratch only, `crewhold.py`): with `?crewhold` the deck's frame
+      ticks the crew with dt 0 at a fixed time, and after boot
+      `__crewRun(300, 1/60)` walks them 5 s in fixed steps, crewFrame
+      from 0 and Math.random seeded per step, so their places and poses
+      depend on the steps alone; then slice 13's shut drum. Main against
+      main, concourse 0: 0 pixels over 24, 7 over 4 (one walker's hand).
+    - **The first build's fault**: the insignia had a reversed copy as
+      the hair has; its material is one-sided off the map, and those
+      backs moved its gold up to 28 of 255 on 3 x 3 pixels (concourse
+      0, two walkers). One-sided, a rigid badge and the pool's drawn in
+      one page from 0.45 m differ in 1 pixel over 4.
+    - **Numbers** (deckshots low, 390x844 at 3x, the crew held, the drum
+      shut and its walkers away, the night watch held at day, main beside
+      the branch; slice 17's looks):
+
+      | | main | branch |
+      |---|---|---|
+      | the 56 looks' calls | 4072 | 3797 |
+      | looks over 120 | 0 | 0 |
+      | the worst | 108 (concourse 0) | 107 (wing lab 3) |
+      | concourse 0 / wing lab 3 | 108 / 107 | 85 / 107 |
+      | corridor 2 | 99 | 76 |
+      | the bridge 0 / 1 / 2 / 3 | 52 / 49 / 59 / 46 | 46 / 46 / 58 / 46 |
+      | bridge door open / doorway / out aft / out fwd | 95 / 98 / 101 / 78 | 82 / 78 / 77 / 62 |
+
+      Main's concourse 0 is 108, not slice 17's 122: held, its people
+      stand 5 s from their posts, not where the walk had them. 24 looks
+      fell (by 3 to 24), 31 held, the ready room's 2 rose by one (79 to
+      80, +72 triangles, as the bridge's 2 and sickbay's 2 fell by 72: a
+      frame's draw, no one of the crew in any of them). Triangles rise in
+      the 25 looks with people in them, 1.8 k to 17.5 k: the hair's and
+      brows' reversed copies, sent and dropped as back faces before
+      rasterising. Pixels: every difference looked at, and none on a
+      crew member - the black hole's disc and beam (the concourse, the
+      bridge, Ten Forward, the wing lab, the views out of the bridge),
+      the holograms (stellar sciences, the corridor's end), the
+      arboretum's plants, space past the windows, the ship status clock,
+      the header's saved pill, a console's blinking lights, sickbay's
+      doors mid-slide; concourse 0 itself 0 over 24 and 5 over 4 (main
+      against main: 7). The one figure that moved in the long run, the
+      tactical officer's head in the view out forward, matches when the
+      four bridge views are shot alone, main twice and the branch (all
+      differences left of the figure, at the viewscreen): the hold's own
+      drift over 56 looks, not the cut. High (pictures only): the grain
+      at the over-4 level everywhere (0.5-3% a look), over 24 the same
+      causes; none on the crew.
+    - **Memory** (deckmem `--check`, low, 3 loops): passes; the walk's
+      end 252.7 MB GPU (slice 17's 248.8), the peak 382.4 (378.5),
+      textures equal (154.2); the buffers 93.8 to 97.7: the two pools
+      (4.1 MB) and the 22 combinations' indexes (about 2.4, 1.7 of it
+      the body's index repeated), less the parts' own geometries. The
+      first build failed the check, a geometry and a buffer more at
+      every loop's end: a combination was cached for good and sent when
+      its first wearer came into view. Now it is freed with its last
+      wearer (`crewGeoDrop`: the shared buffers taken off it first, as a
+      geometry's dispose deletes every attribute's GL buffer under the
+      others' vertex arrays) and sent as it is made (`crewWarm`: one
+      triangle behind a camera, clipped, no pixel drawn); the pools
+      across the walk then hold 10 and 12 combinations, all sent.
+    - **The architect**: every object of every deck 8 room lifted by a
+      patch, main and the branch: the same 1091 (the same names), no
+      error. The crew are none of `deck.obj`'s objects (placements,
+      props, a patch's own), before or after: nothing lost.
+    - **Left**: about 1.4 MB of the 3.9 - one index for each hair style,
+      the ranks (their pips nest) and the beard as draw ranges of it, 8
+      indexes for 22. Over 120 on low: none (held); the models'
+      materials are slice 19.
+    The report:
+    <https://<server>/media/reports/2026/11/deck-remodel-slice-18-the-crew-one-draw-a-person-ca5a866f.html>.
+19. **The models' materials** (Number One's night program, the last of
+    three; no look changed, no credits). **Built** (2026-11-25):
+    - **What "the models" were** (one frame's draws on low, main,
+      concourse 0, the crew held, 105 calls in that frame): the rooms'
+      glb models are 6 of them, one merge for each room's atlas
+      (placeModels), each its own three maps - nothing two have alike
+      but the material's code; one call less would need the atlases in
+      a texture array, sampled by a hook in every map's chunk (4 calls
+      on concourse 0, none on a generated deck). Slice 15's "models 57"
+      were the code-built props' materials: deck 8's merges, the wings'
+      batch, a cell's own. Of those, 14 were a material drawn twice
+      (deck 8's merge and the wings' batch: they are hidden apart,
+      slice 15) and the rest materials apart by one property: the
+      brushed set (M.grey, M.trim, M.console, M.metal: one texture set,
+      metalness 0.35 to 0.85), the glows, the hull and brass. Slice 15's
+      families had left out a metalness apart and any member with
+      dressing in it, and a cell's merge made none: in the wing lab's
+      long look the brushed set was 10 calls (4 of deck 8's merges, 4 of
+      the wings' batch, 2 of the lab's own) and the glows 9; on the
+      branch (its first build) 3 and 3.
+    - **The cut** (`famMatKey`, `famFor`, `famHook`, `famOf`,
+      `famPaint`, `mergeFamily`, `finishCell`, `batchDeck`): a family's
+      key is now everything but colour *and metalness*. Each vertex of a
+      family's merge carries its member's number (`famIdx`, a float: 4
+      bytes, where slice 15's colour was 12 and a metalness would have
+      been 4 more; a 1-byte attribute is a stride an iPhone's Metal
+      cannot take, which ANGLE would copy), and the family's material
+      reads the member's colour and metalness from a table by it in the
+      vertex shader, multiplied in where three multiplies vertex
+      colours, the material's own white and 1: 1 x c and 1 x m, the
+      same pixels. A member with dressing joins, its parts at the head
+      or tail of the family's merge (dressOrder over the whole family),
+      unless the family is in more than two dressing groups. Each family
+      has one material for the session, drawn by deck 8's merge and
+      every cell's, so a deck's batch takes a family as one material:
+      the wings' and a generated deck's batches one call for the brushed
+      set and one for the glows, a generated room one merge for each.
+      Two rules keep what main did not draw undrawn: a member's
+      stand-ins stay in their own material's merge (hidden whole once
+      its models land: main sent them, collapsed to a point, in the
+      member's merge), and a member wholly aft of the bridge (`aftBox`,
+      aftHide's test) makes a family apart, which aftHide still takes
+      (the first build drew M.metal's 68 k triangles on the bridge).
+      The rooms' glb models are left as they are.
+    - **Numbers** (deckshots low, 390x844 at 3x, the crew held, the drum
+      shut and its walkers away, the night watch held at day, main
+      beside the branch; slice 18's looks):
+
+      | | main | branch |
+      |---|---|---|
+      | the 56 looks' calls | 3802 | 3461 |
+      | looks over 120 | 0 | 0 |
+      | the worst | 107 (wing lab 3) | 95 (wing lab 3) |
+      | concourse 0 / wing lab 3 | 85 / 107 | 81 / 95 |
+      | deck 12 sickbay 0 / corridor 0 | 83 / 91 | 68 / 76 |
+      | deck 7 cabin 3 | 94 | 80 |
+      | the bridge 0 / 1 / 2 / 3 | 46 / 46 / 59 / 46 | 43 / 43 / 53 / 43 |
+      | bridge door open / doorway / out aft / out fwd | 81 / 78 / 77 / 62 | 79 / 74 / 73 / 59 |
+
+      Every look fell, by 2 to 15. Triangles fell in every look, 4.7 k
+      to 194 k (deck 8's looks ~152 k, the bridge's 88 k): the stand-ins
+      main sent collapsed, now in merges hidden whole. (The corridor's
+      look 1 and the bridge's door-open view are a call and 72 triangles
+      above the second build's, a frame's draw that came and went in
+      slice 18's runs too.) Pixels: every
+      difference looked at, and none on a surface the cut touches - the
+      black hole's disc and the holograms (the concourse, stellar
+      sciences, the wing lab), the planet and the asteroids past the
+      windows, the pond's ripples and the arboretum's tree, a console's
+      blinking lights, a walker's head (the hold's drift over the long
+      run, slice 18); concourse 0 0.016% over 24.
+      High (pictures only: its counters see the composer's last pass):
+      the grain at the over-4 level in every look (0.4-3%), over 24 the
+      same causes as low and the header's saved pill; none on the
+      brushed set, the glows or a surface they touch.
+    - **Memory** (deckmem `--check`, low, 3 loops): passes; the walk's
+      end 249.5 MB GPU (slice 18's, main's: 252.7), the peak 371.4
+      (382.4), boot 200.4, textures equal (154.2), the buffers 97.7 to
+      94.5: slice 15's 12 bytes of colour a vertex are 4 of number, and
+      the stand-ins' own merges are dropped whole. The second build
+      (colour and metalness in the vertices, 16 bytes) was 256.6 and
+      387.8: the reason for the table. Room entry median 5219 ms (5169).
+    - **The architect**: every object of every deck 8 room lifted by a
+      patch, main and the branch: the same 1091 (the same names), no
+      error. A lifted prop's parts are
+      copied from its own meshes in their own materials (propLift), and
+      its range in a family's merge zeroed as in any merge: nothing it
+      could reach is lost, and nothing it lifts changes look.
+    - **The night's tally** (17, 18 and 19, deckshots low, 390x844 at
+      3x; 0.423.17's figures are slice 17's main, the crew walking; 18
+      and 19 were measured with the crew held, so the steps are each
+      slice's own pair: 17 4436 to 4039, 18 4072 to 3797, 19 3802 to
+      3461 - 1013 calls in all):
+
+      | | 0.423.17 | slice 19 |
+      |---|---|---|
+      | the 56 looks' calls | 4436 | 3461 |
+      | looks over 120 | 2 | 0 |
+      | the worst | 141 (concourse 0) | 95 (wing lab 3) |
+      | concourse 0 / wing lab 3 | 141 / 131 | 81 / 95 |
+      | bridge door open / doorway / out aft / out fwd | 108 / 97 / 107 / 89 | 79 / 74 / 73 / 59 |
+      | the walk's end / the peak (deckmem, low) | 244.3 / 374.0 MB | 249.5 / 371.4 MB |
+
+      The bridge's doorway views, 97-108 with a door open on 0.423.17,
+      are 59-79: the crew one draw a person (18) and the families (19).
+      The walk's end is 5.2 MB over 0.423.17's (17's pages +4.5, 18's
+      pools +3.9, 19 -3.2), the peak 2.6 under.
+    - **Left open across the night** (each a slice if wanted): the
+      bridge's consoles on a page of their own (17: most of its 4.5 MB
+      back, a call more on every look down the corridor); one index a
+      hair style, the ranks and the beard as draw ranges of it (18:
+      ~1.4 MB); the rooms' atlases in one texture array (19: ~4 calls on
+      concourse 0, at a hook in every map chunk and the atlases all one
+      size - a desk's Ten Forward is 2048); a material drawn by deck 8's
+      merge and the wings' batch both - the walls, the rail, the wood,
+      the ceiling, the pages - as one (19: ~9 calls on concourse 0 and
+      wing lab 3; deck 8's merges in the batch, its forward cull, room
+      hiding and shadows per instance). Nothing of the captain's to tick:
+      no look changed.
+    The report:
+    <https://<server>/media/reports/2026/11/deck-remodel-slice-19-the-models-materials-and-t-2d56a692.html>.
+
 **The credits, all ten:** 1.5-3 (4) + 0-24 (5) + 0-12 (7) + 0-12 (10):
 **about 2-50 Higgsfield credits**, most of it only if a scripted sofa,
 bed, chair or plant reads as a block. Tripo API credits: 10 if the

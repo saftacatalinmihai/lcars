@@ -115,6 +115,7 @@ const talkHost = {
   up: () => !$("#talk").classList.contains("hidden"), space: true, hold() {}, toast,
   fumble() { window.fumbles = (window.fumbles || 0) + 1; },
   async clear() {}, send: conv => talkSend(conv && eng.name ? CONV_NOTE : undefined),
+  hints: () => window.hints || null, heard(l) { window.heardLangs = (window.heardLangs || []).concat(l); },
 };
 $("#talkform").addEventListener("submit", ev => { ev.preventDefault(); talkSend(); });
 // every socket the page makes, and how many are alive at once
@@ -181,6 +182,7 @@ class FakeDeepgram:
         self.audio = 0
         self.closestream = 0
         self.hold = False   # answer CloseStream but keep the socket open
+        self.lang = None    # the final's language, as language=multi answers
 
     def __call__(self, ws):
         state = {"interim": False}
@@ -195,8 +197,11 @@ class FakeDeepgram:
                 return
             if json.loads(msg).get("type") == "CloseStream":
                 self.closestream += 1
-                ws.send(json.dumps({"type": "Results", "is_final": True,
-                                    "channel": {"alternatives": [{"transcript": "Hello, crew."}]}}))
+                alt = {"transcript": "Hello, crew."}
+                if self.lang:
+                    alt.update(languages=[self.lang], languages_hinted=["en", "ro"],
+                               words=[{"word": "hello", "language": self.lang}])
+                ws.send(json.dumps({"type": "Results", "is_final": True, "channel": {"alternatives": [alt]}}))
                 if not self.hold:
                     ws.close(code=1000)
 
@@ -284,6 +289,28 @@ def fake(page, url):
           page.evaluate("$('#pttl').textContent") == "Hold to talk", "the pill is back to rest")
     check(page.evaluate("!!vmic.base && !vmic.users.size && vmic.base.getTracks().every(t => t.readyState === 'live' && !t.enabled)"),
           "let go: the page's capture kept, its tracks disabled (nothing heard)")
+
+    print("Automatic: a press on multi, the language heard")
+    page.evaluate("window.hints = ['en', 'ro']")
+    sent0 = page.evaluate("window.sent.length")
+    dg.lang = "ro"
+    box = pill.bounding_box()
+    page.mouse.move(box["x"] + 10, box["y"] + 10)
+    page.mouse.down()
+    page.wait_for_function("$('#pttl').textContent === 'Listening…'", timeout=8000)
+    page.wait_for_timeout(300)
+    page.mouse.up()
+    page.wait_for_function("n => window.sent.length === n + 1", arg=sent0, timeout=8000)
+    u = sockets(page)["urls"][-1]
+    check("model=nova-3&language=multi" in u and u.count("language_hint=") == 2,
+          "the press opens on nova-3 multi with its hints")
+    check(page.evaluate("window.heardLangs") == ["ro"], "the final's language goes to the page (talkHost.heard)")
+    c = page.evaluate("pttUrl(48000, CONV_PARAMS)")
+    check("language=multi" in c and c.count("language_hint=") == 2 and "endpointing=500" in c,
+          "the conversation's socket too, its own endpointing kept")
+    page.evaluate("window.hints = null; window.heardLangs = []; window.sent.pop(); window.notes.pop()")
+    dg.lang = None
+    check("language=multi" not in page.evaluate("pttUrl(48000)"), "a fixed language: no multi")
 
     print("a fumble: the voice stopped, nothing sent")
     page.evaluate("window.fumbles = 0; say.run = { shown: 'playing' }")
@@ -675,6 +702,14 @@ def conversation(page, url):
     dg.say(res("Still there?", True), {"type": "UtteranceEnd"})
     page.wait_for_function("window.sent.length === 4", timeout=4000)
     check(True, "and still sends")
+    # it heard something on the reopened one: a second drop is opened again,
+    # once (the try's count starts over at each result: convHear's tries);
+    # one with nothing heard after its reopen is the end ("failures" below)
+    made, toks = sockets(page)["made"], page.evaluate("window.tokens")
+    dg.ws[-1].close(code=1011)
+    page.wait_for_function(f"window.sockets.made === {made + 1} && $('#convst').textContent === 'listening'", timeout=8000)
+    check(page.evaluate("window.tokens") == toks + 1 and page.evaluate("conv.cur.tries") == 1,
+          "a drop after it heard something reopens once, with a fresh token")
 
     print("conversation: ending")
     dg.say(res("half a", False))
@@ -769,6 +804,15 @@ def real(page, url):
     toast = page.evaluate("$('#toast').classList.contains('hidden') ? '' : $('#toast').textContent")
     # Chromium's fake microphone is a beep: nothing to transcribe
     check(toast in ("", "Nothing heard"), f"no failure toast ({toast!r})")
+    print("the same under Automatic: nova-3 multi takes the hints")
+    page.evaluate("window.hints = ['en', 'ro']")
+    page.mouse.down()
+    page.wait_for_function("$('#pttl').textContent === 'Listening…'", timeout=10000)
+    check(sockets(page).get("opened") == 2, "the multi socket opened (a refused hint would be a 400)")
+    page.wait_for_timeout(1500)
+    page.mouse.up()
+    page.wait_for_function("window.sockets.codes.length === 2", timeout=10000)
+    check(sockets(page)["codes"][1] == 1000, "and closed cleanly")
 
 
 if __name__ == "__main__":

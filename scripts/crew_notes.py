@@ -134,6 +134,23 @@ def eligible(row):
     return not row.get("deleted") and not not_from(k) and k not in T.IMPORTED_KINDS
 
 
+# A crew report the captain answers in place: its kind and the one role a note
+# in it may go to (docs/design/weekly-review.md 3). Only for finding notes, and
+# so not in eligible(), which is also the write path's rule: the note turn
+# still cannot change a crew entry. One role alone, as a report may quote the
+# captain's own "@yeoman ..." line, which must not start a turn.
+ANSWERED_REPORTS = {"crew_review": "review"}
+
+
+def note_roles_in(row, roles):
+    """The roles a note in this row may go to: `roles` in an entry of the
+    captain's, the report's own role in a report that takes answers, else none."""
+    if eligible(row):
+        return roles
+    own = ANSWERED_REPORTS.get(row.get("kind") or "")
+    return {own: roles[own]} if own in roles and not row.get("deleted") else {}
+
+
 # ---- threads -----------------------------------------------------------------
 
 def parse_thread(content):
@@ -546,10 +563,11 @@ class Watcher:
 
     def consider(self, r):
         """A changed entry: take its ripe notes, or wait for it to go quiet."""
-        if not eligible(r):
+        roles = note_roles_in(r, self.roles)
+        if not roles:
             self.pending.pop(r["id"], None)
             return
-        notes = [n for n in note_scan(r.get("content"), self.roles)
+        notes = [n for n in note_scan(r.get("content"), roles)
                  if n["hash"] not in self.threads.get((r["id"], n["role"]), {}).get("hashes", ())]
         if not notes:
             self.pending.pop(r["id"], None)
@@ -969,6 +987,8 @@ def parse_change(line, need_at=True):
             raise ValueError("create needs a kind")
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,60}", c["kind"]):
             raise ValueError(f"{c['kind']!r} is not a kind")
+        if c["kind"] == T.INSTRUCTION_KIND:     # the server refuses it too; said here, as `set` says it
+            raise ValueError(f"{c['kind']} is not a kind of the captain's for the crew to write: his standing orders are his")
         if not (c.get("title") or c.get("text") or "").strip():
             raise ValueError("create needs a title or text")
         for k in ("start", "end"):

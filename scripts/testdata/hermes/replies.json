@@ -1,0 +1,26 @@
+{
+ "_doc": "Made up, on the wire a scratch Hermes 0.22.6 gateway spoke on 2026-11-28 (docs/features/no1-questions-in-chat/design.md, the kill criterion): each request scripts/hermes_gateway.py's answer sends after session.resume in the same connection, and what came back. clarify.lock carries no session_id (with one: invalid_params); approval.respond carries the prompt's execution_generation. After the turn moved on, a stale approval is the error stale_generation and a stale lock status expired.",
+ "sent": {
+  "clarify.lock": [
+   {"request_id": "srq-0a1b2c3d4e5f", "question_id": "q0", "answer": "a new branch"},
+   {"request_id": "srq-0a1b2c3d4e5f", "question_id": "q1", "answer": ["make check", "perf"]},
+   {"request_id": "srq-0a1b2c3d4e5f", "question_id": "q2", "answer": "Fix the frobnicator"}],
+  "approval.respond": [
+   {"session_id": "local-0f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a6978", "execution_generation": 1,
+    "prompt_id": "5f4e3d2c1b0a49388776655443322110", "choice": "deny"}]
+ },
+ "got": {
+  "clarify.lock": [{"status": "ok", "remaining": ["q1", "q2"]}, {"status": "ok", "remaining": ["q2"]}, {"status": "ok", "remaining": []}],
+  "approval.respond": [{"status": "resolved", "prompt_id": "5f4e3d2c1b0a49388776655443322110"}]
+ },
+ "stale": {
+  "clarify.lock": {"status": "expired"},
+  "approval.respond": {"error": "stale_generation"},
+  "clarify.lock with session_id": {"error": "invalid_params"}
+ },
+ "tool_result": {"responses": [
+  {"question": "Which branch takes the fix?", "choices_offered": ["main", "a new branch"], "status": "answered", "user_response": "a new branch"},
+  {"question": "Which checks should run?", "choices_offered": ["make check", "the behaviour suite", "perf"], "status": "answered", "user_response": ["make check", "perf"]},
+  {"question": "What should the commit say?", "choices_offered": null, "status": "answered", "user_response": "Fix the frobnicator"}],
+  "outcome": "submitted"}
+}

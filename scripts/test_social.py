@@ -563,7 +563,7 @@ class Drafts(Stand):
             self.role("social-drafts", f.read().replace("lock_wait: 900", "lock_wait: 0\nmem_wait: 0\nmin_free_mb: 0"))
         self.answer, self.calls = "", []
 
-        def claude(fm, argv, stdin):
+        def claude(fm, argv, stdin, day=None):  # claude_once's signature (day= since 0.411.0)
             self.calls.append(argv)
             if self.during:
                 self.during()

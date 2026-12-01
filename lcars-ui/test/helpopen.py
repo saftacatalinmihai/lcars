@@ -2,13 +2,15 @@
 # test/helpopen.py (~20s, no server): the keyboard help (?) opened the ways a
 # person opens it (on a touch screen the side pane's button is the gestures
 # and the voice orders instead, the review's finding 7), in headless Chromium against perf.py's fake API - an
-# iPhone on its side (852x393: past the phone layout's 820, so the side
-# pane's "? shortcuts" is on screen) tapped; upright (393x852), where the
-# drawer hides that button, its click() (the browser's own event, which is
+# iPhone Duo opened on its side (951x585, the tablet since slice C2, whose
+# side pane is the phone's drawer: until C2 the 852x393 phone on its side,
+# a desk then, had the button on screen to tap) and an iPhone upright
+# (393x852), where the drawer hides that button, its click() (the browser's own event, which is
 # what reached openHelp) and the palette's row; on a desk the ? key and the
 # button clicked. Each time the search box must be empty
 # and the rows drawn: 0.312.0 handed the tap's event to openHelp(query), and
-# the iPhone opened it on "[object PointerEvent]", nothing matching.
+# the iPhone opened it on "[object PointerEvent]", nothing matching. And at
+# each size the spoken "computer, help" opens on its phrases (short 3).
 import sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import perf
@@ -53,7 +55,7 @@ def opened(page, size, how):
 with sync_playwright() as p:
     rows = perf.journal(200)
     b = p.chromium.launch(headless=True)
-    for size, vp, mob in (("phone", {"width": 393, "height": 852}, True), ("phone on its side", {"width": 852, "height": 393}, True),
+    for size, vp, mob in (("phone", {"width": 393, "height": 852}, True), ("the tablet", {"width": 951, "height": 585}, True),
                           ("desk", {"width": 1280, "height": 800}, False)):
         ctx = b.new_context(viewport=vp, has_touch=mob, is_mobile=mob)
         ctx.route(perf.BASE + "/**", perf.serve(rows))
@@ -63,12 +65,9 @@ with sync_playwright() as p:
         page.on("pageerror", lambda e: errs.append(str(e)))
         page.goto(perf.PAGE)
         page.wait_for_function("st.all.length >= 200 && !st.loading", timeout=120000)
-        if size == "phone":
+        if mob:
             page.evaluate("document.querySelector('#bHelp').click()")
             touch_help(page, size, "the side pane's help, its click()")
-        elif mob:
-            page.tap("#bHelp")
-            touch_help(page, size, "the side pane's help tapped")
         else:
             page.keyboard.press("?")
             opened(page, size, "the ? key")
@@ -78,6 +77,15 @@ with sync_playwright() as p:
         page.fill("#pkq", "keyboard shortcuts")
         page.keyboard.press("Enter")
         opened(page, size, "the palette's row")
+        # "computer, help" opens on the phrases (short 3): the first order's
+        # row in the scroller's view, at its top, not the gestures
+        page.evaluate("closeOv(); VCMDS.find(c => c.say === 'help').fn()")
+        page.wait_for_function("document.querySelector('#ov').classList.contains('on') && !!document.querySelector('#dlg .vsays')", timeout=5000)
+        v = page.evaluate("""() => { const sc = document.querySelector('#dlg .sscroll'), r = sc.getBoundingClientRect(),
+          k = sc.querySelector('.vsays kbd').getBoundingClientRect();
+          return { top: k.top - r.top, bottom: r.bottom - k.bottom, said: sc.querySelector('.vsays kbd').textContent }; }""")
+        ok(0 <= v["top"] < 80 and v["bottom"] > 0, f"{size}: “computer, help” opens on the phrases: {v['said']!r} {v['top']:.0f}px from the top")
+        page.evaluate("closeOv()")
         ok(not errs, f"{size}: no page error  {errs[:2]}")
         ctx.close()
     b.close()

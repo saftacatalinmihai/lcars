@@ -47,11 +47,13 @@ static int HandleUIFile(int client_fd, Arena *arena, const char *method,
 // The first path segments that are pages rather than files. index.html's
 // <head> script (LCARS_ROUTE_ARGS) is the list's other copy; a page added
 // there and not here works from inside the app and offline, and 404s on a
-// cold load.
+// cold load. test/routes.py holds the three to the router's ROUTES.
 static const char *const g_ui_pages[] = {
-    "entry", "new",   "tasks",  "calendar", "day",       "stats",  "readings",
-    "media", "graph", "stars",  "ask",      "engineers", "crew",   "thread",
-    "trend", "help",  "course", "chats",    "reports",   "report", "shares",
+    "entry",    "new",       "tasks",  "calendar", "day",      "stats",
+    "readings", "media",     "graph",  "stars",    "thread",   "trend",
+    "help",     "course",    "chats",  "reports",  "report",   "shares",
+    "whatsnew", "plan",      "places", "share",    "queue",    "rooms",
+    "notes",    "questions", "code",   "apps",     "routines",
 };
 #define UI_PAGE_COUNT (sizeof(g_ui_pages) / sizeof(g_ui_pages[0]))
 
@@ -186,6 +188,24 @@ static bool UIRelIsPage(const char *rel) {
   size_t n = strcspn(rel, "/");
   for (size_t i = 0; i < UI_PAGE_COUNT; i++) {
     if (strlen(g_ui_pages[i]) == n && strncmp(rel, g_ui_pages[i], n) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The pages' old names, retired from the router on 2026-11-19 (the
+// console's redesign, step 2): /ui/ask (the computer's thread),
+// /ui/engineers/<name> and /ui/crew/<role> (now threads in the chats). A
+// bookmark of one still lands somewhere: a 301 to the chats' list (and the
+// page's head script does the same where the service worker answers). Asked
+// only when no file answers, since lcars-ui/crew/ holds the deck's models.
+static bool UIRelIsOldPage(const char *rel) {
+  assert(rel != NULL);
+  static const char *const old[] = {"ask", "engineers", "crew"};
+  size_t n = strcspn(rel, "/");
+  for (size_t i = 0; i < sizeof(old) / sizeof(old[0]); i++) {
+    if (strlen(old[i]) == n && strncmp(rel, old[i], n) == 0) {
       return true;
     }
   }
@@ -948,7 +968,12 @@ static int HandleUIFile(int client_fd, Arena *arena, const char *method,
   }
 
   // the query never names a file: /ui/?q=hike is the page
+  // A name longer than rel is refused, never cut: its first 255 bytes are
+  // another file's name, which would be served in its place.
   char rel[256];
+  if (strcspn(path + 4, "?#") >= sizeof(rel)) {
+    return SendJSONError(client_fd, 414, "Path too long");
+  }
   snprintf(rel, sizeof(rel), "%s", path + 4);
   rel[strcspn(rel, "?#")] = '\0';
   if (!UIRelIsSafe(rel)) {
@@ -961,6 +986,17 @@ static int HandleUIFile(int client_fd, Arena *arena, const char *method,
       !(UIRelIsPage(rel) &&
         // a page: the app, which reads where it is from the address bar
         UIOpenSrc("index.html", full, sizeof(full), &src))) {
+    if (UIRelIsOldPage(rel)) {
+      char resp[256];
+      int n = snprintf(resp, sizeof(resp),
+                       "HTTP/1.1 301 Moved Permanently\r\n"
+                       "Location: /ui/chats\r\n"
+                       "Content-Length: 0\r\n%s\r\n",
+                       HTTPConnectionHeader());
+      assert(n > 0 && n < (int)sizeof(resp));
+      send(client_fd, resp, (size_t)n, MSG_NOSIGNAL);
+      return 301;
+    }
     return SendJSONError(client_fd, 404, "No file %s in the web UI", rel);
   }
 

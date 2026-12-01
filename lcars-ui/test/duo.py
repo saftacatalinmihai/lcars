@@ -1,0 +1,611 @@
+#!/usr/bin/env python3
+# test/duo.py (~2 min, no server; a heavy job): the console on the iPhone
+# Duo's viewports (docs/design/iphone-duo.md; Safari 27.1's table, WebKit's
+# "WebKit Features for Safari 27.1"), in headless Chromium with touch
+# against perf.py's fake API. Slice A of the Duo work: a measurement, not
+# yet a gate - run.sh does not run it until slices B and C make it pass.
+#
+#   duo.py [--sizes DUO_OUT,DUO_OUT_L,DUO_IN_L] [--json FILE] [--shots DIR]
+#       every screen of SCREENS at each size, with a finger: targets.py's
+#       probe (44px each way, none under a neighbour's, SHORT's allowances),
+#       every control reachable on screen (scrolled into view if it must
+#       be), the open sheet or dialog inside the screen or scrolling inside,
+#       the editor's field with a keyboard up (KB_PORTRAIT / KB_LANDSCAPE,
+#       assumed: no keyboard height for the Duo is published), the header's
+#       pills, and axe.py's run (its AXE_LEFT allowed).
+#       At a size under 420px tall (DUO_OUT_L: ui-rules.md, "Fits 368"),
+#       also: the list showing four rows or more with the search shown, and
+#       no version mark beside the clock.
+#   duo.py --gate                       (rule:fits368, ui-rules.md "Fits 368")
+#       the fit walk at slice B's three sizes (DUO_OUT_L, DUO_OUT,
+#       DUO_SPLIT), the tablet's two (DUO_IN, DUO_IN_L: slice C2) and an
+#       iPhone on its side (PHONE_SIDE, 852x393: the short phone since C2),
+#       then the turn walk: run.sh's screens stage runs it. At the tablet's
+#       sizes the editor with the keyboard up keeps 6 lines clear.
+#   duo.py --turn [--json FILE] [--shots DIR]
+#       the open phone turned: a live page resized 669x867 -> 951x585 ->
+#       669x867 with the editor open, then the filters drawer, then the ⋯
+#       sheet, then the pane's switch on Tasks; and unfolded, 382x580 ->
+#       669x867 -> 382x580, with the editor open (the phone's layer becomes
+#       the tablet's split, and back); after each step, nothing stuck (the
+#       editor's pane, the drawer's scrim, the sheet's tiles and place, the
+#       switch on screen).
+#   duo.py --segments [--json FILE] [--shots DIR]     (slice D, iphone-duo.md 9)
+#       the poses: Chromium's own Viewport Segments API, a fold emulated by
+#       CDP (Emulation.setDeviceMetricsOverride's displayFeature; Playwright's
+#       screenshot re-sends the metrics and drops it, so --shots captures by
+#       CDP), a 20px hinge: the book (the fold upright) and the laptop (the
+#       fold across) at 669x867 and 951x585, with a finger. Each screen of
+#       SEG_SCREENS: the queries match, no control's visible part on the
+#       hinge, every control reachable, the sheet inside the screen or
+#       scrolling; the book's split on the fold (the list the left segment,
+#       the entry the right), a sheet, the toast and the drawer each in one
+#       segment; the laptop's read above and tapped below (the list's rows
+#       and the entry's text in the upper segment, the header, the list's
+#       controls, the entry's head and bar, a sheet and the toast in the
+#       lower). Then the same fold at a mouse: the tablet's layout, as if
+#       no fold were there (the blocks are a finger's).
+#
+# PROBE and SHORT are read from targets.py's source, RUN, TAGS and AXE_LEFT
+# from axe.py's, so the three never drift. Exits 1 on any finding.
+import ast, json, pathlib, re, sys
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import perf
+import code_fake
+from playwright.sync_api import sync_playwright
+
+_t = (HERE / "targets.py").read_text()
+PROBE = re.search(r'^PROBE = r"""(.*?)"""', _t, re.S | re.M).group(1)
+SHORT = ast.literal_eval(re.search(r"^SHORT = (\{.*?^\})", _t, re.S | re.M).group(1))
+_a = (HERE / "axe.py").read_text()
+AXE_RUN = re.search(r'^RUN = """(.*?)"""', _a, re.S | re.M).group(1)
+AXE_TAGS = ast.literal_eval(re.search(r"^TAGS = (\[.*?\])", _a, re.S | re.M).group(1))
+AXE_LEFT = ast.literal_eval(re.search(r"^AXE_LEFT = (\{.*?^\})", _a, re.S | re.M).group(1))
+AXE = (HERE.parent.parent / "vendor" / "axe-core" / "axe.min.js").read_text()
+
+# the on-screen keyboard's height, CSS px, assumed from today's iPhones (no
+# figure is published for the Duo's displays): with the predictive row
+KB_PORTRAIT, KB_LANDSCAPE = 290, 200
+
+args = sys.argv[1:]
+def opt(name, default=None):
+    if name in args:
+        return args[args.index(name) + 1]
+    return default
+JSON_OUT, SHOTS = opt("--json"), opt("--shots")
+GATE = ("DUO_OUT_L", "DUO_OUT", "DUO_SPLIT", "DUO_IN", "DUO_IN_L", "PHONE_SIDE")
+SIZES = list(GATE) if "--gate" in args else opt("--sizes", "DUO_OUT,DUO_OUT_L,DUO_IN_L").split(",")
+if SHOTS and __name__ == "__main__":
+    pathlib.Path(SHOTS).mkdir(parents=True, exist_ok=True)
+
+fails = []
+def ok(c, msg):
+    print(("ok   " if c else "FAIL ") + msg)
+    if not c:
+        fails.append(msg)
+
+# the planner's blocks, as targets.py gives them (perf.py's journal has none)
+PLAN_JS = "(() => { const td = calToday(); st.all.slice(0, 48).forEach((e, i) => { const a = calShiftDays(td, (i * 11) % 120 - 30); e.start_date = fmtUtc(calDate(a)); e.end_date = fmtUtc(new Date(calDate(calShiftDays(a, 2 + i % 25)).getTime() + 86399e3)); }); openPlanner(); })()"
+RESET = ("hideToast(); fdClose(); if ($('#ov.on')) shutOv(); vx.on = false; vNote(''); vPaint(); fdoor.state = 'off'; fdoor.auto = ''; fdoor.line = ''; fdoorPaint();"
+         " closeOv(); closeEditor(); closeDrawer(); showAs('list', { quiet: true })")
+# (name, how its button opens it, ms to settle): each opened by the function
+# its control calls, so the same steps run at the phone's width and the desk's
+SCREENS = (
+    ("the list", "0", 300),
+    ("the reader", "select(st.view[0].id); setRead(true)", 700),
+    ("the editor", "select(st.view[0].id); document.querySelector('#rwmode button[data-v=edit]').click()", 600),
+    ("the ⋯ sheet", "openMore()", 500),
+    ("the filters drawer", "openDrawer()", 500),
+    ("Tasks", "showAs('tasks')", 900),
+    ("the month", "calOpen('month', dayKey(st.all[0].created_at_utc))", 600),
+    ("the planner", PLAN_JS, 900),
+    ("a chat", "chatsOpen(chatNewThread().id)", 800),
+    ("the front door's bar", "fdoor.state = 'listening'; fdoor.line = 'adding a line to the entry'; fdoorPaint()", 400),
+    ("the voice HUD", "vx.on = true; vNote('listening for an order'); vPaint()", 300),
+    ("a toast over the list", "toast('saved', false, { label: 'Undo', fn() {} })", 400),
+    ("the palette", "openPalette()", 500),
+    ("the speed dial", "fdOpen()", 400),
+    ("the templates", "openTemplates()", 600),
+    ("a template's sheet", "openTemplates(); setTimeout(() => document.querySelector('#pkrows .pkr').click(), 250)", 900),
+    # Number One's question by data over the chat's box (no1-questions-in-chat
+    # BUG-1): the stock asks, and a question as long as Hermes's model writes
+    ("a question by data", code_fake.QUESTION, 1200),
+    ("an approval by data", code_fake.APPROVAL, 1200),
+    ("a long question by data", code_fake.QUESTION.replace("fake-q1", "fake-q3"), 1200),
+)
+LONGQ = json.loads(json.dumps(code_fake.HERMES["asks"]["clarify"]))
+LONGQ["questions"][0].update(text="Before the fix lands, which branch should take it, given that the release is frozen, "
+                             "the tests on the other branch are red and the reviewer is away? " * 6,
+                             choices=["main, after the freeze is lifted", "a new branch cut from the last green build",
+                                      "the reviewer's own branch, rebased", "wait until Monday"])
+code_fake.ASKERS["fake-q3"] = ("clarify", LONGQ)
+# a chat's message box, the one shown: wholly on the screen (null with no chat up)
+BOX = """() => { const b = [...document.querySelectorAll('.chbox')].find(x => x.getClientRects().length);
+  if (!b) return null; const r = b.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight + 0.5; }"""
+
+# every control a finger can reach on this screen: on the screen, or brought
+# onto it by its scroller. With a sheet up, the sheet's controls only; with
+# the drawer out, the drawer's and the header's.
+REACH = r"""() => {
+  const sel = 'button,a[href],[role=button],select,input,textarea,summary';
+  const name = el => el.id ? '#' + el.id : el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className.trim()
+      ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+  const ov = document.querySelector('#ov.on #dlg');
+  const drawer = document.body.dataset.drawer === 'on' && getComputedStyle(document.querySelector('#scrim')).opacity > 0.5;
+  const root = ov || document.body;
+  const out = [];
+  // 8px of slack: a ribbon's head hangs 6px into the gutter by design, its
+  // words and its middle on the screen
+  const inside = r => r.left >= -8 && r.top >= -8 && r.right <= innerWidth + 8 && r.bottom <= innerHeight + 8;
+  for (const el of root.querySelectorAll(sel)) {
+    if (drawer && !el.closest('#side,header')) continue;
+    // the phone's drawer slid away, and the planner's blocks on a chart that
+    // pans by a drag (each has its twin in the Ahead list): not out of reach
+    if (!drawer && !deskLay() && el.closest('#side')) continue;
+    if (el.matches('.plb')) continue;
+    // a closed <details>' body (the editor's Details, the reader's Media):
+    // laid out, never drawn, a tap on its summary away
+    if (el.closest('details:not([open]) > :not(summary)')) continue;
+    if (el.closest('.item') && !el.matches('.tplay')) continue;
+    if (el.matches('.md a, .md a *, .md button.var, .sins a')) continue;
+    let r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.pointerEvents === 'none' || +cs.opacity === 0) continue;
+    // a slid-out drawer's or a closed layer's control is not shown at all
+    let hid = false;
+    for (let p = el; p && p !== document.body; p = p.parentElement) {
+      const pc = getComputedStyle(p);
+      if (+pc.opacity === 0 || pc.visibility === 'hidden') { hid = true; break; }
+    }
+    if (hid) continue;
+    if (inside(r)) continue;
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    r = el.getBoundingClientRect();
+    if (inside(r)) continue;
+    // past the screen's edge with no scroller to bring it back: out of reach
+    out.push({ el: name(el), text: (el.getAttribute('aria-label') || el.textContent || el.placeholder || '').trim().slice(0, 24),
+               box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
+  }
+  return out;
+}"""
+
+# the sheet or dialog up, and the drawer out: inside the screen, or taller
+# than it and scrolling inside (a scroller whose content runs past it)
+SHEET = r"""() => {
+  const out = [];
+  const scrolls = box => [box, ...box.querySelectorAll('*')].some(x => {
+    const cs = getComputedStyle(x);
+    return /(auto|scroll)/.test(cs.overflowY) && x.scrollHeight > x.clientHeight + 1 && x.clientHeight > 40; });
+  const look = (what, box) => {
+    const r = box.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    const cut = r.top < -1 || r.bottom > innerHeight + 1;
+    // content past the box's own bottom, clipped with no scroller: lost
+    const lost = [...box.querySelectorAll('button,a[href],input,textarea,select')].filter(b => {
+      const q = b.getBoundingClientRect(); return q.height > 0 && q.top >= r.bottom - 1 && !scrolls(box); }).length;
+    // a tile or button that clips its own words (its label's second line
+    // under its foot: the ⋯ sheet's rows squeezed to 52px at 382x580 until C1)
+    const clip = [...box.querySelectorAll('.shtile, button')].filter(b => {
+      if (!b.getClientRects().length || !/(hidden|clip)/.test(getComputedStyle(b).overflowY)) return false;
+      return b.scrollHeight > b.clientHeight + 1; }).map(b => (b.textContent || '').trim().slice(0, 24));
+    out.push({ what, top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height), vh: innerHeight,
+               cut, scrolls: scrolls(box), lost, clip });
+  };
+  const dlg = document.querySelector('#ov.on #dlg');
+  if (dlg) look('#dlg.' + dlg.className.split(' ').join('.'), dlg);
+  if (document.body.dataset.drawer === 'on') look('#side (the drawer)', document.querySelector('#side'));
+  return out;
+}"""
+
+# the editor's field with the keyboard up: the page at the height the
+# keyboard leaves (the visual viewport), the caret at the text's end; the
+# field's lines on screen and clear of every fixed or sticky bar over it
+FIELD = r"""(kb) => {
+  const f = document.querySelector('#content');
+  if (!f) return null;
+  f.focus(); f.setSelectionRange(f.value.length, f.value.length);
+  // the rows of the screen where a finger on the field's middle lands on the
+  // field itself: what a bar, a toast or the screen's edge leave of it
+  const r = f.getBoundingClientRect(), x = r.left + r.width / 2;
+  let px = 0;
+  const over = new Set();
+  // kb: a keyboard laid over the page's foot, the layout left as it is
+  // (iOS does not resize it for its keyboard): its rows are not the field's
+  for (let y = 0; y < innerHeight - (kb || 0); y++) {
+    const h = document.elementFromPoint(x, y);
+    if (h === f) px++;
+    else if (h && y >= r.top && y < r.bottom) { const b = h.closest('[id]'); if (b) over.add('#' + b.id); }
+  }
+  const lh = parseFloat(getComputedStyle(f).lineHeight) || 20;
+  return { vh: innerHeight, field: px, lines: +(px / lh).toFixed(1), over: [...over].slice(0, 6) };
+}"""
+
+# the list's rows (an entry's or a day's) wholly on the screen and not under
+# anything (the header's bar, a bar at the foot): what the list shows at once
+ROWS = r"""() => {
+  const all = [...document.querySelectorAll('#list .item, #list .day')];
+  return all.filter(e => { const r = e.getBoundingClientRect();
+    if (r.height < 20 || r.top < 0 || r.bottom > innerHeight + 0.5) return false;
+    const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return h && e.contains(h); }).length;
+}"""
+SEARCH = """() => { const q = document.querySelector('#q'), r = q.getBoundingClientRect();
+  return r.height >= 40 && r.top >= 0 && r.bottom <= innerHeight; }"""
+VER = """() => { const v = document.querySelector('header .ver'); return !!v && v.getClientRects().length > 0; }"""
+
+PILLS = """() => [...document.querySelectorAll('header .pill, header button')].filter(b => b.getClientRects().length)
+  .map(b => { const r = b.getBoundingClientRect(); return [b.id || b.className, Math.round(r.height), r.right <= innerWidth + 0.5 && r.left >= -0.5]; })"""
+
+def page(b, vp, touch=True):
+    ctx = b.new_context(viewport=vp, has_touch=touch, is_mobile=touch, device_scale_factor=2)
+    ctx.route(perf.BASE + "/**", perf.serve(rows))
+    ctx.route(perf.BASE + "/engineer**", code_fake.serve)
+    ctx.add_init_script("localStorage.setItem('lcars.cfg', JSON.stringify({base:'%s',user:'u',pass:'p'}));" % perf.BASE)
+    pg = ctx.new_page()
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(perf.PAGE)
+    pg.wait_for_selector("#list .item")
+    pg.wait_for_timeout(1000)
+    return pg
+
+def axe(pg):
+    if not pg.evaluate("typeof axe !== 'undefined'"):
+        pg.add_script_tag(content=AXE)
+    vs = pg.evaluate(AXE_RUN, AXE_TAGS)
+    new = []
+    for v in vs:
+        for node in v["nodes"]:
+            if not any(k[0] == v["id"] and k[1] in node for k in AXE_LEFT):
+                new.append(f"{v['id']}: {node[:90]}")
+    return new
+
+def shot(pg, size, name):
+    if SHOTS:
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower().replace("⋯", "more")).strip("-")
+        pg.screenshot(path=str(pathlib.Path(SHOTS) / f"{size.lower()}-{slug}.png"))
+
+# a made-up template with three inputs (tplsheet.py's), for the templates'
+# picker and its sheet
+TPL = {"id": 99001, "kind": "template", "title": "Expense",
+       "content": "kind:: expense\ninput:: amount number \"Amount\"\ninput:: paid choice(card|cash|transfer) \"Paid by\" = card\n"
+                  "input:: note text Note\ntitle:: Expense {=amount}\n\n{date}, paid by {=paid}. {=note}\n",
+       "value_int": 0, "value_float": 0, "done_bool": 0, "deleted": 0,
+       "created_at_utc": "2026-01-02 09:00:00", "last_modified_at_utc": "2026-01-02 09:00:00",
+       "start_date": "", "end_date": ""}
+TPL["content_length"] = len(TPL["content"])
+rows = perf.journal(300) + [TPL]
+errs, report = [], {}
+
+def fit_walk(p):
+    b = p.chromium.launch()
+    for size in SIZES:
+        vp = getattr(perf, size)
+        # every size with a finger but the desk's (perf.DESKTOP, a mouse),
+        # named for the before-and-after pictures beside the Duo's
+        touch = size != "DESKTOP"
+        pg = page(b, vp, touch)
+        rep = report.setdefault(size, {"viewport": vp, "touch": touch, "screens": {}})
+        print(f"== {size} {vp['width']}x{vp['height']} ({'touch' if touch else 'mouse'})")
+        pills = pg.evaluate(PILLS)
+        short = [x for x in pills if x[1] < 44 or not x[2]]
+        rep["header"] = pills
+        ok(not short, f"{size}: the header's controls 44px tall and on the screen ({short})")
+        if vp["height"] <= 420:
+            rep["rows"] = n = pg.evaluate(ROWS)
+            ok(n >= 4 and pg.evaluate(SEARCH), f"{size}: the list shows four rows or more, the search shown ({n})")
+            ok(not pg.evaluate(VER), f"{size}: no version mark beside the clock under 420px tall")
+        for name, js, ms in SCREENS:
+            pg.evaluate(RESET)
+            pg.wait_for_timeout(300)
+            try:
+                pg.evaluate(js)
+            except Exception as e:
+                ok(False, f"{size} {name}: did not open ({str(e).splitlines()[0][:80]})")
+                continue
+            pg.wait_for_timeout(ms)
+            shot(pg, size, name)
+            s = rep["screens"][name] = {}
+            # before REACH's scrollIntoView, which scrolls even an overflow:hidden box
+            s["box"] = pg.evaluate(BOX)
+            s["targets"] = pg.evaluate(PROBE, SHORT)
+            s["axe"] = axe(pg)
+            s["sheet"] = pg.evaluate(SHEET)
+            s["reach"] = pg.evaluate(REACH)
+            for x in s["targets"][:8]:
+                print("       " + json.dumps(x, ensure_ascii=False))
+            ok(not s["targets"], f"{size} {name}: every control 44px with a finger ({len(s['targets'])} not)")
+            for x in s["reach"][:8]:
+                print("       " + json.dumps(x, ensure_ascii=False))
+            ok(not s["reach"], f"{size} {name}: every control on the screen or scrolled to it ({len(s['reach'])} not)")
+            bad = [x for x in s["sheet"] if (x["cut"] and not x["scrolls"]) or x["lost"]]
+            ok(not bad, f"{size} {name}: the sheet inside the screen or scrolling inside ({s['sheet']})")
+            clip = [c for x in s["sheet"] for c in x["clip"]]
+            ok(not clip, f"{size} {name}: no tile or button in it cuts its own words ({clip})")
+            ok(s["box"] is not False, f"{size} {name}: a chat's message box on the screen")
+            if name == "a chat":
+                # LA-1 (spec.md): beside the list, the two headers one top and one height, Receptionist in its row
+                hh = pg.evaluate("""() => ['.chlistp .chhdr', '.chth .chhdr', '#chfdoor', '#chclose'].map(q => document.querySelector(q)).map(e => { const r = e.getBoundingClientRect(); return e.getClientRects().length ? [Math.round(r.top), Math.round(r.height)] : null; })""")
+                two = hh[0] and hh[1]
+                ok(not two or (abs(hh[0][0] - hh[1][0]) <= 1 and abs(hh[0][1] - hh[1][1]) <= 1 and abs(hh[2][0] - hh[3][0]) <= 22),
+                   f"{size} a chat: beside the list, the two headers one top and height, Receptionist in its row (LA-1, [list, thread, Receptionist, back] {hh})")
+            for x in s["axe"][:4]:
+                print("       " + x)
+            ok(not s["axe"], f"{size} {name}: axe finds nothing but AXE_LEFT's ({len(s['axe'])})")
+        # the editor with the keyboard up: the page at the height it leaves
+        if not touch:
+            pg.context.close()
+            continue
+        pg.evaluate(RESET)
+        pg.evaluate(SCREENS[2][1])
+        pg.wait_for_timeout(600)
+        kb = KB_LANDSCAPE if vp["width"] > vp["height"] else KB_PORTRAIT
+        # The page at the height the keyboard leaves, as slice B measured the
+        # phone's sizes; where that height would be another layout (951x585's
+        # 385 is the short phone's), the keyboard lies over the page instead,
+        # as iOS lays it: the layout is the tablet's, its foot under the keys.
+        over = vp["width"] >= 600 and vp["height"] > 420 and vp["height"] - kb <= 420
+        if not over:
+            pg.set_viewport_size({"width": vp["width"], "height": vp["height"] - kb})
+        pg.wait_for_timeout(400)
+        f = pg.evaluate(FIELD, kb if over else 0)
+        shot(pg, size, "the editor, the keyboard up")
+        rep["keyboard"] = dict(f or {}, kb=kb, over=over)
+        need = 6 if vp["width"] >= 600 and vp["height"] > 420 else 3
+        ok(f and f["lines"] >= need, f"{size} the editor, the keyboard up ({kb}px{', over the page' if over else ''}): {need} lines of the field clear of the bars ({f})")
+        pg.set_viewport_size(vp)
+        pg.context.close()
+    b.close()
+
+# ---------- the open phone turned ----------
+IN, IN_L = perf.DUO_IN, perf.DUO_IN_L
+STATE = r"""() => {
+  const box = q => { const e = document.querySelector(q); if (!e) return null; const r = e.getBoundingClientRect();
+    const cs = getComputedStyle(e); return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom),
+      w: Math.round(r.width), on: r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && r.right > 0 && r.left < innerWidth }; };
+  const top = (x, y) => { const h = document.elementFromPoint(x, y); return h ? (h.closest('#list,#editpane,#side,#scrim,#dlg,header') || h).id || h.tagName : null; };
+  // the scrim is the phone's alone: display:none on the desk keeps its opacity
+  const sc = getComputedStyle(document.querySelector('#scrim')), scOn = sc.display !== 'none';
+  const tiles = document.querySelectorAll('#ov.on #dlg.more .shtile').length;
+  const shown = q => { const e = document.querySelector(q); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  return { w: innerWidth, pane: document.body.dataset.pane, closeX: shown('#bClose'), back: shown('#bBack'), drawer: document.body.dataset.drawer, mobile: phoneLay(),
+    list: box('#list'), editpane: box('#editpane'), side: box('#side'), scrim: { op: scOn ? +sc.opacity : 0, pe: scOn ? sc.pointerEvents : 'none' },
+    ov: document.querySelector('#ov').classList.contains('on'), dlg: box('#ov.on #dlg'), tiles,
+    tilesNow: moreShown().length,
+    sw: [...document.querySelectorAll('#laysw button')].map(b => { const r = b.getBoundingClientRect();
+      return [b.dataset.v, Math.round(r.width), Math.round(r.height), r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5]; }),
+    midList: (() => { const l = document.querySelector('#list').getBoundingClientRect();
+      return l.width > 0 ? top(l.left + l.width / 2, Math.min(innerHeight - 2, l.top + 120)) : null; })(),
+    mid: top(innerWidth / 2, innerHeight / 2) };
+}"""
+
+# the poses (slice D): (name, the fold's orientation, size); the fold's band
+# is 20px, its middle the screen's
+SEG_POSES = (("book", "vertical", "DUO_IN"), ("book", "vertical", "DUO_IN_L"),
+             ("laptop", "horizontal", "DUO_IN_L"), ("laptop", "horizontal", "DUO_IN"))
+SEG_MASK = 20
+SEG_SCREENS = (
+    ("the list", "0", 300),
+    ("the reader", SCREENS[1][1], 700),
+    ("the editor", SCREENS[2][1], 600),
+    ("the ⋯ sheet", "openMore()", 500),
+    ("the filters drawer", "openDrawer()", 500),
+    ("the month", SCREENS[6][1], 600),
+    ("a toast over the reader", SCREENS[1][1] + "; toast('saved', false, { label: 'Undo', fn() {} })", 700),
+    ("the voice HUD", SCREENS[1][1] + "; vx.on = true; vNote('listening for an order'); vPaint()", 700),
+)
+# every control's visible part (its box cut by every clipping ancestor),
+# where a finger on its middle lands on it: [name, box, zone]
+SEG_CTRLS = r"""() => {
+  const sel = 'button,a[href],[role=button],[role=slider],select,input,textarea,summary,.item,.day';
+  const name = el => el.id ? '#' + el.id : el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className.trim()
+      ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+  const zone = el => el.closest('#toast') ? 'toast' : el.closest('#vhud') ? 'vhud' : el.closest('#ov.on') ? 'dlg'
+      : el.closest('#side') ? 'side' : el.closest('header') ? 'header' : el.closest('#listwrap') ? 'rows'
+      : el.closest('#listpane') ? 'listctl' : el.closest('#edhead,#edactions') ? 'edbar'
+      : el.closest('#edbody,#readbody') ? 'text' : 'other';
+  const out = [];
+  for (const el of document.querySelectorAll(sel)) {
+    const r0 = el.getBoundingClientRect();
+    if (r0.width < 1 || r0.height < 1) continue;
+    let [l, t, r, b] = [r0.left, r0.top, r0.right, r0.bottom];
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+        const q = p.getBoundingClientRect();
+        l = Math.max(l, q.left); t = Math.max(t, q.top); r = Math.min(r, q.right); b = Math.min(b, q.bottom);
+      }
+    }
+    l = Math.max(l, 0); t = Math.max(t, 0); r = Math.min(r, innerWidth); b = Math.min(b, innerHeight);
+    if (r - l < 2 || b - t < 2) continue;
+    const h = document.elementFromPoint((l + r) / 2, (t + b) / 2);
+    if (!h || !(el === h || el.contains(h) || h.contains(el) && h !== document.body)) continue;
+    out.push([name(el), [Math.round(l), Math.round(t), Math.round(r), Math.round(b)], zone(el)]);
+  }
+  return out;
+}"""
+SEG_STATE = r"""() => {
+  const box = s => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null;
+    const r = e.getBoundingClientRect(); return r.width && r.height ? [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)] : null; };
+  return { book: matchMedia('(horizontal-viewport-segments:2)').matches, laptop: matchMedia('(vertical-viewport-segments:2)').matches,
+    coarse: matchMedia('(pointer:coarse)').matches, segs: (window.viewport && viewport.segments || []).map(r => [r.x, r.y, r.width, r.height]),
+    pane: document.body.dataset.pane || '', splitw: getComputedStyle(document.documentElement).getPropertyValue('--splitw').trim(),
+    order: getComputedStyle(document.querySelector('header')).order,
+    listpane: box('#listpane'), editpane: box('#editpane'), dlg: box('#ov.on #dlg'), side: document.body.dataset.drawer === 'on' ? box('#side') : null,
+    toast: box('#toast.on'), header: box('header'), listwrap: box('#listwrap'), edbody: box('#edbody') || null, readbody: box('#readbody'),
+    edhead: box('#edhead'), edactions: box('#edactions'), searchbar: box('#searchbar'), lfoot: box('#lfoot') };
+}"""
+
+def seg_page(b, vp, orient, touch=True):
+    """A page with a fold: CDP's display feature at the screen's middle."""
+    ctx = b.new_context(viewport=vp, has_touch=touch, is_mobile=touch, device_scale_factor=2)
+    ctx.route(perf.BASE + "/**", perf.serve(rows))
+    ctx.add_init_script("localStorage.setItem('lcars.cfg', JSON.stringify({base:'%s',user:'u',pass:'p'}));" % perf.BASE)
+    pg = ctx.new_page()
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    cdp = ctx.new_cdp_session(pg)
+    span = vp["width"] if orient == "vertical" else vp["height"]
+    off = span // 2 - SEG_MASK // 2
+    cdp.send("Emulation.setDeviceMetricsOverride", {"width": vp["width"], "height": vp["height"], "deviceScaleFactor": 2,
+             "mobile": touch, "displayFeature": {"orientation": orient, "offset": off, "maskLength": SEG_MASK}})
+    pg.goto(perf.PAGE)
+    pg.wait_for_selector("#list .item")
+    pg.wait_for_timeout(1000)
+    return pg, cdp, (off, off + SEG_MASK)
+
+def seg_shot(cdp, name):
+    if SHOTS:
+        import base64
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower().replace("⋯", "more")).strip("-")
+        (pathlib.Path(SHOTS) / f"seg-{slug}.png").write_bytes(base64.b64decode(cdp.send("Page.captureScreenshot", {"format": "png"})["data"]))
+
+def seg_walk(p):
+    b = p.chromium.launch()
+    rep = report.setdefault("segments", {})
+    for pose, orient, size in SEG_POSES:
+        vp = getattr(perf, size)
+        pg, cdp, (h0, h1) = seg_page(b, vp, orient)
+        tag = f"{pose} {vp['width']}x{vp['height']}"
+        s0 = pg.evaluate(SEG_STATE)
+        ok(s0[pose] and s0["coarse"] and len(s0["segs"]) == 2,
+           f"{tag}: Chromium's segments emulated, the {pose}'s query matching ({s0['segs']})")
+        if not s0[pose]:
+            pg.context.close()
+            continue
+        A, B = s0["segs"]
+        for name, js, ms in SEG_SCREENS:
+            pg.evaluate(RESET)
+            pg.wait_for_timeout(300)
+            pg.evaluate(js)
+            pg.wait_for_timeout(ms)
+            st, ctrls = pg.evaluate(SEG_STATE), pg.evaluate(SEG_CTRLS)
+            rep.setdefault(tag, {})[name] = dict(st, ctrls=len(ctrls))
+            seg_shot(cdp, f"{tag} {name}")
+            full = pose == "book" and st["pane"] != "edit"
+            # the fold's band: nothing a finger taps or an eye reads on it (in
+            # the book with no entry open, the list's full width is D1's)
+            ax = 0 if orient == "vertical" else 1
+            on = [c[0] for c in ctrls if c[1][ax] < h1 and c[1][ax + 2] > h0 and not (full and c[2] in ("rows", "listctl"))
+                  and c[2] != "other"]
+            ok(not on, f"{tag}, {name}: no control on the hinge ({h0}-{h1}){': ' + ', '.join(on[:8]) if on else ''}")
+            gone = pg.evaluate(REACH)
+            ok(not gone, f"{tag}, {name}: every control reachable{': ' + json.dumps(gone[:4], ensure_ascii=False) if gone else ''}")
+            for sh in pg.evaluate(SHEET):
+                ok(not sh["cut"] or sh["scrolls"], f"{tag}, {name}: {sh['what']} inside the screen or scrolling ({sh})")
+            within = lambda bx, seg: bx and bx[0] >= seg[0] - 1 and bx[2] <= seg[0] + seg[2] + 1 and bx[1] >= seg[1] - 1 and bx[3] <= seg[1] + seg[3] + 1
+            if pose == "book":
+                if st["pane"] == "edit":
+                    ok(within(st["listpane"], A) and within(st["editpane"], B),
+                       f"{tag}, {name}: the split on the fold, the list the left segment, the entry the right ({st['listpane']}, {st['editpane']})")
+                elif name == "the list":
+                    ok(st["listpane"] and st["listpane"][2] >= vp["width"] - 1, f"{tag}, the list: full width with no entry open ({st['listpane']})")
+                for what, seg in (("dlg", B), ("toast", B), ("side", A)):
+                    if st[what]:
+                        ok(within(st[what], seg), f"{tag}, {name}: the {what} in one segment ({st[what]} in {seg})")
+            else:
+                ok(st["order"] == "2" and within(st["header"], B), f"{tag}, {name}: the header in the lower segment ({st['header']})")
+                low = {"header", "listctl", "edbar", "dlg", "toast"}
+                up = {"rows", "text"}
+                wrong = [c[0] for c in ctrls if c[2] in low and not within(c[1], B)] + \
+                        [c[0] for c in ctrls if c[2] in up and not within(c[1], A)]
+                ok(not wrong, f"{tag}, {name}: read above, tapped below{': ' + ', '.join(wrong[:8]) if wrong else ''}")
+        pg.context.close()
+        # the same fold at a mouse: the blocks are a finger's, so the
+        # tablet's own layout (C2's split width, the header on top)
+        pg, cdp, _ = seg_page(b, vp, orient, touch=False)
+        pg.evaluate(SCREENS[1][1])
+        pg.wait_for_timeout(700)
+        st = pg.evaluate(SEG_STATE)
+        ok(st[pose] and not st["coarse"] and st["splitw"].startswith("clamp(") and st["order"] == "0",
+           f"{tag} at a mouse: the tablet's layout, the fold ignored (--splitw {st['splitw']}, header order {st['order']})")
+        pg.context.close()
+    b.close()
+
+def turn_walk(p):
+    b = p.chromium.launch()
+    pg = page(b, IN)
+    trip = report.setdefault("turn", {})
+    def at(vp, label, step):
+        pg.set_viewport_size(vp)
+        pg.wait_for_timeout(600)
+        s = pg.evaluate(STATE)
+        trip.setdefault(step, []).append(dict(s, at=label))
+        shot(pg, "turn", f"{step} {label}")
+        return s
+    # 1. the editor open, turned: the tablet's split at both widths (rule:layouts,
+    # ui-rules.md "The pane's layouts": ✕ and no ‹, the list beside it)
+    pg.evaluate(RESET)
+    pg.evaluate(SCREENS[2][1])
+    pg.wait_for_timeout(600)
+    def split(s, label):
+        ok(s["pane"] == "edit" and s["editpane"]["on"] and s["list"]["on"] and s["editpane"]["l"] >= s["list"]["r"] - 1
+           and s["midList"] == "list" and s["closeX"] and not s["back"],
+           f"turn, the editor at {label}: beside the list, both on screen, a tap on the list the list's, ✕ not ‹ "
+           f"(list {s['list']}, editor {s['editpane']}, ✕ {s['closeX']}, ‹ {s['back']})")
+    split(at(IN, "669", "editor"), "669")
+    split(at(IN_L, "951", "editor"), "951")
+    split(at(IN, "669 again", "editor"), "669 again")
+    # 2. the filters drawer out, turned: the same drawer and scrim either way
+    pg.evaluate(RESET)
+    pg.wait_for_timeout(300)
+    pg.evaluate("openDrawer()")
+    pg.wait_for_timeout(500)
+    for vp, label in ((IN, "669"), (IN_L, "951"), (IN, "669 again")):
+        s = at(vp, label, "drawer")
+        ok(s["drawer"] == "on" and s["scrim"]["op"] > 0.5 and s["side"]["on"] and s["side"]["l"] >= -1,
+           f"turn, the drawer at {label}: out over both panes, the scrim up ({s['scrim']}, {s['side']})")
+    # 3. the ⋯ sheet up, turned: its tiles are what the header does not hold at this width
+    pg.evaluate(RESET)
+    pg.wait_for_timeout(300)
+    pg.evaluate("openMore()")
+    pg.wait_for_timeout(500)
+    for vp, label in ((IN, "669"), (IN_L, "951"), (IN, "669 again")):
+        s = at(vp, label, "sheet")
+        dl = s["dlg"] or {}
+        ok(s["ov"] and dl.get("on") and dl["t"] >= -1 and dl["b"] <= vp["height"] + 1,
+           f"turn, the ⋯ sheet at {label}: inside the screen ({dl})")
+        ok(s["tiles"] == s["tilesNow"], f"turn, the ⋯ sheet at {label}: its tiles are this width's ({s['tiles']} shown, {s['tilesNow']} due)")
+    # 4. the pane's switch on Tasks, turned
+    pg.evaluate(RESET)
+    pg.wait_for_timeout(300)
+    pg.evaluate("showAs('tasks')")
+    pg.wait_for_timeout(900)
+    for vp, label in ((IN, "669"), (IN_L, "951"), (IN, "669 again")):
+        s = at(vp, label, "switch")
+        lit = [x for x in s["sw"] if x[1] > 0]
+        ok(lit and all(x[3] and x[2] >= 44 for x in lit), f"turn, the pane's switch at {label}: on the screen, 44px with a finger ({s['sw']})")
+    # 5. unfolded and folded with the editor open: the outer display's
+    # layer over the list becomes the inner display's split, and back
+    OUT = perf.DUO_OUT
+    pg.evaluate(RESET)
+    pg.wait_for_timeout(300)
+    pg.set_viewport_size(OUT)
+    pg.wait_for_timeout(400)
+    pg.evaluate(SCREENS[2][1])
+    pg.wait_for_timeout(600)
+    for vp, label in ((OUT, "382"), (IN, "669"), (OUT, "382 again")):
+        s = at(vp, label, "unfold")
+        if vp is OUT:
+            ok(s["pane"] == "edit" and s["mid"] == "editpane" and s["editpane"]["w"] >= OUT["width"] - 2 and s["back"] and not s["closeX"],
+               f"unfold, the editor at {label}: over the list, the screen's width, ‹ not ✕ ({s['editpane']}, middle {s['mid']})")
+        else:
+            split(s, "669 unfolded")
+    pg.context.close()
+    b.close()
+
+if __name__ == "__main__":
+    with sync_playwright() as p:
+        if "--turn" in args:
+            turn_walk(p)
+        elif "--segments" in args:
+            seg_walk(p)
+        else:
+            fit_walk(p)
+            if "--gate" in args:
+                turn_walk(p)
+    ok(not errs, f"no page errors: {errs[:3]}")
+    if JSON_OUT:
+        pathlib.Path(JSON_OUT).write_text(json.dumps(report, indent=1, ensure_ascii=False))
+    print(f"duo: {len(fails)} findings")
+    sys.exit(1 if fails else 0)

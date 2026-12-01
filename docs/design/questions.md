@@ -51,10 +51,41 @@ Undo takes the block off (if it is still there as written) and opens the
 ask again, the choices back on the card. The choices and notes are kept on
 the device per entry and question (`lcars.oqAnswers`) until Send.
 
-`engineer.py`'s `no1_answers` (in `reap`, every five minutes) types each
-`task_no1` newly done to Number One as `[captain] ticked off your question
-#<id>: …` with its notes; `answer_notes` sends the Answer block whole and
-clips only the context under it, so every question's answer arrives.
+`engineer.py`'s `no1_answers` types each `task_no1` newly done to Number One
+as `[captain] ticked off your question #<id>: …` with its notes;
+`answer_notes` sends the Answer block whole and clips only the context under
+it, so every question's answer arrives.
+
+## The hold
+
+The captain's order of 6 Nov: an answer gets a few seconds to be taken back,
+then reaches Number One at once if it is free, and waits in its inbox if not.
+
+1. Send writes the entry as above, so the answer is safe from then on. A
+   `task_no1`'s card becomes a card of the answer with a bar draining over
+   ten seconds (`OQ_HOLD`), the seconds left and Undo. "undo the answer" says
+   the same. The count is kept on the device (`lcars.oqPend`), so a reload
+   resumes it; a `task_crew` is told to no one and keeps the toast's Undo.
+2. At zero the page posts `POST /engineer/answered` (`{"id": "123"}`, the
+   engineer key), `cmd_answered`, which runs `no1_answers(only=id)`: the slip
+   goes in the inbox and the flusher starts. It waits up to four seconds for
+   an idle Number One to have it typed, and answers `state`: `typed`, `inbox`
+   (with `status`: working, blocked, off), `open` (the row was reopened) or
+   `nobody`. It tells nothing twice, so the page asks again every five
+   seconds to follow one in the inbox. No key or a failed post: the card says
+   the sweep will carry it, with Retry, asks again every 30 seconds if it has
+   the key, and goes after six minutes. A card caught mid-Undo (another tab, a
+   reload) is never told from: the row decides, once five seconds have passed.
+3. In the flusher an answer waits while Number One's status is `working`
+   (`answer_holds`), and other notes pass it; the end of its turn flushes
+   again, as `no1-flush turn-over`, whatever herdr still reads. Past `NO1_ANSWER_BUSY_CAP` (15 minutes) it is typed anyway, so a
+   status stuck at working cannot hold the captain's word.
+4. `reap` (every five minutes) is the net: a page closed during the hold, a
+   tick from Reminders, a device with no key. It leaves a row written in the
+   last `NO1_ANSWER_HOLD` (30 s) alone, so it cannot tell an answer still
+   inside the hold. An answer already told and changed since (its block's hash,
+   `heads` in `no1-answers.json`) is told again, even if the row was never seen
+   open between two runs.
 
 Voice: "answer question 2 yes, after lunch" (yes, no, a letter, skip or
 recommended; the rest is the note) on the top card in the shape, and "send

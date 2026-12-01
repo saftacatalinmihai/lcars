@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<rss version="2.0"><channel><title>A tool blog</title>
+<item><title>New planes in stock</title><link>https://tools.example.org/planes</link><guid>tools-101</guid><description>&lt;p&gt;Three &lt;b&gt;block planes&lt;/b&gt;.&lt;/p&gt;</description><pubDate>Mon, 16 Nov 2026 09:00:00 GMT</pubDate></item>
+<item><title>Workshop hours</title><link>http://tools.example.org/hours</link><guid>tools-100</guid><description>Open on Saturdays.</description></item>
+</channel></rss>

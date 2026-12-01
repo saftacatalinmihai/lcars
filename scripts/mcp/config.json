@@ -1,0 +1,17 @@
+{
+  "_comment": "lcars-mcp's config (docs/design/mcp-server.md 4.3, 7), the shape: this box's own is config.local.json beside it, read first. No secrets: the mcp login is in /etc/lcars-mcp.env. LCARS_MCP_CONFIG names another file.",
+  "issuer": "https://lcars-mcp.your-tailnet.ts.net",
+  "api_url": "http://127.0.0.1:8081",
+  "listen_host": "127.0.0.1",
+  "listen_port": 8090,
+  "tz": "UTC",
+  "cimd_hosts": [
+    "claude.ai",
+    "chatgpt.com",
+    "openai.com"
+  ],
+  "redirect_uris": [
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://chatgpt.com/connector_platform_oauth_redirect"
+  ]
+}

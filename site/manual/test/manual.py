@@ -13,7 +13,7 @@
   (d) every label marked **label**{ui} is text in lcars-ui/index.html (its
       entities read; an N, a number or a … in the label stands for what
       the page fills in: "Delete N" is "Delete " found);
-  and the report's inline build stays under 400 KB, and every #anchor the
+  and the report's inline build stays under 512 KB, and every #anchor the
   pages link has its heading.
 
   python3 site/manual/test/manual.py      (~1s; node for cmds.js)
@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE.parent))
 import build  # noqa: E402
 
 PAGES = sorted((HERE.parent / "pages").glob("*.md"))
-INLINE_MAX = 400 * 1024
+INLINE_MAX = 512 * 1024   # the captain's, 2026-11-08 (was 400 KB)
 # one-character bold spans that are buttons drawn as a glyph, not keys
 GLYPHS = {"+", "⋯", "▶", "◎", "☰", "■", "−"}
 # keys by more than one character, as the pages write them

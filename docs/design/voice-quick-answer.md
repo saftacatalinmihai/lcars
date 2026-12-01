@@ -91,7 +91,8 @@ computer decides whether it can *answer*.
 - it is not an order dressed as a question: no "can you / could you /
   would you / please" followed by a verb of work (build, fix, deploy, ship,
   write, change, add, send, tell, ask, start, stop);
-- there are no files on the message and no thread switch in it.
+- there are no files on the message (the thread-switch guard went with
+  Number One's thread chips, 0.422.1).
 
 **PASS.** The prompt (§4) tells the computer to answer only from the lines
 it is given, in one sentence of at most 25 words. Otherwise it replies

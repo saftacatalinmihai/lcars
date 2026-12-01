@@ -69,6 +69,9 @@ typedef struct EntryRow {
   // 0 Unclassified, 2 Secret: a Secret row's title and text are sealed, so
   // they arrive empty (lcars_vault.h); 0 from a server older than the field.
   int classification;
+  // Its tags, comma-joined as stored ("running,outdoors"), "" for none or
+  // from a server older than tags (docs/design/tags.md)
+  const char *tags;
 } EntryRow;
 
 typedef struct EntryRows {
@@ -101,8 +104,13 @@ typedef struct StatsRow {
 // strings, -1 for the tristate ints, 0 for the id bounds. Values land here
 // already validated and normalized by the argument parser (see
 // CliNormalizeTimestamp).
+// --tag, repeatable: a row with every one (GET /entries?tag=, at most 8)
+#define CLI_MAX_TAG_FILTERS 8
+
 typedef struct CliFilters {
   const char *kind;
+  const char *tags[CLI_MAX_TAG_FILTERS];
+  int tag_count;
   const char *q;
   const char *date;
   const char *since;
@@ -139,6 +147,10 @@ typedef struct CliFields {
   // Scheduling. "" is a value here - it unschedules - which is why these
   // carry their own has_* rather than meaning "unset" when empty.
   bool has_start, has_end;
+  // --tags: the list, which replaces the entry's on `set` ("" clears it).
+  // A kind of "kind, tag, tag" says its tags too: the server splits it.
+  bool has_tags;
+  const char *tags;
   const char *kind;
   const char *title;
   const char *content;
@@ -206,6 +218,11 @@ static inline void CliPrintEntry(Arena *arena, const CliOptions *opts,
                                  const EntryRow *row);
 static inline void CliPrintKinds(Arena *arena, const CliOptions *opts,
                                  const KindRows *kinds);
+static inline bool CliListTags(Arena *arena, const CliOptions *opts,
+                               bool include_deleted, KindRows *out, char *err,
+                               size_t err_size);
+static inline void CliPrintTags(Arena *arena, const CliOptions *opts,
+                                const KindRows *tags);
 static inline void CliPrintStats(const CliOptions *opts, const StatsRow *st);
 
 #ifdef LCARS_IMPLEMENTATION
@@ -479,6 +496,9 @@ static inline const char *CliBuildQueryPath(Arena *arena, const char *route,
   if (f->kind) {
     cli_url_param(&path, &first, "kind", f->kind);
   }
+  for (int i = 0; i < f->tag_count; i++) {
+    cli_url_param(&path, &first, "tag", f->tags[i]);
+  }
   if (f->q) {
     cli_url_param(&path, &first, "q", f->q);
   }
@@ -546,6 +566,7 @@ static inline void CliParseEntryObject(Arena *arena, JsonSpan obj,
   row->last_modified_at_utc = "";
   row->start_date = "";
   row->end_date = "";
+  row->tags = "";
 
   JsonSpan v;
   if (json_member(obj, "id", &v)) {
@@ -589,6 +610,20 @@ static inline void CliParseEntryObject(Arena *arena, JsonSpan obj,
   }
   if (json_member(obj, "classification", &v)) {
     row->classification = (int)json_span_long(v);
+  }
+  if (json_member(obj, "tags", &v) && v.len > 2 && v.data[0] == '[') {
+    // the array joined back into the stored list: a tag holds no comma
+    JSONBuf list;
+    jsonbuf_init_strict(&list, arena);
+    const char *cursor = NULL;
+    JsonSpan item;
+    while (json_array_next(v, &cursor, &item)) {
+      if (list.len > 0) {
+        jsonbuf_append(&list, ",");
+      }
+      jsonbuf_append(&list, json_span_string(arena, item));
+    }
+    row->tags = list.data ? list.data : "";
   }
 }
 
@@ -650,6 +685,11 @@ static inline const char *CliFieldsToJSON(Arena *arena, const CliFields *f) {
     CLI_JSON_COMMA();
     jsonbuf_append(&body, "\"kind\":");
     jsonbuf_append_json_string(&body, f->kind);
+  }
+  if (f->has_tags) {
+    CLI_JSON_COMMA();
+    jsonbuf_append(&body, "\"tags\":");
+    jsonbuf_append_json_string(&body, f->tags);
   }
   if (f->has_title) {
     CLI_JSON_COMMA();
@@ -846,17 +886,22 @@ static inline bool CliAppendEntry(Arena *arena, const CliOptions *opts, int id,
   return true;
 }
 
-static inline bool CliListKinds(Arena *arena, const CliOptions *opts,
+// GET /kinds or GET /tags: the same shape, a name under `key` with its count
+// and newest stamp, read into KindRows either way.
+static inline bool CliListNames(Arena *arena, const CliOptions *opts,
+                                const char *route, const char *key,
                                 bool include_deleted, KindRows *out, char *err,
                                 size_t err_size) {
   assert(arena_valid(arena));
-  assert(opts != NULL && out != NULL);
+  assert(opts != NULL && out != NULL && route != NULL && key != NULL);
 
   JsonSpan body;
   long status = 0;
-  if (!CliHttpRequest(arena, opts, "GET",
-                      include_deleted ? "/kinds?deleted=1" : "/kinds", NULL,
-                      &body, &status, err, err_size)) {
+  char path[32];
+  snprintf(path, sizeof(path), "%s%s", route,
+           include_deleted ? "?deleted=1" : "");
+  if (!CliHttpRequest(arena, opts, "GET", path, NULL, &body, &status, err,
+                      err_size)) {
     return false;
   }
   if (status != 200) {
@@ -882,7 +927,7 @@ static inline bool CliListKinds(Arena *arena, const CliOptions *opts,
   while (json_array_next(body, &cursor, &item) && i < count) {
     JsonSpan v;
     out->items[i].kind =
-        json_member(item, "kind", &v) ? json_span_string(arena, v) : "";
+        json_member(item, key, &v) ? json_span_string(arena, v) : "";
     out->items[i].count =
         json_member(item, "count", &v) ? (int)json_span_long(v) : 0;
     out->items[i].last_modified_at_utc =
@@ -892,6 +937,27 @@ static inline bool CliListKinds(Arena *arena, const CliOptions *opts,
     i++;
   }
   return true;
+}
+
+static inline bool CliListKinds(Arena *arena, const CliOptions *opts,
+                                bool include_deleted, KindRows *out, char *err,
+                                size_t err_size) {
+  return CliListNames(arena, opts, "/kinds", "kind", include_deleted, out, err,
+                      err_size);
+}
+
+// A server older than tags answers /tags 404: said as such
+static inline bool CliListTags(Arena *arena, const CliOptions *opts,
+                               bool include_deleted, KindRows *out, char *err,
+                               size_t err_size) {
+  if (CliListNames(arena, opts, "/tags", "tag", include_deleted, out, err,
+                   err_size)) {
+    return true;
+  }
+  if (strstr(err, "404") != NULL) {
+    CliFail(err, err_size, "this server has no tags (GET /tags: 404)");
+  }
+  return false;
 }
 
 // GET or PUT /kinds/roles (the server's lcars_kinds.h): the answer's JSON
@@ -1231,7 +1297,23 @@ static inline void CliAppendEntryJSON(JSONBuf *b, const EntryRow *row) {
   jsonbuf_append_json_string(b, row->start_date);
   jsonbuf_append(b, ",\"end_date\":");
   jsonbuf_append_json_string(b, row->end_date);
-  jsonbuf_append(b, "}");
+  jsonbuf_append(b, ",\"tags\":[");
+  for (const char *p = row->tags ? row->tags : ""; *p;) {
+    const char *comma = strchr(p, ',');
+    size_t len = comma ? (size_t)(comma - p) : strlen(p);
+    jsonbuf_append(b, p == row->tags ? "\"" : ",\"");
+    for (size_t i = 0; i < len; i++) {
+      char u[7];
+      const char *esc = json_escape_byte((unsigned char)p[i], u);
+      jsonbuf_append_len(b, esc ? esc : p + i, esc ? strlen(esc) : 1);
+    }
+    jsonbuf_append(b, "\"");
+    if (!comma) {
+      break;
+    }
+    p = comma + 1;
+  }
+  jsonbuf_append(b, "]}");
 }
 
 // Collapses a value to one printable line of at most `max_width` bytes for
@@ -1310,10 +1392,15 @@ static inline void CliPrintEntries(Arena *arena, const CliOptions *opts,
     flags[0] = row->deleted ? 'd' : '-';
     flags[1] = row->done_bool ? 'x' : '-';
     flags[2] = '\0';
-    printf("%6d  %-*s  %-19s  %6d  %2s  %s\n", row->id, kind_width,
+    // the tags after the title, bracketed: the kind's column stays the
+    // kind, cut to its width, and a tag is never lost to that cut
+    const char *tags = row->tags && row->tags[0] ? row->tags : NULL;
+    printf("%6d  %-*s  %-19s  %6d  %2s  %s%s%s%s\n", row->id, kind_width,
            cli_one_line(arena, row->kind, kind_width),
            cli_one_line(arena, row->last_modified_at_utc, 19),
-           row->content_length, flags, cli_one_line(arena, row->title, 60));
+           row->content_length, flags, cli_one_line(arena, row->title, 60),
+           tags ? "  [" : "", tags ? cli_one_line(arena, tags, 80) : "",
+           tags ? "]" : "");
   }
 }
 
@@ -1341,6 +1428,9 @@ static inline void CliPrintEntry(Arena *arena, const CliOptions *opts,
 
   printf("id           : %d\n", row->id);
   printf("kind         : %s\n", row->kind);
+  if (row->tags && row->tags[0] != '\0') {
+    printf("tags         : %s\n", row->tags);
+  }
   printf("title        : %s\n", row->title);
   printf("created      : %s\n", row->created_at_utc);
   printf("modified     : %s\n", row->last_modified_at_utc);
@@ -1361,10 +1451,12 @@ static inline void CliPrintEntry(Arena *arena, const CliOptions *opts,
   }
 }
 
-static inline void CliPrintKinds(Arena *arena, const CliOptions *opts,
-                                 const KindRows *kinds) {
+// The /kinds or /tags table: `key` the JSON member, `head` the column
+static inline void CliPrintNames(Arena *arena, const CliOptions *opts,
+                                 const KindRows *kinds, const char *key,
+                                 const char *head) {
   assert(arena_valid(arena));
-  assert(opts != NULL && kinds != NULL);
+  assert(opts != NULL && kinds != NULL && key != NULL && head != NULL);
 
   if (opts->json) {
     JSONBuf out;
@@ -1374,7 +1466,7 @@ static inline void CliPrintKinds(Arena *arena, const CliOptions *opts,
       if (i > 0) {
         jsonbuf_append(&out, ",");
       }
-      jsonbuf_append(&out, "{\"kind\":");
+      jsonbuf_appendf(&out, "{\"%s\":", key);
       jsonbuf_append_json_string(&out, kinds->items[i].kind);
       jsonbuf_appendf(&out, ",\"count\":%d,\"last_modified_at_utc\":",
                       kinds->items[i].count);
@@ -1387,7 +1479,7 @@ static inline void CliPrintKinds(Arena *arena, const CliOptions *opts,
   }
 
   if (kinds->count == 0) {
-    printf("no kinds\n");
+    printf("no %ss\n", key);
     return;
   }
   int kind_width = 4;
@@ -1400,12 +1492,22 @@ static inline void CliPrintKinds(Arena *arena, const CliOptions *opts,
   if (kind_width > 32) {
     kind_width = 32;
   }
-  printf("%-*s  %6s  %s\n", kind_width, "KIND", "COUNT", "NEWEST (UTC)");
+  printf("%-*s  %6s  %s\n", kind_width, head, "COUNT", "NEWEST (UTC)");
   for (int i = 0; i < kinds->count; i++) {
     printf("%-*s  %6d  %s\n", kind_width,
            cli_one_line(arena, kinds->items[i].kind, kind_width),
            kinds->items[i].count, kinds->items[i].last_modified_at_utc);
   }
+}
+
+static inline void CliPrintKinds(Arena *arena, const CliOptions *opts,
+                                 const KindRows *kinds) {
+  CliPrintNames(arena, opts, kinds, "kind", "KIND");
+}
+
+static inline void CliPrintTags(Arena *arena, const CliOptions *opts,
+                                const KindRows *tags) {
+  CliPrintNames(arena, opts, tags, "tag", "TAG");
 }
 
 static inline void CliPrintStats(const CliOptions *opts, const StatsRow *st) {

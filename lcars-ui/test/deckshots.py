@@ -355,7 +355,19 @@ with sync_playwright() as p:
     pg.on("console", lambda m: m.type == "error" and errs.append("console: " + m.text[:2000]))
     t = time.time()
     pg.goto(URL, timeout=120000)   # (a loaded 4-core box can take over 30 s)
-    pg.wait_for_function("window.__deck", timeout=120000)
+    # a page that never boots is a failed run, never a quiet one: say
+    # what it threw (report.json and stderr) and exit non-zero, so a loop
+    # over looks, or the job line, cannot read it as passed
+    try:
+        pg.wait_for_function("window.__deck", timeout=120000)
+    except Exception as e:
+        report["boot_ms"] = None
+        report["errors"] = errs + [f"window.__deck never set: {str(e)[:300]}"]
+        OUT.mkdir(parents=True, exist_ok=True)
+        (OUT / "report.json").write_text(json.dumps(report, indent=1))
+        sys.stderr.write("deckshots: the page never booted\n" + "\n".join(report["errors"]) + "\n")
+        b.close()
+        sys.exit(1)
     report["boot_ms"] = round((time.time() - t) * 1000)
     try:
         pg.wait_for_function("window.__deck.crewReady()", timeout=60000)

@@ -18,6 +18,10 @@ COLS = ["id","kind","title","content","value_int","value_float","done_bool",
 DB = os.environ.get("LCARS_TEST_DB") or os.path.join(os.path.dirname(UI), "lcars.db")
 con = sqlite3.connect(f"file:{DB}?mode=ro&immutable=1", uri=True)
 con.row_factory = sqlite3.Row
+# tags (lcars_tags.h, 0.358): a journal from before has no column, and every
+# row is untagged; the server answers an array, so the fixture does too
+if any(c[1] == "tags" for c in con.execute("PRAGMA table_info(entries)")):
+    COLS = COLS + ["tags"]
 # LCARS_TEST_NOW="2026-10-01 06:30:00" (UTC) runs the suite as if it were
 # then: the page's clock reads that moment (and runs on from it), and the
 # fixture is the journal as it stood, rows written later left out. The suite
@@ -43,6 +47,7 @@ rows += older[step - 1::step][:100]
 con.close()
 for r in rows:
     r["content_length"] = len((r.get("content") or "").encode())
+    r["tags"] = [t for t in (r.get("tags") or "").split(",") if t]
 
 # Kinds by role (docs/design/kinds.md): the server's table, read out of
 # lcars_kinds.h for the check that the page's copy agrees, and the mapping
@@ -96,6 +101,9 @@ out.write("var KINDMAP = " + json.dumps(kmap) + ";\n")
 # is a copy, and its counters are checked on the file's cases
 out.write("var SOC_LIMITS_FILE = " + open(os.path.join(os.path.dirname(UI), "scripts", "publish_net", "limits.json"),
                                           encoding="utf-8").read() + ";\n")
+# Number One's questions in Hermes (no1-questions-in-chat): the asks the
+# poll carries and the screens behind them, made up
+out.write("var HERMES_ASKS = " + open(os.path.join(T, "hermes_asks.json"), encoding="utf-8").read() + ";\n")
 # the shipped themes (docs/design/theming.md): the fake fetch answers
 # themes/<name>.theme with them, and the suite parses every one; the design
 # note's appendix is what the contrast sweep must find
@@ -114,7 +122,29 @@ out.write(script)
 # the public demo's server in the page (demo/static.js), as text: the suite
 # runs it in a sandbox of stand-ins of its own, never over the page's globals
 out.write("\nvar DEMO_STATIC_SRC = " + json.dumps(open(os.path.join(UI, "demo", "static.js"), encoding="utf-8").read()) + ";\n")
+# the star chart in depth's library (stars3.js), as text: the page loads it
+# on demand with a <script>, which the shim has not; the suite evaluates it
+out.write("\nvar STARS3_SRC = " + json.dumps(open(os.path.join(UI, "stars3.js"), encoding="utf-8").read()) + ";\n")
 out.write("\n/* ===== tests ===== */\n")
 out.write(open(os.path.join(T, "tests.js"), encoding="utf-8").read())
+# the date grammar's table: run at load, on tests.js's ok/eq/has (shim)
+out.write("\n/* ===== the date grammar ===== */\n")
+out.write(open(os.path.join(T, "dategrammar.js"), encoding="utf-8").read())
+# the variables' evaluator (docs/design/variables.md): its table at load,
+# its journal half (varsDom) called from tests.js's last phase
+# the routines' page half (routinesDom, from tests.js's last phase) and the
+# table it shares with scripts/routines.py
+out.write("\nvar ROUTINE_TABLE = " + open(os.path.join(T, "routines.json"), encoding="utf-8").read() + ";\n")
+out.write(open(os.path.join(T, "routines.js"), encoding="utf-8").read())
+# the chat's orders and doors (chat-rebuild.md 5.5): the table written on
+# 0.430.1's page, and its block (chatOrdersDom, from tests.js's last phase)
+out.write("\nvar CHAT_ORDERS = " + open(os.path.join(T, "chatorders.json"), encoding="utf-8").read() + ";\n")
+out.write(open(os.path.join(T, "chatorders.js"), encoding="utf-8").read())
+# the crew's acts (chat-rebuild.md 5.8, 3): the requests pinned on
+# 0.433.0's page, and its block (crewActsDom, from tests.js's last phase)
+out.write("\nvar CREW_ACTS_PINS = " + open(os.path.join(T, "crewacts.json"), encoding="utf-8").read() + ";\n")
+out.write(open(os.path.join(T, "crewacts.js"), encoding="utf-8").read())
+out.write("\n/* ===== the variables ===== */\n")
+out.write(open(os.path.join(T, "vars.js"), encoding="utf-8").read())
 out.close()
 print(f"run.js: {os.path.getsize(os.path.join(T,'run.js'))} bytes, {len(rows)} fixture rows")

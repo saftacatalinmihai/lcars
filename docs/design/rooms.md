@@ -3,7 +3,11 @@
 Status: designed 2026-10-23 (0.305.2); section 12's questions answered by
 Number One for the captain the same day (all as recommended: section 12);
 slice 1 built (section 15), slice 3 (section 16), slice 2 (section 17),
-slice 4 (section 18): the rooms are done. **Supersedes section 13 of
+slice 4 (section 18): the rooms are done. The console's last piece of
+the threads, Number One's thread chips under his conversation's header,
+their sheets, the U key and the five spoken orders, went on 2026-11-19
+(the redesign's step 2: Data's report, "LCARS console semantic
+compression redesign"); the rooms' own orders do each of their jobs. **Supersedes section 13 of
 docs/design/no1-threads.md** (threads v2, tags on Number One's one
 conversation, live since 0.285.0) from slice 1 on. Written against `scripts/engineer.py`, `scripts/seat.py`,
 `scripts/no1.py`, `scripts/crew_notes.py` and `lcars-ui/index.html` as

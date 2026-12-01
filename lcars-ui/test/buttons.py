@@ -13,6 +13,9 @@ history; this is the rest, in Chromium at a desktop and at a phone's size:
   on a phone, the tile in the ⋯ sheet, since the header hides them), gets its
   url, and is closed by its own Close button — then reopened and closed by
   Escape, and by the browser's Back;
+- Tasks is a layout of the journal pane, not a dialog (views-as-layouts.md):
+  its door turns the pane, it has no Close, Escape and Back return to the
+  List, and each segment of the pane's switch is pressed (layouts_pass);
 - a view is reopened from a cold load of its url, and Close still closes it
   (the step below is then another document's: Close is a cross-document Back);
 - every other button inside every view is pressed once, the view reopened
@@ -42,7 +45,6 @@ check, fails, checks = rig.check, rig.fails, rig.checks
 
 # view -> (the button a desktop presses, the url it lands on)
 VIEWS = [
-    ("tasks", "#bTasks", "tasks"),
     ("calendar", "#bMonth", "calendar/"),
     ("stats", "#bStats", "stats"),
     ("readings", "#bExplore", "readings"),
@@ -79,11 +81,11 @@ def seed(srv):
     srv.json("POST", "/entries", {"kind": "crew_ops", "title": "Ops brief",
                                   "content": "## Today\n- " + "\n- ".join(f"item {i}" for i in range(30))})
     # a course with two points, so its view has a leg, a stop and their buttons
-    srv.json("POST", "/entries", {"kind": "trip", "title": "Up the Bucegi", "content": json.dumps({
+    srv.json("POST", "/entries", {"kind": "trip", "title": "Up the Crests", "content": json.dumps({
         "v": 1, "depart": "2026-10-12T08:00", "notes": "",
-        "points": [{"name": "Busteni", "lat": 45.4148, "lon": 25.5355, "stay": 0},
-                   {"name": "Babele", "lat": 45.4067, "lon": 25.4823, "stay": 30},
-                   {"name": "Omu", "lat": 45.4456, "lon": 25.4563, "stay": 0}],
+        "points": [{"name": "Lowfield", "lat": 45.4148, "lon": 5.5355, "stay": 0},
+                   {"name": "Saddle Hut", "lat": 45.4067, "lon": 5.4823, "stay": 30},
+                   {"name": "Highcrest", "lat": 45.4456, "lon": 5.4563, "stay": 0}],
         "legs": [{"mode": "foot_hiking"}, {"mode": "foot_hiking"}]})})
     # the blog post's shares (made up): two shares, their readings and two
     # runs, one share stale and in error, so the Shares view has every part
@@ -156,8 +158,9 @@ def fits(page, size, when):
           f"{size}: the page is as wide as the phone {when}  (scroll {w[0]}, layout {w[1]}x{w[2]})")
 
 
-def press_view(page, mobile, sel):
-    """What a person presses to open a view."""
+def press_view(page, mobile, sel, up=OV_ON):
+    """What a person presses to open a view. `up`: what says it is open (a
+    dialog over the page; for a layout of the pane, the pane turned)."""
     if mobile:
         # a press can leave the phone in the editor layer, the filter drawer or
         # focus mode, each of which covers the header: back to the list first
@@ -170,7 +173,7 @@ def press_view(page, mobile, sel):
         # pressed where it is; the ⋯ sheet leaves out what the header holds
         if page.evaluate("s => typeof quick !== 'undefined' && quick.includes(s)", sel):
             tap(page, sel, f"phone header {sel}")
-            until(page, OV_ON)
+            until(page, up)
             page.wait_for_timeout(200)
             return
         if not tap(page, "#bMore", f"phone ⋯ (to open {sel})"):
@@ -181,18 +184,15 @@ def press_view(page, mobile, sel):
             page.evaluate("s => document.querySelector(s).click()", sel)
         else:
             tap(page, f'#dlg .shtile[data-i="{i}"]', f"phone ⋯ tile for {sel}")
-    elif sel == "#bChat" and page.evaluate("dockAllowed()"):
-        # a desk with the chat dock: the header's Chats is the dock's door
-        # (UI review slice 5, rule:headers), and the list's ⤢ the full view
-        # (a tap on it shuts the list when it is already open)
-        if not page.is_visible('#dock .dklist [data-dk="list-full"]'):
-            tap(page, sel, "desktop #bChat (the dock's list)")
-        page.wait_for_selector('#dock .dklist [data-dk="list-full"]')
-        tap(page, '#dock .dklist [data-dk="list-full"]', "the dock list's full view")
     else:
         tap(page, sel, f"desktop {sel}")
-    until(page, OV_ON)
+    until(page, up)
     page.wait_for_timeout(200)         # its first draw, before anything inside is pressed
+    if sel == "#bChat" and not mobile:
+        # rule:headers: nothing floats over content - the desk's Chats is the
+        # chats view, the list beside the thread (chat-rebuild.md 5.1)
+        check(page.evaluate("chatUp() && !!document.querySelector('#dlg.chats .chlistp') && !document.querySelector('#dock')"),
+              "desktop #bChat: the chats view, the list beside the thread, no dock (rule:headers)")
 
 
 def close_button(page):
@@ -204,13 +204,112 @@ def close_button(page):
 
 
 def force_close(page):
+    """Whatever dialog is up, closed; and the pane back on the List, where a
+    press turned it (a button's press is judged from the List)."""
     for _ in range(3):
         if not ov_on(page):
-            return
+            break
         page.keyboard.press("Escape")
         page.wait_for_timeout(200)
-    page.evaluate("closeOv()")
-    page.wait_for_timeout(200)
+    else:
+        page.evaluate("closeOv()")
+        page.wait_for_timeout(200)
+    if page.evaluate("typeof st !== 'undefined' && st.lay !== 'list'"):
+        page.evaluate("showAs('list', { quiet: true })")
+        page.wait_for_timeout(150)
+
+
+TASKS_UP = "st.lay === 'tasks' && !!document.querySelector('#tkrows') && " + OV_OFF
+LIST_UP = "st.lay === 'list' && !document.querySelector('#tkrows')"
+AT_LIST = "/\\/ui\\/?$/.test(location.pathname)"
+
+
+def layouts_pass(page, size, mobile, srv, errs):
+    """rule:layouts. The pane's layouts (docs/design/views-as-layouts.md,
+    slice 2; ui-rules.md, "The pane's layouts"): Tasks
+    from its door, with its url and no dialog; no Close, Escape and Back the
+    List; the switch's five segments, each by a real tap; every button in
+    the board pressed; a cold load of ./tasks."""
+    def home():
+        force_close(page)
+        until(page, AT_LIST, 2000)
+
+    home()
+    press_view(page, mobile, "#bTasks", TASKS_UP)
+    check(until(page, TASKS_UP) and until(page, "location.pathname.endsWith('/ui/tasks')", 2000),
+          f"{size}: Tasks opens from its button in the pane, at ./tasks, no dialog  ({rel(page, srv.base)})")
+    check(not page.evaluate("[...document.querySelectorAll('#lay button, #layown button')]"
+                            ".some(b => /^close$/i.test(b.textContent.trim()))"),
+          f"{size}: Tasks has no Close: the switch, Escape and Back leave it")
+    page.keyboard.press("Escape")
+    check(until(page, LIST_UP) and until(page, AT_LIST, 2000), f"{size}: Escape returns Tasks to the List")
+    press_view(page, mobile, "#bTasks", TASKS_UP)
+    until(page, "location.pathname.endsWith('/ui/tasks')", 2000)
+    page.go_back()
+    check(until(page, LIST_UP), f"{size}: Back returns Tasks to the List")
+    home()
+    if mobile:
+        fits(page, size, "after Tasks")
+
+    # the switch: each segment by a real tap
+    segs = page.evaluate("[...document.querySelectorAll('#laysw button')].map(b => b.dataset.v)")
+    check(segs == ["list", "tasks", "month", "plan", "media"], f"{size}: the switch has its five segments ({segs})")
+    lit = ("[...document.querySelectorAll('#laysw button')].filter(b => b.getAttribute('aria-pressed') === 'true')"
+           ".map(b => b.dataset.v).join()")
+    if tap(page, '#laysw [data-v="tasks"]', f"{size} the switch's Tasks"):
+        check(until(page, TASKS_UP) and page.evaluate(lit) == "tasks", f"{size}: the Tasks segment turns the pane, lit")
+        if mobile:
+            fits(page, size, "with Tasks in the pane")
+    if tap(page, '#laysw [data-v="list"]', f"{size} the switch's List"):
+        check(until(page, LIST_UP) and page.evaluate(lit) == "list", f"{size}: the List segment turns it back, lit")
+    for seg, box, url in (("month", "#mogrid", "calendar/"), ("plan", "#plbody", "plan/"), ("media", "#mvrows", "media")):
+        home()
+        if not tap(page, f'#laysw [data-v="{seg}"]', f"{size} the switch's {seg}"):
+            continue
+        check(until(page, OV_ON) and until(page, f"!!document.querySelector('{box}')") and
+              until(page, f"location.pathname.includes('/ui/{url}')", 2000),
+              f"{size}: the {seg} segment opens its sheet, at ./{url}  ({rel(page, srv.base)})")
+        check(page.evaluate(lit) == seg, f"{size}: lit while its sheet is up")
+        force_close(page)
+        check(page.evaluate(lit) == "list" and page.evaluate("st.lay") == "list",
+              f"{size}: closed, the pane and its switch are the List's again")
+    # a sheet over Tasks: closing it leaves the board standing
+    home()
+    if tap(page, '#laysw [data-v="tasks"]', f"{size} the switch's Tasks") and until(page, TASKS_UP) and \
+            tap(page, '#laysw [data-v="month"]', f"{size} Month over Tasks"):
+        until(page, OV_ON)
+        page.keyboard.press("Escape")
+        check(until(page, TASKS_UP) and until(page, "location.pathname.endsWith('/ui/tasks')", 2000),
+              f"{size}: a sheet closed over Tasks leaves the board, at its url")
+
+    # every button in the board, pressed once (the board put back before each)
+    def board():
+        home()
+        page.evaluate("showAs('tasks')")
+        until(page, TASKS_UP)
+        page.wait_for_timeout(150)
+    board()
+    todo = [dict(b, scope="#layown") for b in buttons_in(page, "#layown")] + \
+           [dict(b, scope="#lay") for b in buttons_in(page, "#lay")][:14]
+    before = len(errs)
+    for b in todo:
+        board()
+        press_nth(page, b["scope"], b["i"])
+        last[0] = f"Tasks › {b['id'] or b['t']}"
+        page.wait_for_timeout(200)
+        # a row's button opens its entry: closed again, clean
+        page.evaluate("() => { if (st.sel || st.isNew) { setClean(); closeEditor(); } }")
+    check(len(errs) == before, f"{size}: {len(todo)} buttons in Tasks pressed, no error"
+          + ("" if len(errs) == before else ": " + "; ".join(errs[before:before + 3])))
+    home()
+
+    # a cold load of its url, then Escape
+    page.goto(srv.base + "/ui/tasks", wait_until="domcontentloaded")
+    page.wait_for_function("typeof st !== 'undefined' && st.all.length > 0")
+    check(until(page, TASKS_UP) and page.evaluate(lit) == "tasks", f"{size}: a cold load of ./tasks is the board in the pane")
+    page.keyboard.press("Escape")
+    check(until(page, LIST_UP), f"{size}: and Escape still returns to the List")
+    home()
 
 
 def buttons_in(page, scope):
@@ -248,8 +347,9 @@ VER_SEEN = """() => { const want = 'v' + APP_VERSION;
     const pe = el.style.pointerEvents; el.style.pointerEvents = 'auto';
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     el.style.pointerEvents = pe;
-    // the header's reads "0.327.4 · live 0.327.5" while the server's differs
-    return (el.textContent === want || el.textContent.startsWith(APP_VERSION + ' · live ')) &&
+    // the header's reads "0.327.4, live 0.327.5" while the server's differs
+    // (updPaint; a comma since 0.408.13 took the dots from between facts)
+    return (el.textContent === want || el.textContent.startsWith(APP_VERSION + ', live ')) &&
            !!top && (top === el || el.contains(top)); };
   return [seen(document.querySelector('#appVer')), seen(document.querySelector('#verMark'))]; }"""
 
@@ -478,7 +578,7 @@ def rooms_view(page, size, srv, errs):
     page.evaluate("""() => { localStorage.setItem('lcars.deck.engkey', JSON.stringify('k-test-key-0123456789'));
       if (feat.map) feat.map.set('engineers', { on: true, needs: [] }); }""")
     page.wait_for_timeout(300)
-    in_chats = "!document.querySelector('#rmpage') && !!document.querySelector('#chrows')"
+    in_list = "!!document.querySelector('#chrows [data-rmsec]') && !document.querySelector('#dlg').classList.contains('th-open')"
 
     def door():
         force_close(page)
@@ -487,74 +587,69 @@ def rooms_view(page, size, srv, errs):
         until(page, "/\\/ui\\/?$/.test(location.pathname)", 2000)
         page.wait_for_timeout(300)
         page.evaluate("chatsUp(); chatsList(); engListFetch(true)")
-        until(page, "!!document.querySelector('#chrows [data-rooms]')")
-        tap(page, "#chrows [data-rooms]", f"{size} the Chats list's Rooms row")
+        until(page, "!!document.querySelector('#chrows [data-rmsec]')")
+        page.evaluate("document.querySelector('#chrows details[data-rmcrew]').open = true")
+        tap(page, '#chrows [data-id="room-main"]', f"{size} the Rooms section's row")
         # drawn at once, its url written on the next turn: a Back before
         # that would be the step under the chats
-        return until(page, "!!document.querySelector('#rmlist') && location.pathname === '/ui/rooms'")
-    check(door() and rel(page, srv.base) == "/ui/rooms", f"{size}: rooms opens from the Chats list's row, at ./rooms  ({rel(page, srv.base)})")
-    if tap(page, "#rmback", f"{size} rooms ‹"):
-        check(until(page, in_chats), f"{size}: rooms' ‹ goes back to the chats")
+        return until(page, "rmOn() === 'main' && location.pathname === '/ui/chats/room-main'")
+    check(door() and rel(page, srv.base) == "/ui/chats/room-main", f"{size}: a room opens from its row, at ./chats/room-main  ({rel(page, srv.base)})")
+    if page.is_visible("#dlg .chth .chhdr .chback") and tap(page, "#dlg .chth .chhdr .chback", f"{size} a room's ‹"):
+        check(until(page, in_list), f"{size}: a room's ‹ goes back to the list")
     door()
     page.keyboard.press("Escape")
-    check(until(page, in_chats), f"{size}: Escape from rooms is the chats")
+    check(until(page, in_list), f"{size}: Escape from a room is the list")
     door()
     page.go_back()
-    check(until(page, in_chats), f"{size}: Back from rooms is the chats")
+    check(until(page, in_list), f"{size}: Back from a room is the list")
     force_close(page)
+    until(page, "/\\/ui\\/?$/.test(location.pathname)", 2000)
+    page.wait_for_timeout(300)
     ran = page.evaluate("() => { const r = paletteRows().find(r => /^view · rooms/.test(r.label)); if (r) r.run(); return !!r; }")
-    check(ran and until(page, "!!document.querySelector('#rmlist')"), f"{size}: and from its palette row")
-    if tap(page, "#rmback", f"{size} rooms ‹ (Close)"):
-        check(until(page, OV_OFF), f"{size}: from the journal, its ‹ closes it")
+    check(ran and until(page, in_list), f"{size}: and from its palette row, the list at its Rooms")
     for how in ("escape", "back"):
+        force_close(page)
+        until(page, "/\\/ui\\/?$/.test(location.pathname)", 2000)
+        page.wait_for_timeout(300)
         page.evaluate("openRooms()")
-        until(page, "!!document.querySelector('#rmlist')")
+        until(page, in_list)
         page.wait_for_timeout(200)
         if how == "escape":
             page.keyboard.press("Escape")
         else:
             page.go_back()
-        check(until(page, OV_OFF), f"{size}: {how} closes rooms opened from the journal")
-    # every button of the list and of a room (Number One's), pressed once
+        check(until(page, OV_OFF), f"{size}: {how} closes the rooms opened from the journal")
+    # every button of a room (Number One's), pressed once
     before = len(errs)
-    for where in ("", "main"):
-        js = f"openRooms({where!r})"
+    js = "openRooms('main')"
+    force_close(page)
+    page.evaluate(js)
+    until(page, "rmOn() === 'main'")
+    page.wait_for_timeout(300)
+    todo = [b for b in buttons_in(page, "#dlg .chth") if "chsend" not in b["cls"]]   # Send would say to the stand-in: no row
+    force_close(page)
+    for b in todo:
         page.evaluate(js)
-        until(page, "!!document.querySelector('#rmpage')")
-        page.wait_for_timeout(300)
-        todo = [b for b in buttons_in(page, "#dlg") if b["id"] != "rmsend"]   # Send would say to the stand-in: no row
+        until(page, "rmOn() === 'main'")
+        page.wait_for_timeout(200)
+        press_nth(page, "#dlg .chth", b["i"])
+        last[0] = f"rooms main › {b['id'] or b['t']}"
         force_close(page)
-        for b in todo:
-            page.evaluate(js)
-            until(page, "!!document.querySelector('#rmpage')")
-            page.wait_for_timeout(200)
-            press_nth(page, "#dlg", b["i"])
-            last[0] = f"rooms {where or 'list'} › {b['id'] or b['t']}"
-            force_close(page)
-    check(len(errs) == before, f"{size}: the buttons in rooms pressed, no error" + ("" if len(errs) == before else ": " + "; ".join(errs[before:before + 3])))
+    check(len(errs) == before, f"{size}: the buttons in a room pressed, no error" + ("" if len(errs) == before else ": " + "; ".join(errs[before:before + 3])))
     # Archive (rooms.md 17): a crew room's ⋯ has it alone; the row goes under
-    # the Archived fold, whose Restore puts it back; a long press (here its
-    # contextmenu, which a desk's right click is too) shows a row's Archive
+    # the Archived fold, whose Restore puts it back (6b: a row's swipe has it
+    # too, as every chat row's; the long press went, decision 4)
     force_close(page)
     # the close is a history step: let it land before opening again (door's wait)
     until(page, "/\\/ui\\/?$/.test(location.pathname)", 2000)
     page.wait_for_timeout(300)
-    page.evaluate("openRooms('main')")
-    until(page, "!!document.querySelector('#rmmore') && location.pathname === '/ui/rooms/main'")
-    if tap(page, "#rmmore", f"{size} rooms ⋯") and tap(page, "[data-rmarchone]", f"{size} rooms ⋯ Archive"):
-        check(until(page, "!!document.querySelector('#rmlist details[data-rmarchd] [data-rm=main]')"), f"{size}: the ⋯'s Archive: the room under Archived")
-        tap(page, "#rmlist details[data-rmarchd] summary", f"{size} rooms' Archived fold")
-        if tap(page, "#rmlist details[data-rmarchd] [data-rmunarch=main]", f"{size} rooms' Restore"):
-            check(until(page, "!document.querySelector('#rmlist details[data-rmarchd]') && !rm.arch.size"), f"{size}: Restore: back on the list")
-    page.evaluate("document.querySelector('#rmlist [data-rm=main]')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))")
-    if until(page, "!!document.querySelector('#rmlist .rmheld [data-rmarch=main]')") and \
-            tap(page, "#rmlist .rmheld [data-rmarch=main]", f"{size} rooms' long-press Archive"):
-        check(until(page, "!!document.querySelector('#rmlist details[data-rmarchd] [data-rm=main]') && !rm.arch.size"),
-              f"{size}: a long press's Archive: the room under Archived")
-        page.evaluate("rmArchive('main', false)")
-        until(page, "!document.querySelector('#rmlist details[data-rmarchd]') && !rm.arch.size")
-    else:
-        check(False, f"{size}: a long press shows the row's Archive")
+    page.evaluate(js)
+    until(page, "rmOn() === 'main' && location.pathname === '/ui/chats/room-main'")
+    if tap(page, "#dlg .chth .chmore", f"{size} a room's ⋯") and tap(page, '#dlg .chsheet [data-act="arch"]', f"{size} a room's ⋯ Archive"):
+        check(until(page, "!!document.querySelector('#chrows details[data-rmarchd] [data-id=\"room-main\"]')"), f"{size}: the ⋯'s Archive: the room under Archived")
+        tap(page, "#chrows details[data-rmarchd] summary", f"{size} rooms' Archived fold")
+        page.evaluate("document.querySelector('#chrows details[data-rmarchd] [data-back=\"room-main\"]').click()")
+        check(until(page, "!document.querySelector('#chrows details[data-rmarchd]') && !rm.arch.size"), f"{size}: Restore: back on the list")
     force_close(page)
     page.unroute("**/engineer**")
 
@@ -611,6 +706,11 @@ def run(p, srv, mobile):
         force_close(page)
         if mobile:
             fits(page, size, f"after {name}")
+
+    # ---- the pane's layouts: Tasks in the pane, the switch
+    layouts_pass(page, size, mobile, srv, errs)
+    page.goto(base, wait_until="domcontentloaded")
+    page.wait_for_function("st.all.length > 0")
 
     # ---- the version on every other screen
     ver_pass(page, size)
@@ -704,8 +804,7 @@ def run(p, srv, mobile):
         page.evaluate("if (!st.sel) { const e = st.all.find(e => e.kind === 'work_log'); if (e) select(e.id); }")
     check(len(errs) == before, f"{size}: {len(todo)} buttons on the page and the reader pressed, no error"
           + ("" if len(errs) == before else ": " + "; ".join(errs[before:before + 3])))
-    if mobile:
-        check(not page.query_selector("#dock"), f"{size}: no chat dock at a phone's size")
+    check(not page.query_selector("#dock, .dkwin, .dklist"), f"{size}: no chat dock at any size (chat-rebuild.md 5.1)")
     files_pass(page, size, mobile)
     check(not errs, f"{size}: no page error at all" + ("" if not errs else ": " + errs[0]))
     browser.close()
@@ -752,99 +851,6 @@ def files_pass(page, size, mobile):
     force_close(page)
 
 
-# The chat dock (docs/design/chat-dock.md 1.12): at a desk the pill, every
-# button of the list panel, a window's ─ ⤢ ×, a tab, the overflow menu, each
-# pressed for real (a covered one is a failure); none in the deck's frame.
-DOCK_THREADS = {"seq": 4, "model": "sonnet", "list": [
-    {"id": "computer-%d" % i, "at": i, "msgs": [{"role": "user", "text": "thread %d" % i}]} for i in range(1, 5)]}
-DOCK_STATE = {"list": "pill", "wins": [{"id": "computer-1"}, {"id": "computer-2"}, {"id": "computer-3"},
-                                       {"id": "computer-4", "min": True}],
-              "focus": ["computer-1", "computer-2", "computer-3", "computer-4"]}
-
-
-def dock_pass(p, srv):
-    print("-- the chat dock --", flush=True)
-    browser = p.chromium.launch(headless=True)
-    ctx = browser.new_context(viewport={"width": 1300, "height": 860})
-    ctx.set_default_timeout(30000)
-    cfg = {"base": srv.base, "user": rig.USER, "pass": rig.PASS}
-    ctx.add_init_script("if (!localStorage.getItem('lcars.cfg')) {"
-                        f"localStorage.setItem('lcars.cfg', {json.dumps(json.dumps(cfg))});"
-                        f"localStorage.setItem('lcars.chats', {json.dumps(json.dumps(DOCK_THREADS))});"
-                        f"localStorage.setItem('lcars.dock', {json.dumps(json.dumps(DOCK_STATE))}); }}")
-    page = ctx.new_page()
-    errs = []
-    page.on("pageerror", lambda e: errs.append(str(e)))
-    page.goto(srv.base + "/ui/", wait_until="domcontentloaded")
-    page.wait_for_function("st.all.length > 0 && dock.shown")
-    page.wait_for_timeout(500)
-    W = '#dock .dkwin[data-id="%s"]'
-    check(not page.query_selector("#dock .dkpill"), "dock: no pill floats at the lower right (the header's Chats is its door)")
-    check(page.is_visible("#dock .dkovf"), "dock: three windows and a tab at 1300px: the overflow tab")
-    if tap(page, "#dock .dkovf .dkmore", "dock overflow tab"):
-        check(page.is_visible("#dock .dkmenu"), "dock: the overflow tab opens its menu")
-        if tap(page, "#dock .dkmenu .dkmrow .dktabo", "dock overflow pick"):
-            picked = page.evaluate("dock.focus[0]")
-            check(page.is_visible(W % picked), f"dock: a pick opens its window ({picked})")
-    tab = page.evaluate("(document.querySelector('#dock .dktab') || {}).dataset?.tab || ''")
-    if tab and tap(page, f'#dock .dktab[data-tab="{tab}"] .dktabo', "dock tab"):
-        check(page.is_visible(W % tab), "dock: a tab opens its window")
-    cur = page.evaluate("dock.focus[0]")
-    if tap(page, (W % cur) + " .dkmin", "dock window minimise"):
-        check(page.is_visible(f'#dock .dktab[data-tab="{cur}"]'), "dock: ─ minimises the window to a tab")
-    cur = page.evaluate("[...document.querySelectorAll('#dock .dkwin')].map(e => e.dataset.id)[0]")
-    if tap(page, (W % cur) + " .dkx", "dock window close"):
-        check(not page.query_selector(W % cur), "dock: × closes the window")
-        undo = page.query_selector("#toast.on button")
-        check(undo is not None and undo.text_content().strip() == "Undo", "dock: Closed · Undo")
-    cur = page.evaluate("[...document.querySelectorAll('#dock .dkwin')].map(e => e.dataset.id)[0]")
-    if tap(page, (W % cur) + " .dkfull", "dock window full view"):
-        page.wait_for_timeout(300)
-        check(page.evaluate("chatUp() && document.querySelector('#dock').hidden"), "dock: ⤢ is the full view, the dock hidden")
-        page.keyboard.press("Escape"); page.wait_for_timeout(200)
-        page.keyboard.press("Escape"); page.wait_for_timeout(300)
-        check(page.evaluate("!chatUp() && dock.shown"), "dock: and back when it closes")
-    if tap(page, "#bChat", "header Chats (the dock's door)"):
-        check(page.is_visible("#dock .dklist"), "dock: the header's Chats opens the list panel")
-    for b in page.evaluate("[...document.querySelectorAll('#dock .dklist .chhdr button')].map(b => b.dataset.dk)"):
-        if not page.is_visible("#dock .dklist"):
-            page.evaluate("dockExpand(false)"); page.wait_for_timeout(200)
-        if not tap(page, f'#dock .dklist [data-dk="{b}"]', f"dock list {b}"):
-            continue
-        page.wait_for_timeout(300)
-        if b == "list-full":
-            check(page.evaluate("chatUp()"), "dock: the list's ⤢ is the full Chats list")
-        elif b == "collapse":
-            check(not page.is_visible("#dock .dklist"), "dock: the list's ─ shuts it")
-        elif b == "new":
-            check(page.evaluate("!!dockFm()"), "dock: the list's + is a new computer thread, in a window")
-        page.evaluate("if (chatUp()) closeOv()"); page.wait_for_timeout(300)
-    page.evaluate("dockExpand(false)"); page.wait_for_timeout(200)
-    if tap(page, '#dock .dkrows .chrow[data-id="computer-2"]', "dock list row"):
-        check(page.is_visible(W % "computer-2"), "dock: a row of the list opens its window")
-    check(not errs, "dock: no page error" + ("" if not errs else ": " + errs[0]))
-    # in the deck's frame: none (a context of its own, without the service
-    # worker, which would answer deck.html itself and pass the route by)
-    ctx.close()
-    ctx = browser.new_context(viewport={"width": 1300, "height": 860}, service_workers="block")
-    ctx.add_init_script(f"localStorage.setItem('lcars.cfg', {json.dumps(json.dumps(cfg))});"
-                        f"localStorage.setItem('lcars.dock', {json.dumps(json.dumps(DOCK_STATE))});")
-    ctx.route("**/ui/deck.html", lambda r: r.fulfill(content_type="text/html",
-              body='<!doctype html><iframe src="/ui/" style="width:1280px;height:800px"></iframe>'))
-    page = ctx.new_page()
-    page.goto(srv.base + "/ui/deck.html")
-    fr = None
-    for _ in range(100):
-        fr = next((f for f in page.frames if f != page.main_frame and f.url.rstrip("/").endswith("/ui")), None)
-        if fr and fr.evaluate("typeof dock !== 'undefined' && typeof st !== 'undefined' && st.all.length > 0"):
-            break
-        page.wait_for_timeout(200)
-    page.wait_for_timeout(600)
-    got = fr.evaluate("[inDeck(), !!document.querySelector('#dock'), dock.shown]") if fr else "no frame"
-    check(got == [True, False, False], f"dock: none in the deck's frame  (in the deck, a #dock, shown: {got})")
-    browser.close()
-
-
 def main():
     tmp = pathlib.Path(killclean.mkdtemp(prefix="lcars-btn-", dir=os.path.expanduser("~/.cache")))
     binary = os.environ.get("LCARS_TEST_BIN")
@@ -857,7 +863,6 @@ def main():
         seed(srv)
         with sync_playwright() as p:
             run(p, srv, False)
-            dock_pass(p, srv)
             run(p, srv, True)
     finally:
         srv.stop()

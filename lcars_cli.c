@@ -61,6 +61,7 @@ static void PrintUsage(FILE *out) {
           "                       bare date is all day), or \"\" to clear.\n"
           "                       --alarm adds an alert at the due time\n"
           "  kinds                Distinct kinds with counts\n"
+          "  tags                 Distinct tags with counts (--deleted too)\n"
           "  roles                The kind each feature writes, by role:\n"
           "                       `roles set <role> <kind> [--name N]`,\n"
           "                       `roles reset <role>` (back to the\n"
@@ -86,6 +87,7 @@ static void PrintUsage(FILE *out) {
           "\n"
           "list/stats filters:\n"
           "  --kind, -k <kind>          --search, -q <text>\n"
+          "  --tag <tag>                Has this tag; repeat for all of them\n"
           "  --date <YYYY-MM-DD>        --since / --until <date[ time]>\n"
           "  --modified-since <date>    --modified-until <date>\n"
           "  --done <0|1>               --deleted <0|1|all>  (default 0)\n"
@@ -102,6 +104,8 @@ static void PrintUsage(FILE *out) {
           "\n"
           "new/set fields:\n"
           "  --kind, -k <kind>          --title, -t <title>\n"
+          "  --tags <a,b>               Its tags (set: replaces them; \"\"\n"
+          "                             clears). -k 'kind, a, b' says both\n"
           "  --content, -c <text>       --file, -f <path>  ('-' is stdin)\n"
           "  --edit, -e                 Compose the content in $EDITOR\n"
           "  --value-int <n>            --value-float <f>\n"
@@ -112,7 +116,7 @@ static void PrintUsage(FILE *out) {
           "  --start / --end <date[ time]>  Schedule it (UTC); \"\" "
           "unschedules\n"
           "\n"
-          "kinds options:\n"
+          "kinds/tags options:\n"
           "  --deleted                  Count soft-deleted entries too\n"
           "\n"
           "Deletes are soft everywhere in LCARS: `rm` sets deleted = 1 and\n"
@@ -313,6 +317,15 @@ static int ParseFilterFlag(Arena *arena, int argc, char **argv, int *i,
     f->kind = value;
     return 1;
   }
+  if (strcmp(arg, "--tag") == 0) {
+    CLI_TAKE_VALUE();
+    if (f->tag_count >= CLI_MAX_TAG_FILTERS) {
+      CliFail(err, err_size, "at most %d --tag filters", CLI_MAX_TAG_FILTERS);
+      return -1;
+    }
+    f->tags[f->tag_count++] = value;
+    return 1;
+  }
   if (ArgMatch(arg, "--search", "-q")) {
     CLI_TAKE_VALUE();
     f->q = value;
@@ -499,6 +512,12 @@ static int ParseFieldFlag(Arena *arena, int argc, char **argv, int *i,
     CLI_TAKE_VALUE();
     f->has_kind = true;
     f->kind = value;
+    return 1;
+  }
+  if (strcmp(arg, "--tags") == 0) {
+    CLI_TAKE_VALUE();
+    f->has_tags = true;
+    f->tags = value;
     return 1;
   }
   if (ArgMatch(arg, "--title", "-t")) {
@@ -782,6 +801,39 @@ static int CmdKinds(Arena *arena, CliOptions *opts, int argc, char **argv,
     return 1;
   }
   CliPrintKinds(arena, opts, &kinds);
+  return 0;
+}
+
+// `tags`: GET /tags, as `kinds` is GET /kinds
+static int CmdTags(Arena *arena, CliOptions *opts, int argc, char **argv,
+                   int start) {
+  assert(arena_valid(arena));
+  assert(opts != NULL);
+
+  bool include_deleted = false;
+  char err[CLI_ERR_SIZE] = {0};
+  for (int i = start; i < argc; i++) {
+    if (strcmp(argv[i], "--deleted") == 0) {
+      include_deleted = true;
+      continue;
+    }
+    int rc = ParseGlobalFlag(argc, argv, &i, opts, err, sizeof(err));
+    if (rc < 0) {
+      Die(err);
+      return 2;
+    }
+    if (rc == 0) {
+      DieUnknown(argv[i]);
+      return 2;
+    }
+  }
+  WarnIncompleteCredentials(opts);
+  KindRows tags = {0};
+  if (!CliListTags(arena, opts, include_deleted, &tags, err, sizeof(err))) {
+    Die(err);
+    return 1;
+  }
+  CliPrintTags(arena, opts, &tags);
   return 0;
 }
 
@@ -1344,7 +1396,7 @@ static int CmdSet(Arena *arena, CliOptions *opts, int argc, char **argv,
   if (!fields.has_kind && !fields.has_title && !fields.has_content &&
       !fields.has_value_int && !fields.has_value_float && !fields.has_done &&
       !fields.has_deleted && !fields.has_created_at && !fields.has_start &&
-      !fields.has_end) {
+      !fields.has_end && !fields.has_tags) {
     printf("entry %d unchanged\n", id);
     return 0;
   }
@@ -1411,7 +1463,7 @@ static int CmdAppend(Arena *arena, CliOptions *opts, int argc, char **argv,
   if (fields.has_kind || fields.has_title || fields.has_value_int ||
       fields.has_value_float || fields.has_done || fields.has_deleted ||
       fields.has_created_at || fields.has_modified_at || fields.has_start ||
-      fields.has_end) {
+      fields.has_end || fields.has_tags) {
     Die("append takes only the text (--content, --file or --edit); "
         "use `set` for other fields");
     return 2;
@@ -2611,6 +2663,8 @@ int main(int argc, char **argv) {
     status = CmdDue(&arena, &opts, argc, argv, start);
   } else if (strcmp(command, "kinds") == 0) {
     status = CmdKinds(&arena, &opts, argc, argv, start);
+  } else if (strcmp(command, "tags") == 0) {
+    status = CmdTags(&arena, &opts, argc, argv, start);
   } else if (strcmp(command, "roles") == 0) {
     status = CmdRoles(&arena, &opts, argc, argv, start);
   } else if (strcmp(command, "theme") == 0) {

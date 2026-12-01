@@ -12,8 +12,11 @@
    itself needs, or a shell already cached in a state worth abandoning.       */
 const CACHE = "lcars-shell-v2";
 const TILE_HOSTS = /^(api\.mapy\.com|tile\.openstreetmap\.org|tile\.opentopomap\.org|tile\.waymarkedtrails\.org)$/;
+// stars3.js (the star chart in depth, loaded on demand) is small and ships
+// with the shell, so a chart opened offline still has it; three.js (907 KB)
+// is cached by the fetch below the first time a chart in depth loads it
 const SHELL = ["./", "./index.html", "./icon-192.png", "./icon-512.png",
-               "./apple-touch-icon.png", "./manifest.webmanifest"];
+               "./apple-touch-icon.png", "./manifest.webmanifest", "./stars3.js"];
 
 self.addEventListener("install", ev => {
   ev.waitUntil(
@@ -95,8 +98,14 @@ self.addEventListener("fetch", ev => {
   // target, the Capture shortcut): with no network those must still find the
   // cached page, which is stored without one.
   const nav = req.mode === "navigate";
+  // Only the app's own routes (/ui/, /ui/tasks, /ui/entry/123: no extension)
+  // are the console. A file of its own (deck.html) missing from the cache is
+  // the network's: answered with "./", the Deck pill opened the console at
+  // the deck's url and took a second click, after every Update too (the
+  // refresh drops the cached pages outside SHELL).
+  const route = nav && !/\.[A-Za-z0-9]+$/.test(url.pathname);
   ev.respondWith(caches.match(req, { ignoreSearch: nav })
-    .then(hit => hit || (nav ? caches.match("./") : undefined))
+    .then(hit => hit || (route ? caches.match("./") : undefined))
     .then(hit => {
       const net = fetch(req).then(res => {
         if (res && res.ok) {

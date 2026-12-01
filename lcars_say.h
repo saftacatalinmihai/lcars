@@ -157,10 +157,12 @@ static int HandleTranscribe(int client_fd, Arena *arena, const char *body,
 #define SAY_GRANT_TIMEOUT_SECONDS 10L
 // POST /transcribe's model, and how it is asked: the body is headerless PCM,
 // so its shape goes in the query. smart_format punctuates and capitalises,
-// which a journal entry wants.
+// which a journal entry wants. language=multi: a note comes in whatever
+// language it was said in, and pre-recorded audio takes multi as a stream
+// does (docs/design/voice-language.md). No hints: the server knows no device.
 #define SAY_LISTEN_QUERY                                                       \
-  "/v1/listen?model=nova-3&smart_format=true&encoding=linear16"                \
-  "&sample_rate=16000&channels=1"
+  "/v1/listen?model=nova-3&language=multi&smart_format=true"                   \
+  "&encoding=linear16&sample_rate=16000&channels=1"
 // Deepgram's answer to a voice note: the transcript plus a word list with a
 // time and confidence each, ~150 bytes a word - 16 seconds of speech is well
 // under this.
@@ -1047,11 +1049,26 @@ static int HandleTranscribe(int client_fd, Arena *arena, const char *body,
                          "deepgram answered without a transcript");
   }
   const char *text = json_span_string(arena, t);
+  // The language heard: languages[0] (sorted by word count), else the first
+  // word's. Either can be absent on mixed audio, and the answer then says null.
+  JsonSpan langs, words, word, lang = {NULL, 0};
+  const char *c3 = NULL;
+  if (json_member(alt, "languages", &langs))
+    json_array_next(langs, &c3, &lang);
+  c3 = NULL;
+  if (!lang.len && json_member(alt, "words", &words) &&
+      json_array_next(words, &c3, &word))
+    json_member(word, "language", &lang);
 
   JSONBuf out;
   jsonbuf_init(&out, arena);
   jsonbuf_append(&out, "{\"text\":");
   jsonbuf_append_json_string(&out, text);
+  jsonbuf_append(&out, ",\"language\":");
+  if (lang.len >= 2 && lang.data[0] == '"')
+    jsonbuf_append_json_string(&out, json_span_string(arena, lang));
+  else
+    jsonbuf_append(&out, "null");
   // 2 bytes a sample at 16 kHz.
   char tail[64];
   snprintf(tail, sizeof(tail), ",\"bytes\":%d,\"duration_ms\":%d}", content_len,

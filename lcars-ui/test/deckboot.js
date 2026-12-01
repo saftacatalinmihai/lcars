@@ -90,6 +90,11 @@ for (const n of ["document", "window", "navigator", "localStorage", "sessionStor
   ctx[n] = stub(n);
 ctx.globalThis = ctx; ctx.self = ctx;
 vm.createContext(ctx);
+// stars3.js, the classic script deck.html loads before its module: the
+// chart's layout and its view, shared with the console (slice 5)
+try {
+  vm.runInContext(fs.readFileSync(path.join(path.dirname(file), "stars3.js"), "utf8"), ctx, { filename: "stars3.js" });
+} catch (e) { problems.push("stars3.js: " + e.message); }
 
 // The module's top level, as one async function, so its awaits and its
 // errors both come back here.
@@ -127,12 +132,15 @@ try {
   if (!problems.length) socialFlash();
   if (!problems.length) crouching();
   if (!problems.length) nightWatching();
+  if (!problems.length) aftCulling();
+  if (!problems.length) roomCulling();
   if (!problems.length) announcing();
+  if (!problems.length) await chartStore();
   if (problems.length) {
     for (const p of problems) console.log("   FAIL " + p);
     process.exit(1);
   }
-  console.log("   ok (top level, demo boot, " + loops.length * 3 + " frames, " + reading + "; " + baked + "; " + walked + "; " + peopled + "; " + spoken + "; " + faced + "; " + culled + "; " + patched + "; " + socialed + "; " + crouchd + "; " + nightd + "; " + announced + ")");
+  console.log("   ok (top level, demo boot, " + loops.length * 3 + " frames, " + reading + "; " + baked + "; " + walked + "; " + peopled + "; " + spoken + "; " + faced + "; " + culled + "; " + patched + "; " + socialed + "; " + crouchd + "; " + nightd + "; " + aftd + "; " + roomd + "; " + announced + "; " + charted + ")");
 })();
 
 // The crouch (Z, the Crouch pill, "crouch"): the eye eases down to
@@ -191,6 +199,90 @@ function crouching() {
     settle();
     crouchd = "crouch: the eye to " + D.CROUCH_EYE + " and back, half a pace, Space and a seat stand up, 3 orders and stand up";
   } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 3).join("\n      ")); }
+}
+
+// The rooms aft of the bridge (deck-remodel.md slice 13): not drawn while
+// the player is on the bridge, forward of its bulkhead, every door of its
+// drum shut; drawn again the moment one parts, the player steps into the
+// doorway or out, or the deck is another. (Which objects are taken needs
+// three.js's bounds, which the stand-in has none of: deckshots measures
+// that, the bridge's aft look under 120 calls.)
+let aftd = "";
+function aftCulling() {
+  const D = ctx.window.__deck, fail = m => problems.push("aft of the bridge: " + m);
+  const xr = D.renderer.xr.isPresenting, sh = D.renderer.shadowMap.needsUpdate, P = D.player.position, was = [P.x, P.z];
+  try {
+    if (D.deck() !== 8) D.switchDeck(8);
+    D.renderer.xr.isPresenting = false; D.renderer.shadowMap.needsUpdate = false;
+    const drum = D.doors.filter(d => Math.hypot(d.x, d.z + 38) < 10.6);
+    if (!drum.some(d => d.x === 0 && d.z === -28)) return fail("the corridor's door (0, -28) is not among the bridge's " + drum.length);
+    const opens = drum.map(d => d.open);
+    try {
+      for (const d of drum) d.open = 0;
+      P.x = 0; P.z = -38;
+      if (!D.aftHidden()) return fail("on the bridge (0, -38), its " + drum.length + " doors shut, the rooms aft are drawn");
+      for (const d of drum) {
+        d.open = 0.1;
+        if (D.aftHidden()) return fail("the door at (" + d.x.toFixed(1) + ", " + d.z.toFixed(1) + ") parting, the rooms aft are still hidden");
+        d.open = 0;
+      }
+      D.renderer.shadowMap.needsUpdate = true;
+      if (D.aftHidden()) return fail("hidden on a frame that redraws the shadow maps");
+      D.renderer.shadowMap.needsUpdate = false;
+      for (const [x, z, what] of [[0, -27.6, "in the doorway"], [0, -20, "in the corridor"], [10, -20, "in Ten Forward"]]) {
+        P.x = x; P.z = z;
+        if (D.aftHidden()) return fail(what + " (" + x + ", " + z + ") the rooms aft are hidden");
+      }
+      // a frame with the cull on runs, and what it hid is shown again
+      P.x = 0; P.z = -38;
+      D.aftHide(); D.aftShow();
+      if (D.aftObjects().some(o => o.visible === false)) return fail("aftShow left something hidden");
+    } finally { drum.forEach((d, i) => { d.open = opens[i]; }); }
+    aftd = "aft of the bridge: hidden behind its " + drum.length + " shut doors, drawn when one parts, in the doorway, the corridor, Ten Forward, and on a shadow frame";
+  } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 3).join("\n      ")); }
+  finally { [P.x, P.z] = was; D.renderer.xr.isPresenting = xr; D.renderer.shadowMap.needsUpdate = sh; }
+}
+
+// Deck 8's rooms behind their doors (slice 15): each named room has a door,
+// is hidden with every one shut and the eye outside, drawn when one parts,
+// with the eye in it, on a shadow frame; roomShow gives every object back
+// its own visibility. (What is taken needs three.js's bounds: deckshots.)
+let roomd = "";
+function roomCulling() {
+  const D = ctx.window.__deck, fail = m => problems.push("rooms behind doors: " + m);
+  const xr = D.renderer.xr.isPresenting, sh = D.renderer.shadowMap.needsUpdate, P = D.player.position, was = [P.x, P.z];
+  const opens = D.doors.map(d => d.open);
+  try {
+    if (D.deck() !== 8) D.switchDeck(8);
+    D.renderer.xr.isPresenting = false; D.renderer.shadowMap.needsUpdate = false;
+    const rooms = D.roomRects(), names = rooms.map(r => r.name);
+    // (the stand-in's frames do not move a point: the rooms built in one,
+    // the port side's and the generated ones, are a point at the origin)
+    for (const n of ["Ten Forward", "Arboretum"]) if (!names.includes(n)) return fail(n + " is not a room (" + names.join(", ") + ")");
+    for (const n of ["Corridor", "Concourse", "Turbolift"]) if (names.includes(n)) return fail(n + " is taken as a room");
+    for (const d of D.doors) d.open = 0;
+    P.x = 0; P.z = -20;
+    const hid = D.roomsHidden().map(r => r.name);
+    for (const n of ["Ten Forward", "Arboretum"]) if (!hid.includes(n)) return fail("from the corridor (0, -20), every door shut, " + n + " is drawn");
+    const tf = rooms.find(r => r.name === "Ten Forward");
+    if (!tf.doors.length) return fail("Ten Forward has no door");
+    for (const d of tf.doors) {
+      d.open = 0.1;
+      if (D.roomsHidden().includes(tf)) return fail("Ten Forward's door at (" + d.x.toFixed(1) + ", " + d.z.toFixed(1) + ") parting, it is still hidden");
+      d.open = 0;
+    }
+    P.x = 10; P.z = -20;
+    if (D.zoneAt(P.x, P.z) && D.zoneAt(P.x, P.z).name === "Ten Forward" && D.roomsHidden().includes(tf)) return fail("in Ten Forward (10, -20) it is hidden");
+    P.x = 0; P.z = -20;
+    D.renderer.shadowMap.needsUpdate = true;
+    if (D.roomsHidden().length) return fail("hidden on a frame that redraws the shadow maps");
+    D.renderer.shadowMap.needsUpdate = false;
+    const vis = rooms.map(r => D.roomObjects(r).map(o => o.visible)), mv = D.roomMerges.map(m => m.visible);
+    D.roomHide(); D.roomShow();
+    if (rooms.some((r, i) => D.roomObjects(r).some((o, j) => o.visible !== vis[i][j])) || D.roomMerges.some((m, i) => m.visible !== mv[i])) return fail("roomShow left something as it was not");
+    roomd = "rooms behind doors: " + rooms.length + " (" + names.join(", ") + "), hidden from the corridor, drawn when a door parts, inside, on a shadow frame";
+  } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 3).join("\n      ")); }
+  finally { D.doors.forEach((d, i) => { d.open = opens[i]; }); [P.x, P.z] = was; D.renderer.xr.isPresenting = xr; D.renderer.shadowMap.needsUpdate = sh; }
 }
 
 // The bridge at night watch (U, the Night pill, "night watch"/"day watch";
@@ -539,7 +631,7 @@ function roomPeople() {
    it down"'s putAway counts as the Q key's renderHand). A key that cycles
    where speech names the setting is in VOICE_SAME; the exemptions say why
    voice cannot. */
-let spoken = "";
+let spoken = "", spokenMatch = "";
 const VOICE_EXEMPT = {
   y: "the microphone itself: it cannot be opened by speaking into it",
   voice: "the same, as the Voice pill",
@@ -604,7 +696,73 @@ function voiceKeys() {
       if (seen.has(p) && seen.get(p) !== c) problems.push("voice keys: \"" + p + "\" belongs to two orders");
       seen.set(p, c);
     }
-    spoken = orders + " spoken orders cover " + n + " keys and pills";
+    // and every phrase matched by its own words through the console's own
+    // matcher (lcarsDeckVoice hands DVCMDS to vPhrases; the table and what
+    // was heard normalised alike: a phrase with an apostrophe never matched)
+    const page = fs.readFileSync(path.join(path.dirname(file), "index.html"), "utf8");
+    const fnOf = name => {
+      const at = page.indexOf("\nfunction " + name + "(");
+      if (at < 0) return "";
+      let i = page.indexOf("{", at), d = 0, j = i;
+      for (; j < page.length; j++) { if (page[j] === "{") d++; else if (page[j] === "}" && !--d) break; }
+      return page.slice(at, j + 1);
+    };
+    const head = page.slice(page.indexOf("\nconst vNorm = "), page.indexOf("\nfunction vNum("));
+    const parts = [head, fnOf("vNum"), fnOf("vPhrases"), fnOf("vTry"), fnOf("vMatch")];
+    if (parts.some(x => !x)) problems.push("voice match: the console's matcher (vNorm … vMatch) was not found in index.html");
+    else {
+      const mx = { vx: { phrases: null } };
+      vm.createContext(mx);
+      vm.runInContext(parts.join("\n") + "\nthis.vMatch = vMatch; this.vWords = vWords; this.vPhrases = vPhrases;", mx);
+      mx.vx.phrases = mx.vPhrases(cmds);
+      const key = p => mx.vPhrases([{ say: p, fn: () => {} }])[0].w.join(" ");
+      let said = 0;
+      for (const c of cmds) if (c.fn && !c.when) for (const p of [c.say, ...(c.alias || [])]) {
+        const w = mx.vWords(p.replace(/\{n\}/g, "3").replace(/\{\*\}/g, "alpha")), m = mx.vMatch(w, 0);
+        said++;
+        const twin = m && m.cmd !== c && [m.cmd.say, ...(m.cmd.alias || [])].some(q => key(q) === key(p));
+        if (!m || (m.cmd !== c && !twin) || m.end !== w.length)
+          problems.push("voice match: \"" + p + "\" is not matched by its own words (" + (m ? "\"" + m.cmd.say + "\"" : "nothing") + ")");
+      }
+      spokenMatch = ", each of " + said + " phrases matched by its own words";
+    }
+    // R3 (receptionist-console.md G): every order classed for the
+    // receptionist by the console's own rule (vFdOf: a row's own, else its
+    // head's), one of the four; the no and ask rows held by name
+    const fdOf = fnOf("vFdOf");
+    if (!fdOf) problems.push("receptionist: the console's vFdOf was not found in index.html");
+    else {
+      const fx = {};
+      vm.createContext(fx);
+      vm.runInContext(fdOf + "\nthis.vFdOf = vFdOf;", fx);
+      const rows = cmds.map(c => Object.assign({}, c));
+      fx.vFdOf(rows);
+      const FD = new Set(["go", "edit", "ask", "no"]), by = { go: [], edit: [], ask: [], no: [] };
+      for (const c of rows) {
+        if (c.head !== undefined) { if (!c.fd) problems.push("receptionist: the deck's head \"" + c.head + "\" has no fd"); continue; }
+        if (!FD.has(c.fd)) problems.push("receptionist: the deck's \"" + c.say + "\" has fd \"" + c.fd + "\", not one of the four");
+        else by[c.fd].push(c.say);
+      }
+      const want = { no: ["architect", "read it", "start a log", "finish the log"], ask: ["leave the deck"], edit: [] };
+      for (const k of Object.keys(want))
+        if (by[k].slice().sort().join("|") !== want[k].slice().sort().join("|"))
+          problems.push("receptionist: the deck's " + k + " orders are " + JSON.stringify(by[k]) + ", want " + JSON.stringify(want[k]));
+      // the table the console's at its frame's every load, and at the call
+      let got = null;
+      D.dictFake({ lcarsDeckOrders: c => { got = c; return true; } });
+      D.deckOrdersGive();
+      D.dictFake(null);
+      if (got !== cmds) problems.push("receptionist: deckOrdersGive did not hand DVCMDS to the console's lcarsDeckOrders");
+      if (!/cframe\.addEventListener\("load", \(\) => \{[^}]*deckOrdersGive\(\)/.test(src))
+        problems.push("receptionist: the console frame's load does not give it the deck's orders (deckOrdersGive)");
+      // where he is, for screen_read: names and states only
+      const w = ctx.window.lcarsDeckWhere && ctx.window.lcarsDeckWhere();
+      if (!w || Object.keys(w).sort().join(",") !== "console,deck,room,sheet,view" || typeof w.console !== "boolean" || typeof w.deck !== "number")
+        problems.push("receptionist: lcarsDeckWhere answers " + JSON.stringify(w) + ", want {deck, room, sheet, view, console}");
+      spokenMatch += "; for the receptionist " + by.go.length + " go, " + by.ask.length + " ask, " + by.no.length + " no, the table given at the frame's load, where: " +
+        (w ? "deck " + w.deck + ", " + (w.room || "no room") + ", " + (w.sheet || "no sheet") : "?");
+    }
+    spoken = orders + " spoken orders cover " + n + " keys and pills" + spokenMatch;
   } catch (e) { problems.push("voice keys: " + e.message); }
 }
 
@@ -801,6 +959,19 @@ function socialFlash() {
   } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 3).join("\n      ")); }
 }
 
+// An engineer's code from the chat's frame (code-pairing.md, slice 6): a path
+// of this site, and nothing else, takes the deck's page away
+{
+  const C = ctx.window.lcarsDeckCode;
+  if (typeof ctx.window.lcarsDeckSound !== "function") problems.push("lcarsDeckSound is gone: the chat's frame asks it whether to speak");
+  if (typeof C !== "function") problems.push("lcarsDeckCode is gone");
+  else {
+    for (const bad of ["https://example.org/x", "//example.org/x", "javascript:alert(1)", "/\\\\example.org", "", null])
+      if (C(bad) !== false) problems.push("lcarsDeckCode took " + bad);
+    if (C("./code/x") !== true) problems.push("lcarsDeckCode refused the console's own path");
+  }
+}
+
 // The architect's patches (lcarsDeckPatch, patchSync, deckApi;
 // docs/design/architect.md): a patch applied, switched off and applied
 // again leaves the deck's own arrays and the values it changed as they were
@@ -915,4 +1086,74 @@ async function architect() {
     }
     patched = "architect: applied, off, on, revised in order, a throw refused at its line; tick, sky, fog, dress, material undone; a wing room's patch with its room; " + mine.length + " reference lines, the design's and the brief's";
   } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 4).join("\n      ")); }
+}
+
+/* The chart's one layout (docs/design/star-chart-3d.md, A2, slice 5): the
+   deck reads and writes lay3 in the console's lcars-stars store, through
+   stars3.js; its own copy of starLayout3 and its localStorage chart are
+   gone, and a kept lcars.deck.chart3 is moved into lay3 once (dropped
+   when lay3 is there already). Against a Map for the store and one for
+   localStorage. */
+let charted = "";
+async function chartStore() {
+  const D = ctx.window.__deck, fail = m => problems.push("chart store: " + m);
+  const T = D && D.chartStoreTest;
+  if (!T) return fail("__deck.chartStoreTest is missing");
+  if (/function\* starLayout3/.test(src)) return fail("deck.html still has its own starLayout3 (stars3.js's is the one)");
+  if (!ctx.lcarsStars3) return fail("stars3.js is not loaded beside the deck's script");
+  const map = new Map(), was = { ls: ctx.localStorage, atob: ctx.atob, vec: T.chart.vec };
+  ctx.localStorage = { getItem: k => map.has(k) ? map.get(k) : null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) };
+  ctx.atob = b => Buffer.from(String(b), "base64").toString("binary");
+  try {
+    const kv = new Map();
+    T.use({ get: async k => kv.get(k), put: async (k, v) => { kv.set(k, v); } });
+    const q = new Int16Array([2000, 0, 0, 0, 2000, 0, 0, 0, -1000]);
+    const old = JSON.stringify({ n: 3, ids: [11, 12, 13], q: Buffer.from(q.buffer).toString("base64") });
+    map.set(T.CHART_OLD, old);
+    const got = await T.migrate(null, "e5");
+    const kept = kv.get("lay3");
+    if (!kept || !got || got.q !== kept.q) return fail("a kept lcars.deck.chart3 with no lay3 was not written as lay3");
+    if (!(kept.ids instanceof Int32Array) || kept.ids.join() !== "11,12,13" || !(kept.q instanceof Int16Array) ||
+        kept.q.join() !== q.join() || kept.model !== "e5" || kept.v !== 1 || kept.scope !== T.scope() || "cl" in kept)
+      return fail("the migrated lay3 is not the console's shape: " + JSON.stringify({ ids: Array.from(kept.ids || []), model: kept.model, v: kept.v, scope: kept.scope }));
+    if (map.has(T.CHART_OLD)) return fail("lcars.deck.chart3 is still in localStorage after its move");
+    if ((await T.get("lay3")) !== kept) return fail("the deck does not read back the lay3 it wrote");
+    map.set(T.CHART_OLD, old);
+    const other = { v: 1, scope: T.scope(), model: "e5", ids: Int32Array.from([1, 2]), q: new Int16Array(6) };
+    kv.set("lay3", other);
+    if ((await T.migrate(other, "e5")) !== other || kv.get("lay3") !== other || map.has(T.CHART_OLD))
+      return fail("with a lay3 there, the old chart was not just dropped");
+    map.set(T.CHART_OLD, old);
+    if ((await T.migrate(null, "")) !== null || kv.get("lay3") !== other || map.has(T.CHART_OLD))
+      return fail("with no model known, the old chart was moved (or kept) rather than dropped");
+    kv.set("lay3", Object.assign({}, kept, { scope: "https://another.test|someone" }));
+    if (await T.get("lay3")) return fail("another journal's lay3 was read");
+    // its places, in the ball; a star it has not seen placed by its
+    // neighbours; past 30% new, laid out again
+    const vec = new Map([[11, [1, 0]], [12, [0, 1]], [13, [-1, 0]], [14, [0.99, 0.14]], [15, [0.1, 0.99]]]
+      .map(([k, v]) => [k, Float32Array.from(v)]));
+    T.chart.vec = vec;
+    const pos = T.places(kept, [11, 12, 13]);
+    if (!pos || pos[0] !== 1 || pos[4] !== 1 || pos[8] !== -0.5) return fail("lay3's places are not the ball's: " + (pos && Array.from(pos)));
+    const p4 = T.places(kept, [11, 12, 13, 14]);
+    if (!p4 || Math.hypot(p4[9] - 1, p4[10], p4[11]) > 0.2) return fail("a star lay3 has not seen is not placed by its nearest (" + (p4 && Array.from(p4.slice(9))) + ")");
+    if (T.places(kept, [11, 12, 13, 14, 15]) !== null) return fail("40% new stars did not ask for a fresh layout");
+    // which is warm (slice 6): lay3's three kept exactly where they were, the
+    // two new laid among them, in the same ball
+    const was3 = { job: T.chart.job, done: T.chart.jobDone, W: ctx.Worker };
+    ctx.Worker = undefined;
+    T.lay([11, 12, 13, 14, 15], kept);
+    let r;
+    for (let g = 0; T.chart.job && !(r = T.chart.job.next()).done && g < 1e6; g++) {}
+    if (!r || !r.done) return fail("the warm layout did not finish");
+    T.chart.jobDone(r.value.x, r.value.y, r.value.z);
+    const wp = T.chart.pos, kp = ctx.lcarsStars3.starUnpack3(kept.q);
+    let off = 0;
+    for (let i = 0; i < 9; i++) off = Math.max(off, Math.abs(wp[i] - kp[i]));
+    const far = Math.max(Math.hypot(wp[9], wp[10], wp[11]), Math.hypot(wp[12], wp[13], wp[14]));
+    if (off > 1e-6 || !(far > 0 && far < 2)) return fail("a warm layout moved a kept star (" + off + ") or put a new one out of the ball (" + far + ")");
+    T.chart.job = was3.job; T.chart.jobDone = was3.done; ctx.Worker = was3.W;
+    charted = "chart: lay3 read and written in the store, the old chart moved once, another journal's not read, places and a new star's, warm past 30% new (the kept stars unmoved)";
+  } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 3).join("\n      ")); }
+  finally { ctx.localStorage = was.ls; ctx.atob = was.atob; T.chart.vec = was.vec; T.use(null); }
 }
