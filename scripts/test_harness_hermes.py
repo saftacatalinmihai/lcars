@@ -809,7 +809,7 @@ class Harness(Scratch):
     def test_model_takes_the_plugin_s_names(self):
         E.save(E.NO1, {"name": E.NO1, "harness": "hermes", "session": SID})
         with mock.patch.object(E, "agent_info", return_value=None):
-            self.assertEqual(run_verb(E.cmd_model, E.NO1, "gemini-4-argon")[0], 2)
+            self.assertEqual(run_verb(E.cmd_model, E.NO1, "gemini-4-neon")[0], 2)
             code, o = run_verb(E.cmd_model, E.NO1, "opus")
         self.assertEqual((code, json.loads(o)["model"]), (0, "opus"))
 

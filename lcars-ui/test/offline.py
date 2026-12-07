@@ -199,6 +199,21 @@ def page_checks(srv, eid):
             if made:
                 check(page.evaluate("st.all[0].id") == made[0]["id"],
                       "the row on screen took the server's id")
+
+            # entry-time-nudge AC-4: the time sheet's write queued by patch()
+            print("-- the time sheet: waiting to send, then saved --")
+            page.evaluate(f"select({eid}); setRead(true)")
+            page.click("#rd_meta .rdwhen[data-times]")
+            page.click('#ts_tabs [data-v="rs"]')
+            ctx.set_offline(True)
+            page.click('.dtpick[data-pick="rs"] [data-off="-5"]')
+            page.wait_for_function("document.querySelector('#ts_st').textContent === 'waiting to send'",
+                                   timeout=10000)
+            check(page.evaluate(f"ob.ops.has({eid})"), "a sheet move with the network cut reads waiting to send")
+            ctx.set_offline(False)
+            page.evaluate("obTry()")
+            page.wait_for_function("document.querySelector('#ts_st').textContent === 'saved'", timeout=20000)
+            check(srv.json("GET", f"/entries/{eid}")["start_date"] != "", "saved once it is sent, the start on the server")
             browser.close()
 
 

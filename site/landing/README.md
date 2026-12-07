@@ -80,7 +80,6 @@ set -a; . ~/.env; set +a                                   # CLOUDFLARE_API_TOKE
 cd site/landing
 npx wrangler@3 d1 create lcars-landing                     # 1. prints the database_id
 export LCARS_LANDING_D1_ID=<that id>  LCARS_LANDING_HOST=lcars.<the zone>
-export LCARS_LANDING_EXPLAINER_URL=<the licensed cut's https URL on R2: "The explainer", below>
 sed s/LCARS_LANDING_D1_ID/$LCARS_LANDING_D1_ID/ wrangler.toml > .wrangler.deploy.toml
 npx wrangler@3 d1 execute lcars-landing --remote -c .wrangler.deploy.toml --file schema.sql   # 2. the tables
 npx wrangler@3 secret put RATE_SALT -c .wrangler.deploy.toml   # 3. any long random string (after the first deploy, or it makes the worker)
@@ -135,10 +134,16 @@ npx wrangler@3 r2 object put test/lcars-landing/explainer-$h.mp4 --file CUT.mp4 
 u=<the bucket's public base, the demo's host>/lcars-landing/explainer-$h.mp4
 curl -sI "$u"                          # 200 video/mp4, accept-ranges: bytes
 curl -s -o /dev/null -D - -r 0-1 "$u"  # 206, content-range: bytes 0-1/<size>
-LCARS_LANDING_EXPLAINER_URL=$u site/landing/deploy.sh   # or that line in ~/.env
+# then EXPLAINER_CUT=$u in deploy.sh, committed, and the captain's deploy.sh run
 ```
 
-`deploy.sh` refuses a URL that is not https, does not end `.mp4` or has a
+The current cut's URL is `EXPLAINER_CUT` in `deploy.sh`: a public,
+hashed name, so it lives in the tree, and every run says which film it
+uploads. `LCARS_LANDING_EXPLAINER_URL` still overrides it for one run (a
+cut being tried); left in `~/.env` it would ship that film every time,
+which is how the October cut stayed up - keep it out of the secrets file.
+
+`deploy.sh` refuses an override that is not https, does not end `.mp4` or has a
 character a plain path does not; the page's CSP already allows it
 (`media-src 'self' https:`). A copy at `public/video/explainer.mp4`
 (ignored, never uploaded) plays in the preview. The page loads none of it

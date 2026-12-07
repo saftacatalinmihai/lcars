@@ -20,8 +20,10 @@ What agy gives, as tried on 1.4.12 (2026-11-03):
   ask, and nobody is at an engineer's screen to answer);
 - the conversation as JSON lines, one per step, under
   brain/<id>/.system_generated/logs/transcript_full.jsonl;
-- the model's effort in its slug (gemini-4-argon-high): --effort is a
-  separate flag the slugs already decide.
+- the model's effort in its slug (gemini-4-neon-high): --effort is a
+  separate flag the slugs already decide. Since 2026-12-01 `agy models`
+  lists no argon (a gemini-4-argon-high start ran as gemini-4-neon-high),
+  and xhigh slugs for neon and hydrogen alone.
 """
 
 import json
@@ -34,13 +36,16 @@ AGY_HOME = os.environ.get("LCARS_AGY_HOME") or os.path.join(HOME, ".gemini/antig
 # whose PATH need not reach ~/.local/bin
 AGY_BIN = os.environ.get("LCARS_AGY_BIN") or os.path.join(HOME, ".local/bin/agy")
 
-# what `model` takes for an agy member: the bases of `agy models`' slugs,
-# or a whole slug (its effort then the slug's own)
-MODELS = ("gemini-4-argon", "gemini-3.8-flash", "claude-opus-5-5", "claude-sonnet-5-5")
-MODEL = os.environ.get("LCARS_AGY_MODEL") or "gemini-4-argon"
+# what `model` takes for an agy member: the bases of `agy models`' slugs
+# (as listed 2026-12-02), or a whole slug (its effort then the slug's own)
+MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "claude-opus-5-5", "claude-sonnet-5-5")
+MODEL = os.environ.get("LCARS_AGY_MODEL") or "gemini-4-neon"
 EFFORT = "high"
 SLUG_EFFORTS = ("low", "medium", "high")
-SLUG_RE = re.compile(r"^(%s)-(low|medium|high)$" % "|".join(re.escape(m) for m in MODELS))
+# the bases agy has an -xhigh slug for; the others' xhigh is their high
+XHIGH = ("gemini-4-neon", "gemini-4-hydrogen")
+SLUG_RE = re.compile(r"^(?:(%s)-(low|medium|high)|(%s)-xhigh)$"
+                     % ("|".join(re.escape(m) for m in MODELS), "|".join(re.escape(m) for m in XHIGH)))
 
 # the brief, and our hooks, in the worktree; kept out of git by .gitignore
 RULE = ".agents/rules/lcars-brief.md"
@@ -54,11 +59,14 @@ def model_ok(m):
 
 def slug(model, effort):
     """The slug agy is started on: a whole one as it is; a base with our
-    effort as its suffix (xhigh, which no slug has, is high)."""
+    effort as its suffix (xhigh is the -xhigh slug where agy has one,
+    neon's and hydrogen's, and high elsewhere)."""
     if SLUG_RE.match(model or ""):
         return model
-    e = effort if effort in SLUG_EFFORTS else "high" if effort == "xhigh" else EFFORT
-    return f"{model or MODEL}-{e}"
+    model = model or MODEL
+    if effort == "xhigh":
+        return f"{model}-{'xhigh' if model in XHIGH else 'high'}"
+    return f"{model}-{effort if effort in SLUG_EFFORTS else EFFORT}"
 
 
 def transcript(sid, home=None):

@@ -114,9 +114,12 @@ The basics every view uses:
 | asking first | `lcarsConfirm(opts)`, `confirmDiscard` | `confirm()` |
 | a kind | `kindOf(role)` | a kind's name as a literal |
 | a picker | `openPicker`, `openKindPicker` | a list dialog of your own |
+| a date and time control (an entry's written, start, end) | the picker family (ADR 0007): a `PICKERS` row `{col, home, blank, from, stop, end}` and its home in `PICK_HOMES` (`get`, `set`, `id`, `moved`); `pickerHTML`/`mountPicker`, `applyPicker(k, d, src)`, `shiftMinutes`, `shiftDays`, `pickClock`, `fineTo`, `syncPickers(home)`. Homes: `form` (Details), `sheet` (the time sheet, `openTimes`) | a copy of the markup and handlers (`tplPkHTML`'s is the one left, TODO.md); `$("#e_start_date")` written by hand |
+| a span in words | `spanWords(s, e, ref)` ("09:10–10:00", a day only where it is not its reference's): the reader's header, Details' summary | a span formatted again |
 | a date phrase | `dateGrammar` (test/dategrammar.js holds its table) | a regex for "tomorrow" |
 | a feature the server lacks | `featureOff`, `featNote` | a 404 read as "off" |
 | a late focus | guard it with `fieldFocused()` | `.focus()` that steals the keyboard |
+| the console's own Back (a step it pushed, once in flight, pressed until it lands) | `backStep()` (paintBack shows the column's button) | `history.back()` typed again |
 | a spoken order | `VCMDS`, matched by `vMatch` (the longest phrase wins) | a recogniser of your own |
 | a question waiting on an engineer | `engCard` (the poll's `ask` as a card, else their screen's chips), `engAnswer(k)` (a tap, "answer {*}" and "send the answer" one door: by `data-k` or a choice's words; an `ask`'s to `engAskPress`, `engAskSend` the POST) | a card or a voice order of your own for a prompt |
 

@@ -1,0 +1,10 @@
+{
+  "ac": 7,
+  "at": "2026-12-05T14:21:46+00:00",
+  "dupPct": 1.85,
+  "feature": "duo-edge-column",
+  "loc": 121523,
+  "locPerAC": 6.7,
+  "net": 47,
+  "wouldFail": []
+}

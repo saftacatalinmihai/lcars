@@ -163,8 +163,9 @@ time in the kind's colour over the entry's number on the left; the
 title on the first line, cut to one; then the kind's name in its
 colour and its flags (a reading, done, scheduled) at the meta size,
 then one line of the text in the reading face at the body's, on one
-baseline. Seven rows a screen under a day bar, about nine without, since
-the pane's switch took a row above them ("The pane's layouts"). The
+baseline. At rest the list is 665px of a 390x844 screen and 401px of
+the Duo's 382x580, room for ten rows and six: a phone's switch is one pill on the
+search's row and its count row is not drawn ("The pane's layouts"). The
 kind's line takes at most half the row; past that the kind's name gives
 way with an ellipsis and the flags never shrink, so the text keeps a
 third of its column whatever the kind is called (25-30 characters
@@ -388,9 +389,30 @@ List or as Tasks; Month, the Planner and Media are its other segments and
 open their sheets until their slices. The switch (`#laysw`) is `.seg` at
 `--fs-meta` (the caption size under 361px, where "Planner" has 57px): a
 group of five buttons, the lit one pressed (`aria-pressed`), 34px tall on
-a desk and 44px on a phone, where it is one tap from any layout. `.seg`
+a desk and 44px with a finger. A phone upright (under 600 wide, 421 tall
+or more) draws it as its lit segment alone: a pill at the head of the
+search's row that names what shows, with the page's fold caret, a
+disclosure (`aria-expanded` on the lit segment, there only). A press
+opens the five on a row of their own in its frame
+(`body[data-laysw="on"]`); a pick, a second press, Escape, a tap
+anywhere else and a turn of the screen fold them again. The keys, the
+orders and the ⋯ tiles turn the pane without the fold. A phone on its
+side keeps the five on the search's row ("Fits 368"), the tablet and the
+desk on a row of their own. `.seg`
 alone would not do: its 12px is a toggle's inside a row, and this is the
-pane's first control. A layout is a region with its name (`#lay`), never
+pane's first control.
+
+The rows come first on a phone. While the search is empty and nothing is
+being picked, the list's head (`#listhead`) is not drawn: the count is
+the search box's hint (`qHint`: "66 of 85", "loading 300/1200"), Select
+a tile of the ⋯ sheet; a word typed or select mode brings the head back,
+and a layout's own row (`#layown`) keeps it. The match options fold
+behind Match on a tablet and a desk (`aria-expanded`; a dot, `.hot`,
+while one is off its default); a phone has no Match on its row, which is
+the pill, the box and Filters: the options, the same node (`soptsPlace`),
+are the Filters drawer's first rows, and the dot is on Filters. The
+list's height at rest has a floor: 396px at 382x580, 652px at 390x844,
+683px at 1440x900. A layout is a region with its name (`#lay`), never
 a dialog: no heading and no Close. The switch, the same key again (t),
 Escape (after a dialog, the drawer, a field and the entry) and Back
 return to the List. Its own controls are one row in the list's head
@@ -442,14 +464,25 @@ both panes with its scrim; New at the pane's foot.
 
 Check: `duo.py` [layouts] (`--gate`'s turn walk: at 669 and 951 the
 entry beside the list with ✕ and no ‹, the list taking a tap; the 382 ->
-669 -> 382 unfold), `tests.js` [layouts] ("the ladder": the tablet's
+669 -> 382 unfold; the fit walk's `REST`, the list's floor at `DUO_OUT`
+and `PHONE`, and at `DESKTOP` by `--sizes DESKTOP` (a mouse: the finger's
+44px asked of no control there, so the run passes on its floor), the head drawn again
+once a word is typed, and its screens "the switch open" and "the filters
+drawer", walked like every other), `tests.js` [layouts] ("the ladder": the tablet's
 split, the list kept, ✕ closing it, Tasks beside it; "the pane's layouts": the switch's segments
-and their pressed state, a tap drawn in its frame, every door, the urls
+and their pressed state, the hint's count on a phone, loading, and a
+tablet's own words, Match's press, its dot and "match options", the
+pill's press, pick, second press, Escape, tap elsewhere (which still does
+its own work), the ladder and a page under 421 tall (five tabs, a press a pick),
+the match options' node in the drawer on a phone and back, the dot on
+Filters and the order opening the drawer at its top, a tap drawn in its frame, every door, the urls
 and the steps, Escape's ladder, the unlit filters and their lines, the
 list's place kept; "tasks": the one search box, the empty state and its
 Clear, the crew's lines said, the Kind chips' counts), `targets.py`
-[layouts] (the switch's five segments 44px each way inside the screen at
-390 and 320, no label cut; Tasks in the pane walked like every view),
+[layouts] (at 390 and 320 the pill alone at rest, 44px each way, then
+the switch open: its five segments 44px each way inside the screen, no
+label cut; Tasks in the pane walked like every view; the filters drawer
+with the match options in it),
 `buttons.py` [layouts] (`layouts_pass`: Tasks' door, no Close, Escape and
 Back, each segment by a tap, a sheet closed over Tasks, a cold load) and
 `audit.py` [layouts] (the grey bar's pair and its flat fill, a put-out
@@ -569,9 +602,10 @@ arrow, the toast, the Later button) for that version; it does not hide
 the mark, because being behind is a fact, not an offer.
 Under 420px tall ("Fits 368") the clock's version goes, and the floating
 mark stands in for it over the header too: a stale page is still seen.
-There, on its side, the List's count is the search's placeholder ("66 of
+On every phone the List's count is the search's placeholder ("66 of
 85") while the box is empty, the List's head shown again once a search is
-typed, so a filter at work and its notes are never out of sight.
+typed, so a filter at work and its notes are never out of sight ("The
+pane's layouts").
 
 Check: `tests.js` [words] (a list row names its kind and carries no byte
 count; the editor, the reader, Tasks and the filters drawer show no slug,
@@ -794,6 +828,14 @@ its gradient) in `--purple`, since it is a draft of the crew's that he
 reviews, never a code block. Check: `test/routines_ui.py` and the
 behaviour suite's routines section.
 
+`.dtsteps`, the date and time picker's steps (`pickerHTML`): `.dtrow`
+wraps, and its twelve chips fell into three ragged rows at 393px, a step
+and its undo apart; this is a grid of five columns, each a −/+ pair one
+above the other. `.mini.held`, a chip of it that cannot move further this
+way (the start held at the end, the end at the start): `:disabled`'s look,
+since it is put out for this direction, but still live, as a disabled
+chip is not. Check: tests.js's picker cases, `test/editor.py`.
+
 `.chrcpr`, a row of the chat's "/" list: `.chopt` is a sheet's choice, and
 this one is a listbox's option under the box (`role="option"`, the box's
 `aria-activedescendant`), the keys staying in the box, its name in the sans
@@ -824,6 +866,17 @@ dodges it by measurement (`TOAST_DODGE`). Check: `test/frontdoor_ui.py`.
 (one of up to six chosen, filled amber), is such a variant: `.pill` has no
 chosen state, and `.chopt`'s tick needs a row each, which six levels would
 push off a phone's sheet.
+
+`#bkcol`, the Duo's column (iphone-duo.md 12), holds one `.colb` control,
+Back: `.pill.go` stood upright, icon over label as the phone header's
+pills have them, 64x88 with `--rpill`'s round ends, in the column's lower
+part (`--duofoot` above its foot), never in its upper part where the
+phone draws its own marks, in the system's own black column (84 points on
+the outer display, measured in a split window; the page widened under
+it). `.pill` lies in a row and a narrow one would cut its label beside the
+icon; the fill, the bevel, the face and the press (`.colb.pressing`
+grouped with `:active`) are `.pill.go`'s, unchanged. Check: `duo.py
+--column`.
 
 The star chart's clock (`#stscrub`, star-chart-time.md) is a `role="slider"`
 of its own rather than an `input[type=range]`: its scale is the warped
@@ -890,6 +943,7 @@ tap or a key does instead; a new gesture is a new row:
 | The planner: a pinch on the chart | `#plzoom` (the zoom's segment; keys 1 to 5) |
 | The planner: a swipe on its axis | `#plnext` (the arrows; [ and ]) |
 | The star chart's clock: the scrubber dragged | `starTimeMonth` (`,` `.`, the arrows on the slider, Home and End; a tap on the track) |
+| Details' fine slider dragged (and the time sheet's) | `shiftMinutes` (the ±5m to ±3h steps beside it; the slider's arrow keys) |
 | The desk's columns: a grip dragged to a width | `gripStep` (under a finger the grip is a 44px button: a tap steps the column narrow, default, wide; a double tap, or a mouse's double click, resets it) |
 
 Check: `rules.py` [drag] (each row's tap exists in the page; a "none yet"
@@ -918,7 +972,9 @@ three lines of the editor's field clear with a keyboard up; and the list
 showing at least four rows (an entry's or a day's) with the search shown.
 What goes first is what reads nothing: the version beside the clock (the
 stale mark standing in, "Words"), a sheet's foot hint, padding. Nothing is removed from the DOM: a control
-the bar cannot hold is a tile of the ⋯ sheet (Select, there). The short
+the bar cannot hold is a tile of the ⋯ sheet (Select, as on every phone:
+"The pane's layouts"), and the switch keeps its five segments on the
+search's row, scrolling sideways if it must. The short
 phone is the phone's layout at any width up to 1099 (an iPhone on its
 side, 852x393, gets the bar too): the ladder's numbers only.
 The tablet keeps it as well, at its own sizes: every control reached, a
@@ -927,7 +983,8 @@ foot six lines of the editor's field clear at 951x585.
 
 Check: `duo.py` [fits368] (`--gate`, in run.sh's screens stage: the fit
 walk at `DUO_OUT_L`, `DUO_OUT` and `DUO_SPLIT`, the tablet's `DUO_IN` and
-`DUO_IN_L`, and `PHONE_SIDE`, 852x393).
+`DUO_IN_L`, `PHONE_SIDE`, 852x393, and `PHONE`, 390x844, an iPhone
+upright, for the list's floor).
 
 ## The widths on one ladder
 

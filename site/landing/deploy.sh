@@ -4,11 +4,15 @@
 #   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   (set -a; . ~/.env; set +a)
 #   LCARS_LANDING_D1_ID   the D1 database's id (README.md, "Publishing", step 1)
 #   LCARS_LANDING_HOST    the custom domain, e.g. lcars.<the zone>
-#   LCARS_LANDING_EXPLAINER_URL  the explainer's licensed cut, an https URL
-#                         ending .mp4 on the captain's public R2 bucket (its
-#                         music is licensed, not MIT, so it is off the tree;
-#                         and a Worker asset answers no byte ranges, which
-#                         Safari needs to play an mp4). README.md, "The
+#   LCARS_LANDING_EXPLAINER_URL  optional: another cut of the explainer, an
+#                         https URL ending .mp4 on the captain's public R2
+#                         bucket (its music is licensed, not MIT, so the file
+#                         is off the tree; and a Worker asset answers no byte
+#                         ranges, which Safari needs to play an mp4). Unset,
+#                         the current cut below: its public, content-hashed
+#                         URL is the default here, so a stale value left in
+#                         a secrets file is the only way an old film ships,
+#                         and the run says which it uploads. README.md, "The
 #                         explainer", says how a new cut goes up.
 #   LCARS_LANDING_PLAUSIBLE  optional: counts visits with Plausible
 #                         Analytics. Either the Plausible site's domain (the
@@ -32,7 +36,10 @@ set -eu
 cd "$(dirname "$0")"
 : "${LCARS_LANDING_D1_ID:?set LCARS_LANDING_D1_ID}"
 : "${LCARS_LANDING_HOST:?set LCARS_LANDING_HOST}"
-: "${LCARS_LANDING_EXPLAINER_URL:?set LCARS_LANDING_EXPLAINER_URL (the explainer mp4 on R2)}"
+# the explainer's current cut (README.md, "The explainer": a new cut is a new
+# hashed name, and this line changed with it)
+EXPLAINER_CUT=https://public.mihai-safta.dev/lcars-landing/explainer-ab5ba0ae.mp4
+LCARS_LANDING_EXPLAINER_URL="${LCARS_LANDING_EXPLAINER_URL:-$EXPLAINER_CUT}"
 case "$LCARS_LANDING_HOST" in
 */* | *:* | "" | *[!A-Za-z0-9.-]*) echo "deploy: LCARS_LANDING_HOST is a bare host name, not a URL" >&2; exit 2 ;;
 esac
@@ -86,6 +93,11 @@ esac
 if [ -z "$version" ]; then
   echo "deploy: no APP_VERSION X.Y.Z in $app_page (the manual's version)" >&2
   exit 1
+fi
+if [ "$LCARS_LANDING_EXPLAINER_URL" = "$EXPLAINER_CUT" ]; then
+  echo "deploy: the explainer is the current cut, $EXPLAINER_CUT" >&2
+else
+  echo "deploy: the explainer is LCARS_LANDING_EXPLAINER_URL's $LCARS_LANDING_EXPLAINER_URL, not the current cut $EXPLAINER_CUT" >&2
 fi
 cp -R public "$stage/public"
 # a local copy for the preview (ignored) is never uploaded: the page plays R2's

@@ -151,12 +151,20 @@ screens() {
     grep -E "^(FAIL|duo:)" "$tmp/duo.out" | cut -c1-200 || :
     [ $rd = 0 ] || grep -E "^       " "$tmp/duo.out" | head -12
     # a crash (a traceback, Chromium not starting) prints no FAIL line: its
-    # last lines are the only word of it
+    # traceback is the only word of it, from its first line (the walk's own
+    # frames, the line that crashed, are at its head: the last 15 lines of a
+    # Playwright timeout are its call log alone, BUG-1 of duo-edge-column);
+    # with none, the last lines
     for x in targets:$rt axe:$ra duo:$rd; do
       n=${x%%:*} r=${x#*:}
       if [ "$r" != 0 ] && ! grep -q "^FAIL" "$tmp/$n.out"; then
-        echo "   FAIL: $n.py exited $r with no failed check; its last lines:"
-        tail -n 15 "$tmp/$n.out"
+        if grep -q "^Traceback" "$tmp/$n.out"; then
+          echo "   FAIL: $n.py exited $r with no failed check; its traceback:"
+          sed -n '/^Traceback/,$p' "$tmp/$n.out"
+        else
+          echo "   FAIL: $n.py exited $r with no failed check; its last lines:"
+          tail -n 15 "$tmp/$n.out"
+        fi
       fi
     done
     [ $rt = 0 ] && [ $ra = 0 ] && [ $rd = 0 ]

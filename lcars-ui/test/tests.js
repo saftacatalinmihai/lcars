@@ -181,11 +181,19 @@ autosaveMs = 0;
   console.log("-- created_at picker --");
   var pickBase = "2026-03-04 10:30:00";
   var chipOf = function (off) {
-    var bs = $("#dt_chips").querySelectorAll("button");
+    var bs = $('.dtpick[data-pick="dt"]').querySelectorAll("button");
     for (var i = 0; i < bs.length; i++) if (bs[i].dataset.off === off) return bs[i];
     return null;
   };
-  var chipCases = [["-15", "2026-03-04 10:15:00"], ["-60", "2026-03-04 09:30:00"],
+  // AC-2's steps: ten in .dtsteps, −/+ pairs of 5m 15m 1h 3h 1d; now (and a
+  // start's or an end's clear) in the date's row
+  var stepsOf = function (k) {
+    return [].map.call($('.dtpick[data-pick="' + k + '"] .dtsteps').querySelectorAll("button"),
+                       function (b) { return b.textContent; }).join(" ");
+  };
+  eq(stepsOf("dt"), "−5m +5m −15m +15m −1h +1h −3h +3h −1d +1d", "the steps, in pairs");
+  ok(chipOf("now").parentNode === $("#dt_date").parentNode, "now beside the date");
+  var chipCases = [["-5", "2026-03-04 10:25:00"], ["-15", "2026-03-04 10:15:00"], ["-60", "2026-03-04 09:30:00"],
                    ["-180", "2026-03-04 07:30:00"], ["-1440", "2026-03-03 10:30:00"]];
   for (var ci = 0; ci < chipCases.length; ci++) {
     $("#e_created_at_utc").value = pickBase;
@@ -196,17 +204,18 @@ autosaveMs = 0;
        "chip " + chipCases[ci][0] + " moves created_at back");
   }
   $("#e_created_at_utc").value = pickBase;
-  click($("#dt_dm"));
+  eq(chipOf("-1440").textContent + " " + chipOf("1440").textContent, "−1d +1d", "the day's steps are labelled 1d");
+  click(chipOf("-1440"));
   // calendar-day step keeps the local wall clock; with no DST edge on
   // 3 Mar in any zone the fixture runs in, that is exactly −24h of UTC too
   eq($("#e_created_at_utc").value, "2026-03-03 10:30:00", "−1d steps back a day");
-  click($("#dt_dp"));
+  click(chipOf("1440"));
   eq($("#e_created_at_utc").value, pickBase, "+1d steps forward again");
   var nowBefore = Date.now();
   click(chipOf("now"));
   var nowSet = parseUtc($("#e_created_at_utc").value);
   ok(nowSet && Math.abs(nowSet.getTime() - nowBefore) < 5000, "'now' chip stamps the current time");
-  var fwdCases = [["15", "2026-03-04 10:45:00"], ["60", "2026-03-04 11:30:00"],
+  var fwdCases = [["5", "2026-03-04 10:35:00"], ["15", "2026-03-04 10:45:00"], ["60", "2026-03-04 11:30:00"],
                   ["180", "2026-03-04 13:30:00"], ["1440", "2026-03-05 10:30:00"]];
   for (ci = 0; ci < fwdCases.length; ci++) {
     $("#e_created_at_utc").value = pickBase;
@@ -258,17 +267,30 @@ autosaveMs = 0;
   setClean();
 
   /* start_date / end_date wear the same picker, plus a clear chip, and a
-     blank one reads as unscheduled rather than unparseable. */
+     blank one reads as unscheduled rather than unparseable. A blank start
+     begins from the written time (AC-6, decision 5: it began from now), a
+     blank end from the start; neither end passes the other (AC-5). */
   console.log("-- start/end pickers --");
   var spanChip = function (k, off) {
-    var bs = $("#" + k + "_chips").querySelectorAll("button");
+    var bs = $('.dtpick[data-pick="' + k + '"]').querySelectorAll("button");
     for (var i = 0; i < bs.length; i++) if (bs[i].dataset.off === off) return bs[i];
     return null;
   };
-  $("#e_start_date").value = ""; $("#e_end_date").value = "";
-  syncPickers();
+  var span = function (s, e) { $("#e_start_date").value = s; $("#e_end_date").value = e; syncPickers(); };
+  var hmOf = function (s) { var d = parseUtc(s); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); };
+  var heldChips = function (k) {
+    return [].filter.call($('.dtpick[data-pick="' + k + '"]').querySelectorAll("button"),
+                          function (b) { return b.classList.contains("held"); }).map(function (b) { return b.dataset.off; }).join();
+  };
+  $("#e_created_at_utc").value = pickBase;
+  span("", "");
   eq($("#sd_hint").textContent, "unscheduled", "a blank start reads as unscheduled");
   ok(!chipOf("clear"), "created_at has no clear chip");
+  eq(stepsOf("sd") + "|" + stepsOf("ed"), stepsOf("dt") + "|" + stepsOf("dt"), "the start and the end have the same steps");
+  ok(spanChip("sd", "clear").parentNode === $("#sd_date").parentNode, "clear beside the date");
+  eq(spanChip("sd", "clear").textContent, "clear", "with no end, clear on Start says clear");
+  click(spanChip("sd", "-15"));
+  eq($("#e_start_date").value, "2026-03-04 10:15:00", "AC-6: a blank start's −15m is the written time −15m (no longer from now)");
   $("#e_start_date").value = pickBase;
   click(spanChip("sd", "60"));
   eq($("#e_start_date").value, "2026-03-04 11:30:00", "+1h moves the start forward");
@@ -277,12 +299,47 @@ autosaveMs = 0;
   click(spanChip("ed", "60"));
   eq($("#e_end_date").value, "2026-03-04 12:15:00", "+1h on a blank end counts from the start");
   has($("#ed_hint").textContent, "1h", "the end's hint gives the duration");
-  click($("#ed_dm"));
-  has($("#ed_hint").textContent, "ends before it starts", "a backwards range is named");
+  // the 09:10-10:00 fixture: Start moves alone, the length anew, held at End
+  span("2026-03-04 09:10:00", "2026-03-04 10:00:00");
+  eq(spanChip("sd", "clear").textContent, "clear both", "AC-6: with an end, clear on Start says clear both");
+  click(spanChip("sd", "-15"));
+  eq($("#e_start_date").value + "|" + $("#e_end_date").value, "2026-03-04 08:55:00|2026-03-04 10:00:00", "AC-5: −15m on Start moves Start alone");
+  has($("#ed_hint").textContent, fmtDur(65), "and the length is shown anew");
+  span("2026-03-04 09:10:00", "2026-03-04 10:00:00");
+  click(spanChip("sd", "60"));
+  eq($("#e_start_date").value, "2026-03-04 10:00:00", "AC-5: +1h on Start is held at the end");
+  eq(heldChips("sd"), "60", "its chip marked held, in the same frame");
+  eq($("#sd_fineread").textContent, "held at the end, " + hmOf("2026-03-04 10:00:00"), "and the readout says where");
+  click(spanChip("sd", "-5"));
+  eq($("#e_start_date").value + "|" + heldChips("sd") + "|" + $("#sd_fineread").textContent, "2026-03-04 09:55:00||",
+     "the next step moves it, the mark gone");
+  click(spanChip("ed", "-1440"));
+  eq($("#e_end_date").value, "2026-03-04 09:55:00", "AC-5: −1d on End is held at the start (a zero length allowed)");
+  eq(heldChips("ed"), "-1440", "its chip marked held");
+  eq($("#ed_fineread").textContent, "held at the start, " + hmOf("2026-03-04 09:55:00"), "the readout says so");
+  // the slider and a wheel are held the same way, the readout saying it
+  span("2026-03-04 09:10:00", "2026-03-04 10:00:00");
+  input($("#sd_fine"), "100");
+  eq($("#e_start_date").value, "2026-03-04 10:00:00", "AC-5: the slider is held at the end");
+  eq($("#sd_fineread").textContent + "|" + heldChips("sd"), "held at the end, " + hmOf("2026-03-04 10:00:00") + "|",
+     "the readout marked, no chip");
+  eq(Number($("#sd_fine").value), 100, "the slider stays under the finger");
+  input($("#sd_fine"), "0");
+  eq($("#e_start_date").value, "2026-03-04 09:10:00", "and back to the middle is the original");
+  // 09:10-09:12 UTC: the same local hour in every zone (offsets are whole quarters)
+  span("2026-03-04 09:10:00", "2026-03-04 09:12:00");
+  $("#sd_mm").value = "59";
+  dispatch($("#sd_mm"), "change", {});
+  eq($("#e_start_date").value, "2026-03-04 09:12:00", "AC-5: the minute wheel is held at the end");
+  has($("#sd_fineread").textContent, "held at the end", "the readout marked");
+  // clear: End alone; Start takes both
+  span("2026-03-04 09:10:00", "2026-03-04 10:00:00");
   click(spanChip("ed", "clear"));
-  eq($("#e_end_date").value, "", "clear blanks the end");
+  eq($("#e_start_date").value + "|" + $("#e_end_date").value, "2026-03-04 09:10:00|", "clear on End takes the end alone");
+  eq(spanChip("sd", "clear").textContent, "clear", "and Start's chip says clear again");
+  span("2026-03-04 09:10:00", "2026-03-04 10:00:00");
   click(spanChip("sd", "clear"));
-  eq($("#e_start_date").value, "", "clear blanks the start");
+  eq($("#e_start_date").value + "|" + $("#e_end_date").value, "|", "AC-6: clear both takes the start and the end");
   setClean();
 
   /* ---------- 1.5 word count (no bytes: rule:words) ---------- */
@@ -931,6 +988,426 @@ autosaveMs = 0;
   ok(Object.keys(bad).length === 0,
      "no tag outside the allowlist in " + rendered + " real entries (" + rpSkip + " reports not markdown left out): " + JSON.stringify(bad));
 
+  /* AC-3, the header: the reader's time reads the written time and then the
+     span, a day before a time only where it is not its reference's (the
+     start's the written day, the end's the start's); Details' summary
+     reads the same words (spanWords), no arrow. Local times, so any zone. */
+  console.log("-- the span in words (spanWords) --");
+  var swAt = function (dd, h, m) { var d = new Date(); d.setHours(h, m, 0, 0); d.setDate(d.getDate() + dd); return d; };
+  var swHm = function (d) { return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); };
+  eq(spanWords(swAt(0, 9, 10), swAt(0, 10, 0), swAt(0, 8, 40)), "09:10–10:00", "AC-3: a span on the written day is its times");
+  eq(spanWords(swAt(0, 9, 10), null, swAt(0, 8, 40)), "from 09:10", "AC-3: a start alone reads from");
+  eq(spanWords(null, null, swAt(0, 8, 40)), "", "no start, no span");
+  eq(spanWords(swAt(0, 23, 0), swAt(1, 1, 0), swAt(0, 8, 40)), "23:00–" + dayShort(swAt(1, 1, 0)) + " 01:00",
+     "AC-3: an end on another day shows its day");
+  eq(spanWords(swAt(2, 9, 10), swAt(2, 10, 0), swAt(0, 8, 40)), dayShort(swAt(2, 9, 10)) + " 09:10–10:00",
+     "AC-3: a start off the written day shows its day");
+  var swRow = await plant({ title: "Workshop notes", content: "Workshop notes",
+                            start_date: fmtUtc(swAt(0, 9, 10)), end_date: fmtUtc(swAt(0, 10, 0)) });
+  select(swRow.id);
+  var swWhen = $("#rd_meta").querySelector(".rdwhen");
+  eq(swWhen.textContent, relStamp(swRow.created_at_utc) + "09:10–10:00", "AC-3: .rdwhen reads the written time, then the span");
+  ok(swWhen.querySelector(".fgap"), "the two facts apart by .fgap");
+  eq($("#rd_meta").textContent.split("09:10").length - 1, 1, "BUG-2: the whole header reads the start once");
+  var swSum = [].map.call($("#eddet_sum").children, function (c) { return c.textContent; });
+  eq(swSum[2], "09:10–10:00", "Details' summary reads the same span");
+  ok($("#eddet_sum").textContent.indexOf("→") < 0, "with no arrow");
+  unplant(swRow);
+  swRow = await plant({ title: "Workshop notes", content: "Workshop notes", start_date: fmtUtc(swAt(0, 9, 10)) });
+  select(swRow.id);
+  eq($("#rd_meta").querySelector(".rdwhen").textContent, relStamp(swRow.created_at_utc) + "from " + swHm(swAt(0, 9, 10)),
+     "AC-3: a start alone in the header reads from 09:10");
+  unplant(swRow);
+
+  /* AC-1's tap and AC-2 (entry-time-nudge T4): the reader's time opens the
+     time sheet from the row in memory, on Start (on Written with no start);
+     a move in it changes the sheet's draft and the header alone, never the
+     row, the form or the editor's autosave; Escape, Close and Back close it
+     (Back the sheet alone); its Stopwatch pill is the way to the stopwatch,
+     and a running timer's chip still opens it. */
+  console.log("-- the time sheet (openTimes) --");
+  var tsRow = await plant({ title: "Workshop notes", content: "Workshop notes",
+                            start_date: fmtUtc(swAt(0, 9, 10)), end_date: fmtUtc(swAt(0, 10, 0)) });
+  select(tsRow.id);
+  setRead(true);
+  var tsAsked = DBLOG.length;
+  click($("#rd_meta").querySelector(".rdwhen[data-times]"));
+  ok($("#ov").classList.contains("on") && $("#dlg").classList.contains("times"), "AC-1: a tap on the reader's time opens the time sheet");
+  eq(DBLOG.length, tsAsked, "AC-1: from the row in memory, no request");
+  eq(segVal("#ts_tabs"), "rs", "AC-1: on Start for an entry with a start");
+  eq($("#ts_tabs").querySelector('[data-v="rs"]').getAttribute("aria-pressed"), "true", "the lit tab is pressed in words");
+  var tsShown = function () {
+    return [].filter.call($("#dlg").querySelectorAll(".dtpick"), function (p) { return !p.hidden; })
+      .map(function (p) { return p.dataset.pick; }).join();
+  };
+  eq(tsShown(), "rs", "AC-2: one pane shown, Start's");
+  eq($("#rs_hhv").textContent + ":" + $("#rs_mmv").textContent, "09:10", "AC-2: the start's local time, big");
+  eq($('.dtpick[data-pick="rs"] .dtsteps').querySelectorAll("button").length, 10, "AC-2: the ten steps");
+  has($("#ts_sum").textContent, "50m", "AC-2: the span's length");
+  ok($("#ts_watch"), "AC-2: a Stopwatch button");
+  ok($("#dlg").textContent.indexOf("field above is UTC") < 0, "no UTC field talk in the sheet: its hint is the zone");
+  click($("#ts_tabs").querySelector('[data-v="re"]'));
+  eq(segVal("#ts_tabs") + "|" + tsShown(), "re|re", "a tab lights and shows its own pane alone");
+  eq($("#ts_tabs").querySelector('[data-v="rs"]').getAttribute("aria-pressed"), "false", "the others unpressed");
+  click($("#ts_tabs").querySelector('[data-v="rs"]'));
+  var tsArmed = 0, tsArm0 = armAutosave;
+  armAutosave = function () { tsArmed++; return tsArm0.apply(this, arguments); };
+  var tsForm = $("#e_start_date").value + "|" + $("#e_end_date").value;
+  click($('.dtpick[data-pick="rs"]').querySelector('[data-off="-15"]'));
+  eq(ts.draft.start_date, fmtUtc(swAt(0, 8, 55)), "AC-3: a step moves the sheet's draft");
+  eq(st.byId.get(tsRow.id).start_date, fmtUtc(swAt(0, 9, 10)), "AC-3: the row in memory left alone");
+  eq($("#e_start_date").value + "|" + $("#e_end_date").value, tsForm, "the form's fields left alone");
+  eq(tsArmed, 0, "AC-3: a move in the sheet never arms the editor's autosave");
+  ok(!document.body.classList.contains("dirty"), "and the body is not dirty");
+  runTimers(16);    // the frame
+  eq($("#rd_meta").querySelector(".rdwhen[data-times]").textContent, relStamp(tsRow.created_at_utc) + "08:55–10:00",
+     "AC-3: .rdwhen painted from the draft in that frame");
+  eq($("#rd_meta").textContent.split("09:10").length - 1, 0, "BUG-2: mid-burst no part of the header reads the old start");
+  has($("#ts_sum").textContent, "1h 5m", "AC-5: the length shown anew");
+  eq($("#rs_hhv").textContent + ":" + $("#rs_mmv").textContent, "08:55", "the readout moved");
+  eq($("#rs_fineread").textContent, "−15m from 09:10", "AC-3: a step's distance from where the burst began");
+  input($("#rs_fine"), "-50");     // a quarter of the travel: −15m by the slider's quadratic scale
+  runTimers(16);
+  eq($("#rs_fineread").textContent, "−30m from 09:10", "AC-3: the slider's distance from where the burst began, the step's counted");
+  eq($("#rs_hhv").textContent + ":" + $("#rs_mmv").textContent, "08:40", "and the readout with it");
+  eq(DBLOG.length, tsAsked, "nothing asked of the server within the frame");
+  armAutosave = tsArm0;
+  key("Escape");
+  ok(!$("#ov").classList.contains("on"), "AC-2: Escape closes the sheet");
+  await pump(300);     // and writes the moves at once (T5), landed before the next open
+  eq(dbFind(tsRow.id).start_date, fmtUtc(swAt(0, 8, 40)), "AC-3: Escape writes the burst at once");
+  click($("#rd_meta").querySelector(".rdwhen[data-times]"));
+  click($("#ts_close"));
+  runTimers(400);
+  ok(!$("#ov").classList.contains("on"), "Close closes it");
+  click($("#rd_meta").querySelector(".rdwhen[data-times]"));
+  runTimers(1);
+  has(location.pathname, "/times/" + tsRow.id, "the sheet has a url of its own");
+  history.back();
+  ok(!$("#ov").classList.contains("on"), "AC-2: Back closes the sheet");
+  eq(st.sel && st.sel.id, tsRow.id, "and only the sheet: the entry is still open");
+  click($("#rd_meta").querySelector(".rdwhen[data-times]"));
+  click($("#ts_watch"));
+  ok($("#ov").classList.contains("on") && $("#dlg").classList.contains("watch"), "AC-2: the Stopwatch pill opens the stopwatch");
+  closeOv();
+  unplant(tsRow);
+  tsRow = await plant({ title: "Workshop notes", content: "Workshop notes" });
+  select(tsRow.id);
+  click($("#rd_meta").querySelector(".rdwhen[data-times]"));
+  eq(segVal("#ts_tabs") + "|" + tsShown(), "rw|rw", "AC-1: on Written for an entry with no start");
+  eq($("#rs_when").textContent, "not set", "AC-6: Start reads not set");
+  closeOv();
+  unplant(tsRow);
+  tsRow = await plant({ title: "Workshop notes", content: "Workshop notes", start_date: fmtUtc(swAt(0, 9, 10)) });
+  select(tsRow.id);
+  click($("#rd_meta").querySelector("[data-watch]"));
+  ok($("#dlg").classList.contains("watch"), "a running timer's chip still opens the stopwatch");
+  closeOv();
+  unplant(tsRow);
+
+  /* AC-5 in the sheet (QA): the 09:10-10:00 fixture's +1h on Start held at
+     10:00 and its chip marked, −1h on End held at Start, the PATCH's body
+     never an end before its start; now on a finished span held at End. */
+  console.log("-- the time sheet's holds --");
+  var thRow = await plant({ title: "Workshop notes", content: "Workshop notes",
+                            start_date: fmtUtc(swAt(0, 9, 10)), end_date: fmtUtc(swAt(0, 10, 0)) });
+  // a step, then the frame it is painted in (tsMoved: one paint a frame)
+  var thStep = function (k, off) { click($('.dtpick[data-pick="' + k + '"]').querySelector('[data-off="' + off + '"]')); runTimers(16); };
+  var thHeld = function (k) {
+    return [].filter.call($('.dtpick[data-pick="' + k + '"]').querySelectorAll("button"),
+                          function (b) { return b.classList.contains("held"); }).map(function (b) { return b.dataset.off; }).join();
+  };
+  select(thRow.id);
+  setRead(true);
+  click($("#rd_meta").querySelector(".rdwhen[data-times]"));
+  var thAt = DBLOG.length;
+  thStep("rs", 60);
+  eq(ts.draft.start_date, fmtUtc(swAt(0, 10, 0)), "AC-5: +1h on Start in the sheet is held at 10:00");
+  eq(thHeld("rs"), "60", "AC-5: its chip marked held, in that frame");
+  click($("#ts_tabs").querySelector('[data-v="re"]'));
+  thStep("re", -60);
+  eq(ts.draft.end_date, ts.draft.start_date, "AC-5: −1h on End in the sheet is held at Start (a zero length)");
+  eq(thHeld("re"), "-60", "AC-5: End's chip marked held");
+  runTimers(600);
+  await pump(300);
+  var thP = DBLOG.slice(thAt).filter(function (l) { return /^PATCH \/entries\//.test(l); });
+  var thDb = dbFind(thRow.id);
+  ok(thP.length === 1 && thP[0].indexOf('"start_date":"' + fmtUtc(swAt(0, 10, 0)) + '"') > 0 &&
+     thDb.start_date <= thDb.end_date, "AC-5: one PATCH, no end before its start (" + thP + ")");
+  closeOv();
+  unplant(thRow);
+  thRow = await plant({ title: "Workshop notes", content: "Workshop notes",
+                        start_date: fmtUtc(swAt(-1, 9, 10)), end_date: fmtUtc(swAt(-1, 10, 0)) });
+  select(thRow.id);
+  click($("#rd_meta").querySelector(".rdwhen[data-times]"));
+  thStep("rs", "now");
+  eq(ts.draft.start_date + "|" + thHeld("rs"), fmtUtc(swAt(-1, 10, 0)) + "|now", "AC-5: now on Start of a finished span is held at End, its chip marked");
+  closeOv();
+  await pump(300);
+  unplant(thRow);
+
+  /* AC-1's doors (entry-time-nudge T6): B, the palette's row and the order
+     open the sheet on the reader's entry with no request, Details' Start
+     pane in the editor (never the sheet), and with no entry open say so. */
+  console.log("-- the time sheet's doors (timesDoor) --");
+  var tdRow = await plant({ title: "Workshop notes", content: "Workshop notes", start_date: fmtUtc(swAt(0, 9, 10)) });
+  var tdSaid = vMatch(vWords("change the times"), 0);
+  ok(tdSaid && String(tdSaid.cmd.fn).indexOf("timesDoor") >= 0, "AC-1: “change the times” is timesDoor's order, whole");
+  eq(vMatch(vWords("set the times"), 0).cmd.say, "change the times", "AC-1: and so is “set the times”");
+  eq(vMatch(vWords("the stopwatch"), 0).cmd.say, "the stopwatch", "the stopwatch's order is still its own");
+  var tdDoors = [
+    ["B", function () { key("B"); }],
+    ["the palette's row", function () { paletteRows().find(function (r) { return r.label === "entry · change the times"; }).run(); }],
+    ["the order", function () { tdSaid.cmd.fn(); }],
+  ];
+  tdDoors.forEach(function (d) {
+    select(tdRow.id);
+    setRead(true);
+    var asked = DBLOG.length;
+    d[1]();
+    ok($("#ov").classList.contains("on") && $("#dlg").classList.contains("times") && ts.id === tdRow.id,
+       "AC-1: " + d[0] + " opens the time sheet on the reader's entry");
+    eq(DBLOG.length, asked, "AC-1: " + d[0] + " asks nothing of the server");
+    closeOv();
+    setRead(false);
+    d[1]();
+    ok($("#eddet").open && $("#dc_sd").classList.contains("on") && !$("#ov").classList.contains("on"),
+       "AC-1: " + d[0] + " in the editor opens Details on Start, no sheet");
+    detPane("");
+    $("#eddet").open = false;
+    st.sel = null;
+    d[1]();
+    ok(!$("#ov").classList.contains("on") && $("#toast").textContent.indexOf("no entry is open") >= 0 &&
+       vx.note === "no entry is open", "AC-1: " + d[0] + " with no entry open says so");
+  });
+  unplant(tdRow);
+
+  /* AC-3's write, AC-4 and AC-6's one Undo (entry-time-nudge T5): a burst of
+     moves is one patch() of the changed columns, TS_WAIT after the last,
+     none while the slider is held, at once on Close; the answer in #ts_st,
+     the toast's Undo, both 412s, a failure's Retry, a dirty form saved
+     first, and a Secret entry named by its number alone. */
+  console.log("-- the time sheet's write (tsFlush) --");
+  var twRow = await plant({ title: "Workshop notes", content: "Workshop notes",
+                            start_date: fmtUtc(swAt(0, 9, 10)), end_date: fmtUtc(swAt(0, 10, 0)) });
+  var twOlder = await plant({ title: "Older notes", content: "Older notes", created_at_utc: fmtUtc(new Date(Date.now() - 3600000)) });
+  var twDb = dbFind(twRow.id), twAt = 0;
+  var twP = function () { return DBLOG.slice(twAt).filter(function (l) { return /^PATCH \/entries\//.test(l); }); };
+  var twStep = function (k, off) { click($('.dtpick[data-pick="' + k + '"]').querySelector('[data-off="' + off + '"]')); };
+  var twOpen = function () { select(twRow.id); setRead(true); click($("#rd_meta").querySelector(".rdwhen[data-times]")); twAt = DBLOG.length; };
+  var twLand = async function (ms) { runTimers(ms); await pump(300); };
+  twOpen();
+  $("#readbody").scrollTop = 40;
+  twStep("rs", -5); runTimers(300); twStep("rs", -5); runTimers(300); twStep("rs", -5); runTimers(16);
+  eq($("#ts_st").textContent, "saving…", "AC-3: a move reads saving… in its frame");
+  await twLand(500);
+  eq(twP().length, 0, "AC-3: nothing written before 600 ms of quiet");
+  await twLand(100);
+  eq(twP().length, 1, "AC-3: three steps in a burst are one PATCH");
+  ok(twP()[0].indexOf('"start_date":"' + fmtUtc(swAt(0, 8, 55)) + '"') > 0 && !/end_date|created_at_utc/.test(twP()[0]) &&
+     twP()[0].indexOf('"if_modified"') > 0, "AC-3: of start_date alone, with if_modified (" + twP()[0] + ")");
+  eq($("#ts_st").textContent, "saved", "AC-4: saved once it lands");
+  eq($("#rs_fineread").textContent, "", "AC-3: landed, the next burst begins here: no distance left");
+  eq(st.byId.get(twRow.id).start_date, fmtUtc(swAt(0, 8, 55)), "AC-4: the row from the answer");
+  eq($("#readbody").scrollTop, 40, "the reader's scroll kept");
+  eq($("#toast").textContent, "Workshop notes 08:55–10:00, 1h 5mUndo", "AC-4: the toast names the entry and the span, with Undo");
+  var twUndo = toast._cur.action.fn;
+  twAt = DBLOG.length;
+  click($("#toast").querySelector(".tact"));
+  await twLand(16);
+  ok(twP().length === 1 && twP()[0].indexOf('"start_date":"' + fmtUtc(swAt(0, 9, 10)) + '"') > 0, "AC-4: Undo writes the burst's start back");
+  eq(twDb.start_date + "|" + $("#rs_hhv").textContent + ":" + $("#rs_mmv").textContent, fmtUtc(swAt(0, 9, 10)) + "|09:10", "and the sheet with it");
+  has($("#toast").textContent, "Workshop notes put back", "said by name");
+  await patch(twRow.id, function () { return { start_date: fmtUtc(swAt(0, 8, 0)) }; });
+  twAt = DBLOG.length;
+  twUndo();
+  await pump(100);
+  ok(!twP().length && $("#toast").textContent.indexOf("Workshop notes changed since: left as it is") === 0, "AC-4: an Undo after another write is refused, and said");
+  // none while the slider is held; at once on Close
+  closeOv(); twOpen();
+  dispatch($("#rs_fine"), "pointerdown");           // held
+  input($("#rs_fine"), "-50");
+  await twLand(2000);
+  eq(twP().length, 0, "AC-3: no request while the slider is held");
+  dispatch($("#rs_fine"), "pointerup");
+  await twLand(600);
+  eq(twP().length, 1, "AC-3: one, 600 ms after its release");
+  twAt = DBLOG.length;
+  twStep("rs", 5);
+  click($("#ts_close"));
+  await pump(300);
+  eq(twP().length, 1, "AC-3: a Close mid-burst writes at once");
+  // the page going away inside the burst's wait (a reload, a phone's app
+  // switch): its PATCH sent first, kept alive past the page, no read (BUG-1)
+  var twVis = function (h) {
+    document.hidden = h;
+    (document._on.visibilitychange || []).forEach(function (f) { f(); });
+  };
+  var twNet = apiNet, twSent = [], twHide = async function () {
+    apiNet = function (path, opts) { if (path === "/entries/" + twRow.id) twSent.push(((opts && opts.method) || "GET") + (opts && opts.keepalive ? " keepalive" : "")); return twNet(path, opts); };
+    twVis(true); twVis(false); delete document.hidden;
+    await twLand(600); await pump(300);
+    apiNet = twNet;
+  };
+  twOpen(); twStep("rs", -5);
+  var twHid = ts.draft.start_date;
+  await twHide();
+  ok(twSent[0] === "PATCH keepalive" && twDb.start_date === twHid, "BUG-1: hidden mid-burst, the move's PATCH goes first, kept alive (" + twSent + ")");
+  ok($("#ts_st").textContent === "saved" && twP().length === 1, "BUG-1: saved, and written once");
+  // the row moved elsewhere (its text): the stamp's 412, then the read's path
+  twStep("rs", -5); twHid = ts.draft.start_date; twSent = [];
+  twDb.content += " (elsewhere)"; twDb.last_modified_at_utc = "2099-01-05 00:00:00";
+  await twHide();
+  ok(twSent.slice(0, 3).join() === "PATCH keepalive,GET,PATCH keepalive" && twDb.start_date === twHid, "BUG-1: a 412 of the stamp is read again and written (" + twSent + ")");
+  closeOv();
+  // AC-6: clear on Start takes both, one PATCH, one Undo
+  twOpen();
+  eq($("#rs_clr").textContent, "clear both", "AC-6: clear reads clear both with an end");
+  click($("#rs_clr"));
+  await twLand(600);
+  ok(twP().length === 1 && /"start_date":"".*"end_date":""|"end_date":"".*"start_date":""/.test(twP()[0]), "AC-6: one PATCH of both");
+  eq($("#toast").textContent, "Workshop notes start and end cleared" + "Undo", "AC-6: the toast says both");
+  click($("#toast").querySelector(".tact"));
+  await twLand(16);
+  ok(twDb.start_date && twDb.end_date, "AC-6: one Undo restores both");
+  // the list re-sorted once, on the answer, for a Written move
+  var twIdx = function () { return st.view.indexOf(twRow) < st.view.indexOf(twOlder); };
+  ok(twIdx(), "the entry is above the older one");
+  click($("#ts_tabs").querySelector('[data-v="rw"]'));
+  twStep("rw", -1440); runTimers(16);
+  ok(twIdx(), "mid-burst the list has not moved");
+  await twLand(600);
+  ok(!twIdx(), "on the answer it is re-sorted");
+  eq($("#toast").textContent, "Workshop notes written " + relStamp(twDb.created_at_utc) + "Undo", "a Written move's toast");
+  click($("#toast").querySelector(".tact"));
+  await twLand(16);
+  // a 412 of the burst's own: the row moved since the sheet drew
+  twAt = DBLOG.length;
+  twStep("rs", -5);
+  twDb.start_date = fmtUtc(swAt(0, 7, 0)); twDb.last_modified_at_utc = "2099-02-02 00:00:00";
+  await twLand(600);
+  eq(twP().length, 0, "AC-4: a row changed elsewhere: nothing written");
+  eq($("#ts_st").textContent + "|" + $("#rs_hhv").textContent, "changed elsewhere|07", "AC-4: the sheet drawn from the server, said");
+  has($("#toast").textContent, "Workshop notes was changed elsewhere: drawn again as it is", "and toasted by name");
+  // the server's own 412: a write between the read and the PATCH
+  var twApi = api;
+  api = async function (path, opts) {
+    var r = await twApi(path, opts);
+    if (path === "/entries/" + twRow.id && !opts) { twDb.last_modified_at_utc = "2099-03-03 00:00:00"; twDb.start_date = fmtUtc(swAt(0, 7, 30)); }
+    return r;
+  };
+  twAt = DBLOG.length;
+  twStep("rs", -5);
+  await twLand(600);
+  api = twApi;
+  eq($("#ts_st").textContent + "|" + $("#rs_hhv").textContent + ":" + $("#rs_mmv").textContent, "changed elsewhere|07:30", "AC-4: the server's 412 drawn from the row as it is now");
+  // 500: not saved, red, Retry, the draft kept
+  api = function (path, opts) { return opts && opts.method === "PATCH" ? Promise.reject(Object.assign(new Error("server down"), { http: 500 })) : twApi(path, opts); };
+  twStep("rs", -5);
+  await twLand(600);
+  api = twApi;
+  ok($("#ts_st").classList.contains("err") && $("#ts_st").textContent === "not saved Retry", "AC-4: a failure reads not saved, red, with Retry");
+  eq($("#rs_hhv").textContent + ":" + $("#rs_mmv").textContent, "07:25", "AC-4: the moved value kept");
+  twAt = DBLOG.length;
+  click($("#ts_st").querySelector("button"));
+  await pump(300);
+  ok(twP().length === 1 && $("#ts_st").textContent === "saved" && twDb.start_date === fmtUtc(swAt(0, 7, 25)), "AC-4: Retry writes it");
+  // a Close while a burst is on the wire: the next move is written after it
+  var twGo, twGate = new Promise(function (r) { twGo = r; });
+  api = async function (path, opts) { if (opts && opts.method === "PATCH") await twGate; return twApi(path, opts); };
+  twAt = DBLOG.length;
+  twStep("rs", -5);
+  await twLand(600);
+  twStep("rs", -5);
+  click($("#ts_close"));
+  twGo(); api = twApi;
+  await twLand(600); await pump(300);
+  ok(twP().length === 2 && twDb.start_date === fmtUtc(swAt(0, 7, 15)), "AC-2: a Close mid-write writes the last move after it (" + twP() + ")");
+  // a dialog, or the sheet again, opened over a move not yet written writes it
+  var twFrom = DBLOG.length;
+  for (var twOver of [openWatch, openTimes]) {
+    twOpen(); twStep("rs", -5); twOver(st.byId.get(twRow.id));
+    await twLand(600);
+  }
+  twAt = twFrom;
+  ok(twP().length === 2 && twDb.start_date === fmtUtc(swAt(0, 7, 5)), "AC-2: a dialog over a pending move writes it (" + twP() + ")");
+  closeOv();
+  // the PATCH landed, its read-back failed: saved, and the next move written once
+  var twRefetch = refetchInto;
+  refetchInto = function () { refetchInto = twRefetch; return Promise.reject(new Error("offline")); };
+  twOpen(); twStep("rs", -5);
+  await twLand(600);
+  eq($("#ts_st").textContent + "|" + twP().length, "saved|1", "AC-4: a write whose read-back failed reads saved");
+  twStep("rs", -5);
+  await twLand(600);
+  ok(twP().length === 2 && /start_date/.test(twP()[1]) && twDb.start_date === fmtUtc(swAt(0, 6, 55)), "and the next move is written, once (" + twP() + ")");
+  closeOv();
+  // a slow write landing mid-burst cuts nothing: the rest is one PATCH after the burst ends
+  var twHold = function () {
+    twGate = new Promise(function (r) { twGo = r; });
+    api = async function (path, opts) { if (opts && opts.method === "PATCH") await twGate; return twApi(path, opts); };
+  };
+  var twFree = async function (ms) { twGo(); api = twApi; await twLand(ms); };
+  twOpen(); twHold();
+  twStep("rs", -5); await twLand(600);
+  twStep("rs", -5); await twLand(600);
+  twStep("rs", -5); await twLand(300);
+  await twFree(100);
+  eq(twP().length, 1, "AC-3: a write landing mid-burst does not cut it");
+  await twLand(600);
+  ok(twP().length === 2 && twDb.start_date === fmtUtc(swAt(0, 6, 40)), "AC-3: the rest one PATCH after it (" + twP() + ")");
+  // the sheet again while its write is on the wire carries on: no 412 of its own
+  twHold();
+  twStep("rs", -5); await twLand(600);
+  click($("#ts_close")); twOpen();
+  twStep("rs", -5);
+  await twFree(600); await pump(300);
+  ok(twP().length === 2 && twDb.start_date === fmtUtc(swAt(0, 6, 30)) && $("#ts_st").textContent === "saved",
+     "AC-2: a move on the sheet reopened mid-write is written after it (" + twP() + "|" + $("#ts_st").textContent + ")");
+  // a throw late in a write: the move made before the Close still written
+  var twSfx = sfx;
+  twAt = DBLOG.length; twHold();
+  twStep("rs", -5); await twLand(600);
+  twStep("rs", -5); click($("#ts_close"));
+  sfx = function () { sfx = twSfx; throw new Error("no sound"); };
+  await twFree(600); await pump(300);
+  sfx = twSfx;
+  ok(twP().length === 2 && twDb.start_date === fmtUtc(swAt(0, 6, 20)), "AC-2: a throw after a write drops no move (" + twP() + ")");
+  // the failure toast's Retry with a later move on the wire: no second write racing it
+  twOpen();
+  api = function (path, opts) { return opts && opts.method === "PATCH" ? Promise.reject(Object.assign(new Error("server down"), { http: 500 })) : twApi(path, opts); };
+  twStep("rs", -5); await twLand(600);
+  twAt = DBLOG.length; twHold();
+  twStep("rs", -5); await twLand(600);
+  click($("#toast").querySelector(".tact"));
+  await twFree(600); await pump(300);
+  ok(twP().length === 1 && twDb.start_date === fmtUtc(swAt(0, 6, 10)), "AC-4: the toast's Retry waits for the write on the wire (" + twP() + ")");
+  closeOv();
+  // a dirty form is saved first
+  select(twRow.id);
+  $("#content").value = "Workshop notes, edited";
+  markDirty();
+  openTimes(st.byId.get(twRow.id));
+  twAt = DBLOG.length;
+  twStep("rs", 5);
+  await twLand(600);
+  var twLog = DBLOG.slice(twAt).filter(function (l) { return /^(PUT|PATCH) /.test(l); });
+  ok(twLog.length === 2 && twLog[0].indexOf("edited") > 0 && twLog[1].indexOf("start_date") > 0, "a dirty form saved before the times (" + twLog + ")");
+  ok(!document.body.classList.contains("dirty") && twDb.content === "Workshop notes, edited", "the text kept");
+  closeOv();
+  runTimers(1500);     // the save's "saved" mark fades
+  unplant(twRow); unplant(twOlder);
+  // a Secret entry: its number, never its title
+  twRow = await plant({ title: "Workshop notes", content: "Workshop notes", start_date: fmtUtc(swAt(0, 9, 10)) });
+  twRow.classification = dbFind(twRow.id).classification = CLS_SECRET;   // locked: a date-only PATCH is allowed
+  openTimes(st.byId.get(twRow.id));
+  twStep("rs", -5);
+  await twLand(600);
+  eq($("#toast").textContent, "#" + twRow.id + " from 09:05Undo", "AC-4: a Secret entry's toast names its number");
+  ok($("#dlg").textContent.indexOf("Workshop") < 0, "and the sheet no title");
+  closeOv();
+  unplant(twRow);
+
   console.log("-- 3.1 read mode --");
   // An outline of the suite's own: the journal's first one is read, timed,
   // made a task and given a due date below, and on 2026-09-24's data it
@@ -1574,10 +2051,11 @@ autosaveMs = 0;
   select(target.id);
   eq(st.sel, target, "the outline entry is open again");
   ok(!target.start_date, "the outline entry starts unscheduled");
-  click($("#rd_meta").querySelector("[data-watch]"));
+  click($("#rd_meta").querySelector("[data-times]"));
+  click($("#ts_watch"));
   await settle(3);
   ok($("#ov").classList.contains("on") && $("#dlg").classList.contains("watch"),
-     "tapping the reader's time opens the stopwatch");
+     "the time sheet's Stopwatch pill opens the stopwatch");
   ok($("#wFromWrote"), "which offers to start from when it was written");
   click($("#wFromWrote"));
   await settle(6);
@@ -1591,7 +2069,8 @@ autosaveMs = 0;
   await settle(6);
   ok(dbFind(target.id).end_date, "STOP writes end_date");
   ok(!$("#rd_meta").querySelector("[data-wstop]"), "and the chip goes");
-  click($("#rd_meta").querySelector("[data-watch]"));
+  click($("#rd_meta").querySelector("[data-times]"));
+  click($("#ts_watch"));
   await settle(3);
   ok($("#wResume") && $("#wClear"), "a finished span offers resume and clear");
   click($("#wClear"));
@@ -6368,6 +6847,22 @@ async function answerPrompt(text) {
   var mt = $("#dlg").querySelectorAll(".shtile").map(function (b) { return b.textContent; }).join("|");
   ok(mt.indexOf("Readings") < 0 && mt.indexOf("Chats") >= 0, "the sheet holds what the header does not");
   closeOv();
+  // Select is a tile wherever the List's head is folded at rest: every phone,
+  // never a tablet or a desk, whose head keeps the button
+  var mPick = function () { return moreShown().some(function (t) { return t[0][0] === "#bPick"; }); };
+  ok(mPick() && mt.indexOf("Select") >= 0, "AC-3: on a phone Select is a tile of the ⋯ sheet");
+  // the tile's press: the sheet gone and select mode on in its frame, as x
+  openMore();
+  click($("#dlg").querySelectorAll(".shtile").filter(function (b) { return b.textContent.indexOf("Select") >= 0; })[0]);
+  ok(st.picking && document.body.dataset.pick === "on" && !$("#ov").classList.contains("on"),
+     "AC-3: a press on the tile closes the sheet and opens select mode");
+  pickMode(false);
+  ok(!st.picking && document.body.dataset.pick === "off", "AC-3: and select mode is left as ever");
+  TEST.mobile = false; TEST.tablet = true;
+  ok(!mPick(), "AC-3: not on a tablet");
+  delete TEST.tablet;
+  ok(!mPick(), "AC-3: nor on a desk");
+  TEST.mobile = true;
   openQuick();
   click($("#quickDef"));
   closeOv();
@@ -6570,6 +7065,21 @@ async function answerPrompt(text) {
   document.body.dataset.sticky = "off";
   paintStick();
   ok($("#daystick").hidden, "switching it off unpins it");
+
+  // A repaint's frame (a key in the search) draws the screen and one slice
+  // more, never two: listPaint queues a fill and follows the list, and both
+  // run in the next frame (BUG-1 of main-page-content-first: a list tall
+  // enough to still want rows after the first slice got a second one there)
+  $("#list").scrollHeight = 1e9;
+  runTimers(20); runTimers(20);
+  listPaint(null);
+  var painted = st.shown;
+  $("#list").scrollTop = 0;
+  $("#list").scrollHeight = 1;     // far short of two and a half screens
+  runTimers(16);
+  eq(st.shown - painted, FILL_ROWS, "a repaint's frame fills one slice below the screen, not two");
+  $("#list").scrollHeight = 1e9;
+  runTimers(20);
 
   // Scrolling down a long way keeps the window to listWindow() rows, and the
   // rows dropped off the top leave exactly their height behind in the spacer:
@@ -10338,6 +10848,98 @@ var sayQ = say;
      /^Layout/.test($("#laysw").getAttribute("aria-label")), "the first row of the pane's head, a named group");
   eq($("#q").placeholder, "Search the journal", "the box searches the journal");
   ok($("#lay").hidden && $("#layown").hidden && !document.body.dataset.lay, "no layout's region is drawn over the list");
+  // on a phone the List's head is not drawn at rest: its count is the box's hint
+  var lyMob = TEST.mobile, lyLoad = st.loading, lyTot = st.total;
+  TEST.mobile = true; st.loading = false; qHint();
+  eq($("#q").placeholder, st.view.length + " of " + st.all.length, "AC-2: on a phone the box's hint is the List's count");
+  st.loading = true; st.total = st.all.length + 7; paintCount();
+  eq($("#q").placeholder, "loading " + st.all.length + "/" + st.total, "AC-2: and the loading's count while the journal loads");
+  ok($("#count").textContent.indexOf($("#q").placeholder) >= 0, "AC-2: the same words as the count row's");
+  st.loading = lyLoad; st.total = lyTot;
+  TEST.mobile = false; TEST.tablet = true; paintCount();
+  eq($("#q").placeholder, "Search the journal", "AC-2: a tablet keeps the layout's own hint");
+  delete TEST.tablet; TEST.mobile = lyMob; paintCount();
+  // on a desk too the match options fold behind Match (the CSS's fold is
+  // duo.py's DESKTOP floor); the press, the order and the dot
+  var lySo = function () { return document.body.dataset.sopts + " " + $("#bSopts").getAttribute("aria-expanded"); };
+  var lySaid = function (t) { var m = vMatch(vWords(t), 0); return m && m.cmd.say; };
+  ok(document.body.dataset.sopts !== "on" && $("#bSopts").getAttribute("aria-expanded") === "false", "AC-4: at rest the match options are folded");
+  click($("#bSopts"));
+  eq(lySo(), "on true", "AC-4: a press on Match opens them in its frame");
+  eq(lySaid("match options"), "match options", "AC-4: “match options” is an order");
+  eq(lySaid("search options"), "match options", "AC-4: and so is “search options”, not a search for “options”");
+  eq(lySaid("match case") + "|" + lySaid("search for options") + "|" + lySaid("show the filters"),
+     "match case|search for {*}|show the filters", "AC-4: its neighbours keep their orders");
+  vMatch(vWords("match options"), 0).cmd.fn();
+  eq(lySo(), "off false", "AC-4: the order does what a press does: folded again");
+  ok(!$("#bSopts").classList.contains("hot"), "AC-4: no dot on Match with every option at its default");
+  click($("#mode").querySelector('[data-v="regex"]')); await settle(2);
+  ok($("#bSopts").classList.contains("hot"), "AC-4: Regex set, the folded Match carries the dot");
+  click($("#mode").querySelector('[data-v="text"]')); await settle(2);
+  ok(!$("#bSopts").classList.contains("hot"), "AC-4: back at Text, the dot is gone");
+  // on a phone upright the switch is drawn as its lit tab alone, a pill (the
+  // CSS's fold is duo.py's floors): a press opens the five, and a pick, a
+  // second press, Escape, a tap anywhere else and the ladder fold them again
+  var lyExp = function () { return Array.prototype.map.call($("#laysw").children, function (b) {
+    return b.getAttribute("aria-expanded") || "-"; }).join(" "); };
+  var lyLit = function () { return $("#laysw").querySelector(".on"); };
+  var lyOpen = function () { return document.body.dataset.laysw === "on"; };
+  click(lyLit());
+  ok(!lyOpen() && lyExp() === "- - - - -" && st.lay === "list", "AC-8: at a desk a press on the lit tab opens nothing, and no tab is a disclosure");
+  TEST.mobile = true; ladderRun();
+  eq(lyExp(), "false - - - -", "AC-8: on a phone the lit tab says it is a fold, closed");
+  click(lyLit());
+  ok(lyOpen() && lyExp() === "true - - - -" && st.lay === "list", "AC-8: a press on the pill opens the five in its frame, the pane as it was");
+  click(lyLit());
+  ok(!lyOpen() && lyExp() === "false - - - -" && st.lay === "list", "AC-8: a second press on the lit tab folds them");
+  click(lyLit()); click($("#laysw").querySelector('[data-v="tasks"]'));
+  ok(!lyOpen() && st.lay === "tasks" && lySw() === "list tasks*! month plan media" && lyExp() === "- false - - -",
+     "AC-8: a pick folds them and turns the pane in its frame, the pill now Tasks");
+  click(lyLit()); $("#laysw").querySelector('[data-v="month"]').focus();
+  key("Escape");
+  ok(!lyOpen() && st.lay === "tasks", "AC-8: Escape folds them and leaves the pane");
+  ok(document.activeElement === lyLit(), "AC-8: the focus on a tab now hidden goes to the lit one");
+  click(lyLit()); click($("#q"));
+  ok(!lyOpen() && st.lay === "tasks", "AC-8: a tap anywhere else folds them");
+  click(lyLit()); click($("#bFilters"));
+  ok(!lyOpen() && document.body.dataset.drawer === "on", "AC-8: a tap elsewhere folds them and still does its own work (Filters opens the drawer)");
+  closeDrawer();
+  click(lyLit()); key("t");
+  ok(lyOpen() && st.lay === "list" && lyExp() === "true - - - -", "AC-8: t turns the pane as ever and leaves the fold alone");
+  // a phone's page under 421 tall (a keyboard that resizes it): the CSS draws
+  // the five tabs there, so the script reads the same query and a press picks
+  eq(LAD_Q.pill, "(max-width:" + LADDER.phone + "px) and (min-height:" + LADDER.tall + "px)", "AC-8: the pill's query is LADDER's, the one swPill reads");
+  TEST.low = true; ladderRun();
+  ok(!swPill() && !lyOpen() && lyExp() === "- - - - -", "AC-8: under 421 tall the five tabs are drawn: nothing open, no tab a disclosure");
+  click($("#laysw").querySelector('[data-v="tasks"]'));
+  ok(st.lay === "tasks" && !lyOpen(), "AC-8: there the first press on a tab turns the pane, never lost to the pill's opening");
+  delete TEST.low; ladderRun(); key("t");
+  eq(lyExp(), "false - - - -", "AC-8: tall again, the lit tab is the pill, folded");
+  TEST.mobile = false; ladderRun();
+  ok(!lyOpen() && lyExp() === "- - - - -", "AC-8: the ladder crossed, nothing is left open and no tab is a disclosure");
+  // on a phone Match is off the search's row (the CSS hides it; the drawer's
+  // walk is targets.py's and duo.py's): its options, the one node, are the
+  // Filters drawer's first rows, the dot on Filters, the order opening it
+  ok($("#soptsrow").parentNode === $("#searchbar") && $("#soptsrow").nextElementSibling === $("#qerr"),
+     "AC-9: at a desk the match options are the search bar's, before its error line");
+  TEST.mobile = true; ladderRun();
+  ok($("#soptsrow").parentNode === $("#side") && $("#soptsrow").nextElementSibling === $("#heatgrp"),
+     "AC-9: on a phone they are the Filters drawer's first rows, above Activity");
+  ok(!$("#bFilters").classList.contains("hot"), "AC-9: no dot on Filters with every option at its default");
+  click($("#mode").querySelector('[data-v="regex"]')); await settle(2);
+  ok($("#bFilters").classList.contains("hot"), "AC-9: Regex set, Filters carries the dot");
+  click($("#mode").querySelector('[data-v="text"]')); await settle(2);
+  ok(!$("#bFilters").classList.contains("hot"), "AC-9: back at Text, the dot is gone");
+  closeDrawer(); $("#side").scrollTop = 120;
+  vMatch(vWords("match options"), 0).cmd.fn();
+  ok(document.body.dataset.drawer === "on" && $("#side").scrollTop === 0 && document.body.dataset.sopts !== "on",
+     "AC-9: “match options” on a phone opens the drawer at its top, and presses no Match");
+  closeDrawer();
+  TEST.mobile = false; ladderRun();
+  ok($("#soptsrow").parentNode === $("#searchbar") && $("#soptsrow").nextElementSibling === $("#qerr"),
+     "AC-9: the ladder crossed back, the same node is the search bar's again");
+  TEST.mobile = lyMob; ladderRun();
+  await settle(2);
   var lyRows0 = $("#list").querySelectorAll(".item").length, lyFirst = $("#list").querySelector(".item");
   click($("#laysw").querySelector('[data-v="tasks"]'));
   eq(lySw(), "list tasks*! month plan media", "a tap lights Tasks in its frame");
@@ -13419,10 +14021,11 @@ var sayQ = say;
   ok($("#dlg").querySelector(".chlistp") && $("#dlg").querySelector(".chth"), "the list and the thread's pane in it (the split from 600px)");
   ok(!$("#dock") && !document.querySelector(".dkwin") && !document.querySelector(".dklist"), "nothing floats over the journal: no #dock, no window, no list panel");
   closeOv(); runTimers(); await settle(1);
-  var dkFoc = document.activeElement;
-  ok(!KEYMAP.get("B"), "B is no key");
+  // B, freed by the dock's going (ADR 0006), is the time sheet's since entry-time-nudge T6
+  ok(KEYMAP.get("B") && String(KEYMAP.get("B").fn).indexOf("timesDoor") >= 0, "B is the time sheet's key, not the dock's");
   dispatch(document.body, "keydown", { key: "B", shiftKey: true, ctrlKey: false, metaKey: false, altKey: false }); runTimers(); await settle(1);
-  ok(!$("#ov").classList.contains("on") && !$("#dock") && document.activeElement === dkFoc, "B opens nothing: no dialog, no dock, the focus where it was");
+  ok(!$("#dock") && !document.querySelector(".dkwin"), "B opens no dock");
+  closeOv(); runTimers(); await settle(1);
   ok(!VCMDS.some(function (c) { return /dock/.test(c.say || "") || (c.alias || []).some(function (a) { return /dock/.test(a); }); }), "no spoken order names the dock");
   TEST.desk = false; window.innerWidth = dkW;
 
@@ -13832,7 +14435,7 @@ var sayQ = say;
   eq($("#dlg").className, kSheet, "or opened anything");
   toast = kToast; fetch = kFetch;
   [["chats", "chats"], ["show the chats", "chats"], ["back to the chats", "back to the chats"], ["next unread", "next unread"],
-   ["archive this chat", "archive this chat"], ["mark all read", "mark all read"], ["back to the list", "show it as a list"], ["go back", "close"]].forEach(function (x) {
+   ["archive this chat", "archive this chat"], ["mark all read", "mark all read"], ["back to the list", "show it as a list"], ["go back", "back"]].forEach(function (x) {
     var hit = vMatch(vWords(x[0]), 0);
     eq(hit && hit.cmd.say, x[1], "\"" + x[0] + "\" is " + x[1]);
   });
@@ -13843,6 +14446,47 @@ var sayQ = say;
   chat.msgs = chatWas; chat.sid = sidWas;
   chatSave();
   closeEditor();
+  await settle(2);
+
+  // "back": the step the right column's Back takes,
+  // else the open entry closed as "close" closes it, else said; "close" and
+  // its own phrases unchanged. Missing (before the order is built), each
+  // line below fails on its own rather than throwing the suite out.
+  console.log("-- \"back\": the console's own step, by voice (AC-5) --");
+  [["back", "back"], ["go back", "back"], ["step back", "back"], ["close", "close"],
+   ["close the entry", "close"], ["back to the chats", "back to the chats"],
+   ["back to the list", "show it as a list"]].forEach(function (x) {
+    var hit = vMatch(vWords(x[0]), 0);
+    eq(hit && hit.cmd.say, x[1], "AC-5: \"" + x[0] + "\" is " + x[1]);
+  });
+  var bkSaid = typeof backSaid === "function" ? backSaid : function () {};
+  var bkToast = toast, bkTold = [], bkBack = history.back, bkBacks = 0;
+  toast = function (m, bad) { bkTold.push(m + (bad ? "|bad" : "")); };
+  var bkRow = st.all.find(function (e) { return !e.deleted && e.kind && !needsBody(e); });
+  select(bkRow.id);
+  await settle(2);
+  history.state = null;
+  bkSaid();
+  await settle(2);
+  ok(!st.sel && !st.isNew, "AC-5: with no step below, \"back\" closes the open entry as edBack does");
+  eq(bkTold.join(" / "), "", "AC-5: and says nothing");
+  history.state = null;
+  var bkUrl = locUrl(), bkAt = history._i;
+  bkSaid();
+  await settle(2);
+  eq(bkTold.join(" / "), "nothing to go back to|bad", "AC-5: with no step and no entry, \"nothing to go back to\"");
+  ok(vx.note === "nothing to go back to" && vx.bad, "AC-5: in the voice read-out, as a refusal");
+  ok(locUrl() === bkUrl && history._i === bkAt && !st.sel, "AC-5: and nothing moves");
+  history.back = function () { bkBacks++; };
+  history.state = { lcars: "page" };
+  bkSaid();
+  bkSaid();
+  eq(bkBacks, 1, "AC-5: with a console step below, one history.back(), a second \"back\" before its popstate none");
+  history.back = bkBack;
+  history.state = history._st[history._i].s;
+  if ($("#bBackCol")) $("#bBackCol").classList.remove("pressing");
+  toast = bkToast;
+  vNote("", false);
   await settle(2);
 
   console.log("-- the editor's own microphone button --");
@@ -24533,6 +25177,33 @@ var sayQ = say;
     // the axis' marks of a range started mid-month: on the boundaries only
     var tk = planTicks("quarter", "2026-10-16", "2027-01-16", 390);
     eq(tk.top.map(function (x) { return x[0]; }).join(), "2026-11-01,2026-12-01,2027-01-01", "a range's month marks start at its first first");
+    // the axis' month names over the view, left to right: every month with days
+    // in view named, whatever the zoom, the first not hidden by the edge's label
+    // (at Quarter from the 1st to the 15th it was: Nov 2026 | Jan 2027; CSS uppercases them)
+    var axis = function (zoom, a, w) {
+      var z = planEnd(zoom, a), v0 = planMs(a), vs = planMs(z) - v0;
+      return planAxisTop(planTicks(zoom, a, z, w).top, zoom, a, z, w)
+        .filter(function (x) { return planMs(x[0]) >= v0 && planMs(x[0]) < v0 + vs; })
+        .sort(function (p, q) { return planMs(p[0]) - planMs(q[0]); })
+        .map(function (x) { return x[1]; }).join(" | ");
+    };
+    eq(axis("quarter", "2026-11-18", 390), "Nov | Dec 2026 | Jan 2027 | Feb",
+      "Quarter on 3 Dec at a phone: Nov named at the edge, Dec over its first, the year moved to it");
+    eq(axis("quarter", "2026-11-18", 1280), "Nov 2026 | Dec | Jan 2027 | Feb", "and at a desk, room for both whole");
+    eq(axis("quarter", "2026-11-29", 390), "Nov–Dec 2026 | Jan 2027 | Feb", "two days of Nov: one label for both at the edge");
+    eq(axis("quarter", "2026-12-18", 390), "Dec | Jan 2027 | Feb | Mar", "across a year: the edge's month alone, Jan keeps its own");
+    eq(axis("quarter", "2026-12-30", 390), "Dec 2026–Jan 2027 | Feb | Mar", "and merged across it");
+    eq(axis("quarter", "2026-10-01", 390), "Oct | Nov | Dec", "a view started on a first: its mark, as before");
+    eq(axis("quarter", "2026-10-10", 390), "Oct 2026 | Nov | Dec | Jan 2027", "a first well clear of the edge, as before");
+    eq(axis("month", "2026-11-28", 390), "Nov | Dec 2026", "Month: the 1st three days in");
+    eq(axis("month", "2026-11-30", 390), "Nov–Dec 2026", "and one day in");
+    eq(axis("month", "2026-11-10", 390), "Nov 2026 | Dec 2026", "Month, a first far in: both, as they were");
+    eq(axis("week", "2026-10-31", 390), "Oct | Nov 2026", "Week: a Sunday a day in, in another month");
+    eq(axis("week", "2026-11-14", 390), "Nov 2026", "and in the same month, one label");
+    eq(axis("year", "2026-12-10", 390), "2026–2027", "Year: Jan three weeks in, one label for the two");
+    eq(axis("year", "2026-10-10", 390), "2026 | 2027", "and Jan clear of the edge");
+    eq(axis("five", "2026-03-10", 390), "2026 | 2027 | 2028 | 2029 | 2030 | 2031", "5 Years");
+    eq(axis("five", "2026-06-10", 390), "2026–2027 | 2028 | 2029 | 2030 | 2031", "and 2027 a half year in, at a phone: one label");
     eq(planLength("2026-11-02", "2026-12-13"), "6 weeks", "a length in words");
     eq(planLength("2026-11-02", "2026-11-02"), "1 day", "one day");
     eq(PLAN_ZOOM_DEFAULT, "quarter", "Quarter is the default zoom (the captain's answer, §9)");
@@ -25051,11 +25722,12 @@ var sayQ = say;
     eq(pRow.content, "one two", "written");
     eq(st.byId.get(pe.id).content, "one two", "and read back into the page's row");
     ok(pw.wrote && !pw.queued && pw.row === st.byId.get(pe.id) && pw.fresh.content === "one", "it says written, online, the row and the read");
-    // a write lands between the read and the PATCH: a 412, read again, built again
+    // a write lands between the read and the PATCH: a 412, read again, built
+    // again (its stamps 2098's: the fake PATCH's own are 2099-01-01 00:00:0N)
     var realApi = api, moves = 0, movesWanted = 1, stamps = 0;
     api = async function (path, opts) {
       var r = await realApi(path, opts);
-      if (path === "/entries/" + pe.id && !opts && moves < movesWanted) { moves++; pRow.content += " x"; pRow.last_modified_at_utc = "2099-01-0" + (++stamps) + " 00:00:00"; }
+      if (path === "/entries/" + pe.id && !opts && moves < movesWanted) { moves++; pRow.content += " x"; pRow.last_modified_at_utc = "2098-01-0" + (++stamps) + " 00:00:00"; }
       return r;
     };
     seen = [];

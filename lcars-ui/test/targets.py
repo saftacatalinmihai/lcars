@@ -137,6 +137,15 @@ KEYHINT = r"""() => {
 # the planner's blocks, given to the newest 48 rows of perf.py's journal (it has
 # none): spans of 3 to 27 days from a month back to three months ahead
 STAR3_JS = "(async () => { sc.mode = '3d'; openStars(); for (let k = 0; k < 300 && !(sc.v3 && !sc.job); k++) await new Promise(r => setTimeout(r, 100)); starSelect(0); })()"
+# Details' Start pane (entry-time-nudge AC-7): the editor's picker, its
+# steps, now and clear both under a finger, scrolled into the editor's own
+# scroller (scrollIntoView would also scroll the phone's panes sideways)
+DET_JS = ("(() => { select(st.view[0].id); editKey(); $('#eddet').open = true; detPane('sd'); const b = $('#edbody');"
+          " b.scrollTop += $('.dpane[data-dp=sd]').getBoundingClientRect().top - b.getBoundingClientRect().top - 60; })()")
+# the time sheet (entry-time-nudge AC-2): the newest row given 09:10-10:00 on
+# its written day, read, the sheet up on Start
+TIMES_JS = ("(() => { closeOv(); closeEditor(); const r = st.view[0], d = parseUtc(r.created_at_utc); d.setHours(9, 10, 0, 0);"
+            " r.start_date = fmtUtc(d); d.setHours(10, 0); r.end_date = fmtUtc(d); select(r.id); setRead(true); openTimes(r); })()")
 PLAN_JS = "(() => { const td = calToday(); st.all.slice(0, 48).forEach((e, i) => { const a = calShiftDays(td, (i * 11) % 120 - 30); e.start_date = fmtUtc(calDate(a)); e.end_date = fmtUtc(new Date(calDate(calShiftDays(a, 2 + i % 25)).getTime() + 86399e3)); }); openPlanner(); })()"
 
 SHORT = {
@@ -401,6 +410,9 @@ with sync_playwright() as p:
              ("a value's box", VAR_JS, 900, "#varpop"),
              ("the check sheet", CHG_JS, 700, "#tplRows"),
              ("the choices sheet", EACH_JS, 700, "#dlg .tplchs"),
+             ("a Details pane", DET_JS, 700, ".dpane[data-dp=sd] .dtpick"),
+             ("the time sheet", TIMES_JS, 700, "#dlg.times .dtpick[data-pick=rs]"),
+             ("a failed time write", TIMES_JS.replace("openTimes(r);", 'openTimes(r); ts.state = "fail"; tsPaint();'), 700, "#ts_st .mini"),
              # the planner, over blocks given to the newest rows here (perf.py's journal has
              # none): last, since the rows keep their dates for the views after it
              ("the planner", PLAN_JS, 900, "#plbody"))
@@ -453,6 +465,18 @@ with sync_playwright() as p:
         ok(not f["comp"] and not f["last"], f"{name} at {w}px: the toast meets neither the composer nor the last message ({f})")
         ok(f["back"] == ("hidden" if w >= 600 else "fill"), f"{name} at {w}px: ‹ a fill on a phone, none beside the list ({f})")
         ok(f["box"] == "none|none", f"{name} at {w}px: the box a fill alone, no shadow, no grip ({f})")
+
+    def timestoast(name):
+        """The time sheet's Undo toast (entry-time-nudge, visual review 3):
+        up after a write, it meets none of the sheet's buttons, so a second
+        nudge straight after lands on its step."""
+        pg.evaluate("toast('Workshop notes 08:55–10:00, 1h 5m', false, { label: 'Undo', fn() {} })")
+        pg.wait_for_timeout(700)
+        hit = pg.evaluate(r"""() => { const R = e => e.getBoundingClientRect(), t = R(document.getElementById('toast'));
+          return [...document.querySelectorAll('#dlg.times button')].filter(b => b.getClientRects().length).filter(b => { const r = R(b);
+            return r.left < t.right && r.right > t.left && r.top < t.bottom && r.bottom > t.top; }).map(b => b.textContent); }""")
+        pg.evaluate("hideToast()")
+        ok(not hit, f"{name} at {pg.viewport_size['width']}px: an Undo toast up covers none of its buttons ({hit})")
 
     def walk(each):
         """The six screens, then VIEWS, each handed to `each` once it is up."""
@@ -565,19 +589,38 @@ with sync_playwright() as p:
                     return [Math.round(r.width), Math.round(r.height), r.right <= o.left + 0.5]; })""")
                 ok(tk and all(w >= 44 and h >= 44 and apart for w, h, apart in tk),
                    f"Tasks: each row's tick is 44px each way, apart from the row's open button ({tk[:3]})")
-                # rule:layouts, the pane's switch (views-as-layouts.md 4.6): five segments, each
-                # 44px tall, the whole row inside the screen, Tasks lit
-                sw = pg.evaluate("""() => [...document.querySelectorAll('#laysw button')].map(b => {
+                # rule:layouts, the pane's switch (views-as-layouts.md 4.6): at rest a
+                # phone upright draws its lit tab alone, a pill 44px each way that
+                # says it is a fold; opened, five segments, each 44px tall, the
+                # whole row inside the screen, Tasks lit
+                SW = """() => [...document.querySelectorAll('#laysw button')].filter(b => b.getClientRects().length).map(b => {
                     const r = b.getBoundingClientRect();
                     return [b.dataset.v, Math.round(r.width), Math.round(r.height), r.left >= 0 && r.right <= innerWidth,
-                            b.getAttribute('aria-pressed'), b.scrollWidth <= b.clientWidth + 1]; })""")
+                            b.getAttribute('aria-pressed'), b.scrollWidth <= b.clientWidth + 1, b.getAttribute('aria-expanded')]; })"""
+                sw = pg.evaluate(SW)
+                if pg.evaluate("swPill()"):
+                    ok(len(sw) == 1 and sw[0][0] == "tasks" and sw[0][1] >= 44 and sw[0][2] >= 44 and sw[0][3] and sw[0][5] and sw[0][6] == "false",
+                       f"the switch at rest: the lit tab alone, a pill 44px each way, a fold that says closed ({sw})")
+                    pg.evaluate("swOpen(true)")
+                    pg.wait_for_timeout(200)
+                    sw = pg.evaluate(SW)
+                    ok([x[6] for x in sw] == [None, "true", None, None, None], f"the switch open: the lit tab says so, alone ({sw})")
+                sw = [x[:6] for x in sw]
                 ok(len(sw) == 5 and all(h >= 44 and w >= 44 and inside and fits for _, w, h, inside, _, fits in sw),
                    f"the switch: five segments, each 44px or more each way, inside the screen, no label cut ({sw})")
                 ok([v for v, _, _, _, on, _ in sw if on == "true"] == ["tasks"], f"the switch: Tasks pressed, alone ({sw})")
+                pg.evaluate("swOpen(false)")
             if name.endswith("by data"):
                 asked(name)
             if name == "a queued order":
                 foot(name)
+            if name == "the time sheet":
+                timestoast(name)
+            if name == "a failed time write":
+                # AC-4: "not saved" in red, never the hint's grey (.hint.err)
+                red = pg.evaluate("""() => { const s = getComputedStyle(document.getElementById('ts_st')).color, p = document.createElement('i');
+                  p.style.color = 'var(--red)'; document.body.appendChild(p); const r = getComputedStyle(p).color; p.remove(); return [s, r]; }""")
+                ok(red[0] == red[1], f"{name}: not saved is red ({red})")
             each(name)
         pg.evaluate("closeOv(); closeEditor(); showAs('list', { quiet: true })")
         pg.wait_for_timeout(300)
@@ -683,6 +726,23 @@ with sync_playwright() as p:
         if name == "the reader":
             ok(pg.locator("#rd_content button.task").count() >= 3 and pg.locator("#rd_content .fbtn").count() >= 1,
                "the reader shows the outline's toggles and a fold caret")
+            # AC-3's header (entry-time-nudge T3): the 09:10-10:00 fixture on
+            # its written day, the written time and the span in .rdwhen, the
+            # whole meta line one line high, its targets measured as any
+            pg.evaluate("""id => { const r = st.byId.get(id), d = parseUtc(r.created_at_utc);
+              d.setHours(9, 10, 0, 0); r.start_date = fmtUtc(d); d.setHours(10, 0); r.end_date = fmtUtc(d); select(id); }""",
+                        rows[4]["id"])
+            pg.wait_for_timeout(500)
+            m = pg.evaluate("""() => { const w = document.querySelector('#rd_meta .rdwhen'), ks = [...document.querySelector('#rd_meta').children];
+              const r = ks.map(x => x.getBoundingClientRect());
+              return { txt: w.textContent, h: w.getBoundingClientRect().height,
+                       hit: parseFloat(getComputedStyle(w, '::before').height),
+                       row: r.every(x => x.top < r[0].bottom && x.bottom > r[0].top) }; }""")
+            ok(m["txt"].endswith("09:10–10:00") and m["hit"] >= 44 and m["row"],
+               f"the reader at 393: .rdwhen reads the span, 44px to a finger, #rd_meta one line ({m})")
+            screen("the reader, a span")
+            pg.evaluate("select(st.view[0].id)")
+            pg.wait_for_timeout(500)
         if name == "the week":
             ok(pg.locator(".calstrip .mcd[data-d]").count() == 7 and pg.locator(".calstrip .mcd.sel").count() == 1
                and pg.locator(".calwk").count() == 0,

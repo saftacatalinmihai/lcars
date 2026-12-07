@@ -272,17 +272,22 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     `? shortcuts` button, the ? key, the palette's row - in headless
     Chromium against perf.py's fake API; the box empty, the rows drawn
     under their headings, the route. After touching `openHelp` or a door to it.
-  - `test/duo.py` (~75s, no server; run it as a job): the console at the
+  - `test/duo.py` (~100s, no server; run it as a job): the console at the
     iPhone Duo's sizes (docs/design/iphone-duo.md, perf.py's `DUO_*`) with a
     finger - targets.py's probe, every control reachable, sheets inside the
     screen or scrolling, the editor's field with a keyboard up, axe; `--turn`
     the open phone turned 669 -> 951 -> 669 with the editor, the drawer, the
-    ⋯ sheet and the switch up; `--shots DIR`. `--gate` (~85s) is
+    ⋯ sheet and the switch up; `--shots DIR`. `--gate` (~7.5 min) is
     ui-rules.md's "Fits 368" at 594x368, 382x580 and 385x571 (four list
     rows at 368 too), in run.sh's screens stage since slice B; 951x585 and
-    `--turn` join it with slice C. `shots.py --duo` frames the
+    `--turn` join it with slice C. `--column` (~3.5 min, in `--gate` too):
+    the outer display upright (a 466x580 window showing 382, Safari's
+    widened page stood in for; iphone-duo.md 12) - Back in the system's
+    column, the console left of it, its box,
+    its tap and the browser's Back landing alike, under the scrims, none
+    with no step below or at any other size, "back" said. `shots.py --duo` frames the
     main views at the five sizes. After touching the phone's frame, a
-    sheet's height or a width query.
+    sheet's height, a width query or the page routing.
   - `test/targets.py` (~35s, no server; in run.sh since
     slice G, its screens stage, beside axe.py): the phone's tap targets
     (docs/design/ui-rules.md, "Targets") in headless Chromium at an

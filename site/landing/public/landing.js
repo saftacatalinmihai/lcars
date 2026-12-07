@@ -116,21 +116,26 @@ if (host.length >= 2 && !/^\d+$/.test(host[host.length - 1])) {
   }
 }
 
-// The explainer: a poster and a play button until it is tapped, so a phone
-// pulls none of its 23 MB on load. The tap swaps in the video, already
-// showing the poster, and starts it with sound: inside the tap, so iOS
-// allows the sound (a play() started later would be refused or muted).
-// The swap is the tap's feedback; the player's own spinner the rest.
-const fig = document.querySelector(".player[data-video]");
-if (fig && fig.dataset.video) {
+// The explainer and the trailer: a poster and a play button until it is
+// tapped, so a phone pulls none of their 20-odd MB each on load. The tap
+// swaps in the video, already showing the poster, and starts it with sound:
+// inside the tap, so iOS allows the sound (a play() started later would be
+// refused or muted). The swap is the tap's feedback; the player's own
+// spinner the rest. A figure with a tall cut plays it where its poster's
+// <source> matches, so the film is the shape of the picture tapped.
+for (const fig of document.querySelectorAll(".player[data-video]")) {
+  if (!fig.dataset.video) continue;
   fig.querySelector("a.play").addEventListener("click", (e) => {
     e.preventDefault();
+    const src = fig.querySelector("source[media]");
+    const tall = fig.dataset.videoTall && src && matchMedia(src.media).matches;
+    const img = fig.querySelector("img");
     const v = document.createElement("video");
     v.controls = true;
     v.playsInline = true;
     v.preload = "auto";
-    v.poster = fig.querySelector("img").src;
-    v.src = fig.dataset.video;
+    v.poster = img.currentSrc || img.src;
+    v.src = tall ? fig.dataset.videoTall : fig.dataset.video;
     if (fig.dataset.captions) {
       const t = document.createElement("track");
       t.kind = "captions"; t.srclang = "en"; t.label = "English"; t.src = fig.dataset.captions;

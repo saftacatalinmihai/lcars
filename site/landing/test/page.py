@@ -14,7 +14,9 @@ the text kept; the no-script path's ?signup=ok; the demo and repo links; the exp
 - nothing of it loaded until play is tapped, the tap the player in the same
 frame with the licensed cut (the preview's /video/explainer.mp4 where the
 tree says __EXPLAINER__: R2's URL at a deploy, deploy.py; sound on), 2:24 long, never an
-<audio>; the feature rows' loops muted, loaded only near the screen, and
+<audio>; the trailer beside it the same way, its 9:16 poster and cut upright on
+the phone and 16:9 on the desk, none of it fetched before the tap (the bucket
+refused in the test); the feature rows' loops muted, loaded only near the screen, and
 not at all with reduced motion;
 the share card's absolute URLs, the privacy note naming who keeps the list,
 the user manual at /manual/ (linked from the footer; its pictures, version and anchors),
@@ -34,6 +36,10 @@ args = sys.argv[1:]
 SHOTS = pathlib.Path(args[args.index("--shots") + 1]) if "--shots" in args else None
 FAILS = []
 
+
+# the trailer's two cuts, on the public bucket by their hashed names
+TRAILER = "https://public.mihai-safta.dev/lcars-landing/hype-70da5b7d.mp4"
+TRAILER_TALL = "https://public.mihai-safta.dev/lcars-landing/hype-tall-7888c5ad.mp4"
 
 def check(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
@@ -101,12 +107,19 @@ try:
             check(page.evaluate("getComputedStyle(document.querySelector('h1')).fontFamily").startswith('"Antonio"') or "Antonio" in page.evaluate("getComputedStyle(document.querySelector('h1')).fontFamily"), "the face is Antonio")
             check(page.evaluate("document.fonts.check('500 40px Antonio')"), "Antonio has loaded")
             check(page.locator("audio").count() == 0, "no audio element")
-            play = page.locator(".player a.play")
+            play = page.locator(".player:not(.trailer) a.play")
             check(play.get_attribute("href") == "/video/explainer.mp4" and page.locator(".player[data-video='/video/explainer.mp4']").count() == 1,
                   "the explainer's placeholder filled in, the link and the player alike")
-            check("· 2:24 ·" in page.inner_text(".player figcaption"), "the explainer's length is the 0.296.1 cut's, 2:24")
+            check("· 2:24 ·" in page.inner_text(".player:not(.trailer) figcaption"), "the explainer's length is the 0.296.1 cut's, 2:24")
             check(page.locator(".player video").count() == 0 and not any("/video/explainer" in u for u in reqs),
                   "the explainer is a poster, nothing of it loaded")
+            tr = page.locator(".player.trailer")
+            check(tr.count() == 1 and tr.get_attribute("data-video") == TRAILER and tr.get_attribute("data-video-tall") == TRAILER_TALL
+                  and tr.locator("a.play").get_attribute("href") == TRAILER and "· 1:01 ·" in tr.inner_text(),
+                  "the trailer beside the explainer: both cuts named, the link the 16:9 one, 1:01")
+            check(not any("hype" in u for u in foreign), "the trailer is a poster, nothing of it loaded")
+            tb = page.evaluate("(() => { const r = document.querySelector('.trailer img').getBoundingClientRect(); return [r.width, r.height]; })()")
+            check((tb[1] > tb[0]) == mobile and tb[1] <= h * 0.8 + 1, f"the trailer's poster is the 9:16 one on a phone, 16:9 on a desk, under 80% of the screen's height ({tb})")
             if mobile:
                 check(not any("/video/loop-crew" in u for u in reqs), "a phone loads no loop of a row far below")
             check(page.locator("a[href='https://public.mihai-safta.dev/lcars-demo/index.html']").count() >= 1, "Try the demo links to the demo")
@@ -156,6 +169,16 @@ try:
               return v && {src: new URL(v.src).pathname, muted: v.muted, controls: v.controls, poster: new URL(v.poster).pathname}; }""")
             check(got == {"src": "/video/explainer.mp4", "muted": False, "controls": True, "poster": "/shots/explainer.webp"},
                   f"a tap on the poster is the licensed cut playing with sound, in the same frame ({got})")
+            # the trailer: the same, its cut the poster's shape (9:16 upright on
+            # a phone); the bucket stood in for by a refusal, no byte fetched
+            for u in (TRAILER, TRAILER_TALL):
+                page.route(u, lambda r: r.abort())
+            got = page.evaluate("""() => { document.querySelector('.trailer a.play').click();
+              const v = document.querySelector('.trailer video');
+              return v && {src: v.src, muted: v.muted, controls: v.controls, inline: v.playsInline, poster: new URL(v.poster).pathname}; }""")
+            want = {"src": TRAILER_TALL if mobile else TRAILER, "muted": False, "controls": True, "inline": True,
+                    "poster": "/shots/hype-tall.webp" if mobile else "/shots/hype.webp"}
+            check(got == want, f"a tap on the trailer plays its {'9:16' if mobile else '16:9'} cut with sound, in the same frame ({got})")
             # the loops: each a muted inline video once its row is near the screen
             for n in ("bridge", "crew"):
                 page.locator(f".shots[data-loop='/video/loop-{n}.mp4']").scroll_into_view_if_needed()
@@ -163,7 +186,7 @@ try:
                 lv = page.evaluate(f"""() => {{ const v = document.querySelector(".shots[data-loop='/video/loop-{n}.mp4'] video");
                   return v && [new URL(v.src).pathname, v.muted, v.loop, v.playsInline, v.controls]; }}""")
                 check(lv == [f"/video/loop-{n}.mp4", True, True, True, False], f"the {n} loop plays muted and inline on its row ({lv})")
-            check(page.locator("audio").count() == 0 and page.locator("video").count() == 3, "three videos (the cut, two loops), no audio")
+            check(page.locator("audio").count() == 0 and page.locator("video").count() == 4, "four videos (the two films, two loops), no audio")
             page.evaluate("scrollTo(0, 0)")
 
             f = page.locator(".hero .signup")
@@ -219,6 +242,7 @@ try:
             rm.close()
 
             check(errors == [], f"no script error ({errors[:2]})")
+            foreign[:] = [u for u in foreign if u not in (TRAILER, TRAILER_TALL)]
             check(foreign == [], f"nothing loaded from another origin ({foreign[:3]})")
             ctx.close()
         b.close()

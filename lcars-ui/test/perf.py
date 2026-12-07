@@ -223,7 +223,8 @@ def serve(rows, dump=False):
             return route.fulfill(json=emb if "since=" not in url else dict(emb, rows=[]))
         if "/stats" in url:
             return route.fulfill(json={"count": len(rows),
-                                       "newest_created_at_utc": rows[0]["created_at_utc"]})
+                                       # an empty journal's, as the server's: ""
+                                       "newest_created_at_utc": rows[0]["created_at_utc"] if rows else ""})
         m = re.search(r"/entries/(\d+)(/media)?", url)
         if m:
             if m.group(2):
@@ -918,6 +919,43 @@ def s_planner_pan(page):
     page.wait_for_timeout(300)
 
 
+def s_times_drag(page):
+    # the time sheet's slider (entry-time-nudge, design.md 2.3): an entry
+    # given 09:10-10:00 in memory, its sheet opened from the reader, Start's
+    # fine slider held and moved 60 steps a frame apart, then let go: each
+    # move one paint of the sheet and the header, and nothing asked of the
+    # server while it is held (the burst's write waits for the release).
+    # A page without the sheet (main's, before it) has nothing to measure.
+    if not page.evaluate("typeof openTimes === 'function'"):
+        page.wait_for_timeout(2500)
+        return
+    page.evaluate("""() => { const e = st.view[0], d = new Date(); d.setHours(9, 10, 0, 0);
+        e.start_date = fmtUtc(d); e.end_date = fmtUtc(new Date(d.getTime() + 50 * 60000));
+        select(e.id); setRead(true); openTimes(e); }""")
+    page.wait_for_timeout(400)
+    b = page.locator("#rs_fine").bounding_box()
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "/entries" in r.url else None)
+    cdp = page.context.new_cdp_session(page)
+    def tp(kind, px=None):              # a finger, through the compositor as planner-pan's
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [] if px is None else [{"x": px, "y": y}]})
+        page.wait_for_timeout(16)
+    tp("touchStart", x)
+    for i in range(1, 61):              # out to the left and most of the way back
+        tp("touchMove", x - b["width"] * 0.4 * (i if i <= 30 else 70 - i) / 30)
+        if i == 30:                     # held still past the burst's wait: only the pointer hold (ts.held) keeps it unsent
+            page.wait_for_timeout(900)
+    held, moved = list(asked), page.evaluate("ts.draft.start_date !== ts.began.start_date")
+    tp("touchEnd")
+    page.wait_for_timeout(1000)
+    if held:
+        raise RuntimeError(f"times-drag: {len(held)} request(s) to /entries while held: {held[:3]}")
+    if not moved:
+        raise RuntimeError("times-drag: the drag never moved the start")
+    NOTES.append(f"       no request while held; {len(asked)} after the release")
+
+
 def s_layout_switch(page):
     # the pane's switch (docs/design/views-as-layouts.md 6): Tasks drawn in the
     # pane and the List again, Month's and Media's sheets from their segments
@@ -936,6 +974,11 @@ def s_layout_switch(page):
             elif len(seg) == 1:
                 page.keyboard.press(seg)
             else:
+                # a phone upright draws the switch as its lit tab alone, a
+                # pill: a press on it first shows the five (on main's page
+                # every tab is drawn, and the pick is the one tap it was)
+                if not page.is_visible(f'#laysw [data-v="{seg}"]'):
+                    page.tap("#laysw .on")
                 page.tap(f'#laysw [data-v="{seg}"]')
             page.wait_for_timeout(350)
 
@@ -968,6 +1011,7 @@ SCENARIOS = [
     ("planner", s_planner, PHONE),
     ("planner-pan", s_planner_pan, PHONE),
     ("layout-switch", s_layout_switch, PHONE),
+    ("times-drag", s_times_drag, PHONE),
 ]
 
 

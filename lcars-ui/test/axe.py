@@ -38,6 +38,10 @@ RUN = """(tags) => axe.run(document, {runOnly: {type: 'tag', values: tags}, resu
 # it is left, on every screen; any other node breaking that rule still fails
 # the planner's blocks, as targets.py gives them (perf.py's journal has none)
 STAR3_JS = "(async () => { sc.mode = '3d'; openStars(); for (let k = 0; k < 300 && !(sc.v3 && !sc.job); k++) await new Promise(r => setTimeout(r, 100)); starSelect(0); })()"
+# the time sheet (entry-time-nudge AC-2): the newest row given 09:10-10:00 on
+# its written day, read, the sheet up on Start
+TIMES_JS = ("(() => { closeOv(); closeEditor(); const r = st.view[0], d = parseUtc(r.created_at_utc); d.setHours(9, 10, 0, 0);"
+            " r.start_date = fmtUtc(d); d.setHours(10, 0); r.end_date = fmtUtc(d); select(r.id); setRead(true); openTimes(r); })()")
 PLAN_JS = "(() => { const td = calToday(); st.all.slice(0, 48).forEach((e, i) => { const a = calShiftDays(td, (i * 11) % 120 - 30); e.start_date = fmtUtc(calDate(a)); e.end_date = fmtUtc(new Date(calDate(calShiftDays(a, 2 + i % 25)).getTime() + 86399e3)); }); openPlanner(); })()"
 
 AXE_LEFT = {
@@ -129,6 +133,8 @@ with sync_playwright() as p:
     ev(pg, "select(st.view[0].id)", 700)
     ok(pg.locator("#rd_content button.varcall").count() == 1, "the phone's reader holds the use() button")
     check(pg, "the phone's reader")
+    ev(pg, TIMES_JS, 700)
+    check(pg, "the phone's time sheet")
     ev(pg, VAR_JS, 900)
     check(pg, "the phone's value box")
     ev(pg, "closeOv(); select(st.view[0].id)", 700)
@@ -204,6 +210,7 @@ with sync_playwright() as p:
                          ("a value's box", VAR_JS, 900),
                          ("the check sheet", CHG_JS, 700),
                          ("the choices sheet", EACH_JS, 700),
+                         ("the time sheet", TIMES_JS, 700),
                          ("graph", "openGraph()", 1500),
                          ("Day view", "openDay(dayKey(st.view[0].created_at_utc))", 900),
                          ("planner", PLAN_JS, 900),

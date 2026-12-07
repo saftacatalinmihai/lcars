@@ -14,7 +14,8 @@ left; the card is a 1200x630 JPEG; the config names the database id, the
 custom domain and the staged folder; the tree's public/ is untouched; a
 URL for the host is refused; the explainer (on R2, off the tree) played
 from $LCARS_LANDING_EXPLAINER_URL in the staged page, no mp4 of it staged
-(a preview's local copy included), and the URL refused when missing, not
+(a preview's local copy included); with none, deploy.sh's EXPLAINER_CUT (a
+hashed explainer-<8 hex>.mp4) and the run saying so; an override refused when not
 https, not an .mp4 or with a character a plain path does not have.
 Plausible: without LCARS_LANDING_PLAUSIBLE no script of it in any page, no
 plausible-init.js staged, the CSP as the tree's and the privacy note's
@@ -138,8 +139,17 @@ fi
                       ("with an &", CUT_URL + "?a&b.mp4"), ("with a space", CUT_URL.replace("explainer-", "x explainer-"))]:
         r = subprocess.run(["sh", str(ROOT / "deploy.sh"), "--dry-run"], env={**env, "LCARS_LANDING_EXPLAINER_URL": bad}, capture_output=True, text=True)
         check(r.returncode == 2 and "LCARS_LANDING_EXPLAINER_URL" in r.stderr, f"an explainer URL {what} is refused ({r.returncode}: {r.stderr.strip()[-80:]})")
-    r = subprocess.run(["sh", str(ROOT / "deploy.sh"), "--dry-run"], env={k: v for k, v in env.items() if k != "LCARS_LANDING_EXPLAINER_URL"}, capture_output=True, text=True)
-    check(r.returncode != 0 and "LCARS_LANDING_EXPLAINER_URL" in r.stderr, "no LCARS_LANDING_EXPLAINER_URL is refused")
+    # no override: the current cut, deploy.sh's committed default, and said
+    cut = re.search(r"^EXPLAINER_CUT=(https://\S+\.mp4)$", (ROOT / "deploy.sh").read_text(), re.M)
+    check(cut is not None and re.search(r"/lcars-landing/explainer-[0-9a-f]{8}\.mp4$", cut.group(1)) is not None,
+          "deploy.sh names the current cut, a hashed explainer-<8 hex>.mp4")
+    env2 = {k: v for k, v in env.items() if k != "LCARS_LANDING_EXPLAINER_URL"} | {"LCARS_LANDING_STAGE": str(tmp / "stage2")}
+    r = subprocess.run(["sh", str(ROOT / "deploy.sh"), "--dry-run"], env=env2, capture_output=True, text=True)
+    page2 = (tmp / "stage2" / "public" / "index.html").read_text() if r.returncode == 0 else ""
+    check(cut is not None and r.returncode == 0 and f'data-video="{cut.group(1)}"' in page2 and f'href="{cut.group(1)}"' in page2
+          and "the explainer is the current cut" in r.stderr, f"no LCARS_LANDING_EXPLAINER_URL: the current cut, said ({r.returncode}: {r.stderr.strip()[-120:]})")
+    check("not the current cut" in subprocess.run(["sh", str(ROOT / "deploy.sh"), "--dry-run"], env={**env, "LCARS_LANDING_STAGE": str(tmp / "stage3")},
+                                                    capture_output=True, text=True).stderr, "an override is said to be not the current cut")
 
     # Plausible off (the run above): nothing of it staged
     headers_tree = (ROOT / "public" / "_headers").read_text()

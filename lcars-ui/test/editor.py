@@ -214,6 +214,39 @@ def popups(page, ids, phone):
     page.evaluate("setClean(); closeEditor()")
 
 
+def picker_reach(page, tag, phone):
+    """entry-time-nudge AC-7: under a finger every chip and wheel of the
+    start's picker is 44px each way, and a drag on its fine slider, inside
+    the editor's scroller, moves the start (a touch drag on the phone)."""
+    if phone:
+        sz = page.evaluate("""() => [...document.querySelectorAll('.dpane[data-dp=sd] .mini, .dpane[data-dp=sd] .dtsel')]
+          .map(b => [b.textContent.trim().slice(0, 6), Math.round(b.getBoundingClientRect().width),
+                     Math.round(b.getBoundingClientRect().height)])""")
+        short = [x for x in sz if x[1] < 44 or x[2] < 44]
+        check(len(sz) == 14 and not short, f"{tag}: the picker's 12 chips and 2 wheels 44px each way  ({short[:4]} of {len(sz)})")
+    # the editor's scroller alone (scrollIntoView also moves the phone's panes)
+    page.evaluate("(() => { const b = $('#edbody'); b.scrollTop += $('#sd_fine').getBoundingClientRect().top"
+                  " - b.getBoundingClientRect().top - b.clientHeight / 2; })()")
+    before, top = page.input_value("#e_start_date"), page.evaluate("$('#edbody').scrollTop")
+    b = page.locator("#sd_fine").bounding_box()
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    if phone:
+        cdp = page.context.new_cdp_session(page)
+        for t, dx in [("touchStart", 0)] + [("touchMove", i * 8) for i in range(1, 11)] + [("touchEnd", 0)]:
+            pts = [] if t == "touchEnd" else [{"x": x + dx, "y": y}]
+            cdp.send("Input.dispatchTouchEvent", {"type": t, "touchPoints": pts})
+        cdp.detach()
+    else:
+        page.mouse.move(x, y)
+        page.mouse.down()
+        for i in range(1, 11):
+            page.mouse.move(x + i * 8, y)
+        page.mouse.up()
+    after = page.input_value("#e_start_date")
+    still = abs(page.evaluate("$('#edbody').scrollTop") - top) < 2
+    check(after > before and still, f"{tag}: a drag on the fine slider moves the start, the editor still  ({before} -> {after}, still {still})")
+
+
 def details(page, srv, ids, phone):
     """P6: the columns under one Details fold, in words."""
     tag = "phone" if phone else "desktop"
@@ -251,6 +284,7 @@ def details(page, srv, ids, phone):
     check(shown == ["sd"], f"{tag}: one picker open, the one tapped  ({shown})")
     page.click(".dpane[data-dp=sd] button[data-off='60']")
     check(page.input_value("#e_start_date") != "", f"{tag}: the picker schedules it")
+    picker_reach(page, tag, phone)
     summ = facts()
     check("unscheduled" not in summ and summ[1:2] == ["open"], f"{tag}: the line follows  ({summ!r})")
     check(page.is_visible("#dc_ed") and page.inner_text("#dc_ed").strip() == "add an end",

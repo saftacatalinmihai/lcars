@@ -208,6 +208,12 @@ El.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); if (k =
 El.prototype.getAttribute = function (k) { return this.attrs[k] === undefined ? null : this.attrs[k]; };
 El.prototype.hasAttribute = function (k) { return this.attrs[k] !== undefined; };
 El.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
+// the DOM's: force when given, else flipped; true when the attribute is there after
+El.prototype.toggleAttribute = function (k, force) {
+  var on = force === undefined ? !this.hasAttribute(k) : !!force;
+  if (on) { if (!this.hasAttribute(k)) this.setAttribute(k, ""); } else this.removeAttribute(k);
+  return on;
+};
 El.prototype.appendChild = function (n) {
   if (n && n.__frag) { var kids = n.childNodes.slice();
     for (var i = 0; i < kids.length; i++) this.appendChild(kids[i]); return n; }
@@ -379,6 +385,9 @@ function parseCompound(s) {
         if (pseudo === "not") c.not.push(parseCompound(inner));
         j = k;
       }
+      // a press held on an element: a test marks it (data-active), as a
+      // finger on a slider is :active in a browser
+      if (pseudo === "active") c.attrs.push(["data-active"]);
       i = j;
     }
     else { j = i; while (j < s.length && /[\w-]/.test(s[j])) j++;
@@ -648,7 +657,9 @@ var window = {
   // TEST.mobile, the tablet's (min-height:421px) TEST.tablet, the desk's
   // (min-width:1100px) neither; two panes (min-width:600px) any but the
   // phone; the short phone on its side TEST.short; a finger (pointer:coarse)
-  // TEST.coarse, or the phone's and the tablet's when unset; a
+  // TEST.coarse, or the phone's and the tablet's when unset; the switch's
+  // pill (max-width:599px) and (min-height:421px) the phone's unless
+  // TEST.low, a phone's page under 421 tall (its keyboard up); a
   // desk with a fine pointer TEST.desk. Live, as a MediaQueryList
   // is: matches is read when asked, and the change listeners are kept
   // (TEST.mqFire runs them).
@@ -656,6 +667,7 @@ var window = {
     var at = function () {
       if (/pointer:\s*fine/.test(q)) return !!TEST.desk;
       if (/orientation:landscape/.test(q)) return !!TEST.short;
+      if (/max-width:599px\) and \(min-height:421px/.test(q)) return !!TEST.mobile && !TEST.low;
       if (/max-width:599px/.test(q)) return !!TEST.mobile;
       if (/min-height:421px/.test(q)) return !TEST.mobile && !!TEST.tablet;
       if (/min-width:1100px/.test(q)) return !TEST.mobile && !TEST.tablet;

@@ -286,7 +286,7 @@ def run(shard, nshards):
             # every page
             def a_page(name):
                 home()
-                page.evaluate("n => { try { ROUTES[n].open(n === 'thread' || n === 'share' ? [String(st.all[0].id)] : n === 'trend' ? ['ship'] : n === 'day' ? [] : []); } catch (e) {} }", name)
+                page.evaluate("n => { try { ROUTES[n].open(n === 'thread' || n === 'share' || n === 'times' ? [String(st.all[0].id)] : n === 'trend' ? ['ship'] : n === 'day' ? [] : []); } catch (e) {} }", name)
                 calm(600)
                 sweep("page " + name)
 
@@ -440,7 +440,7 @@ def run(shard, nshards):
                 home()
                 page.evaluate("window.__netDelay = 700")
                 page.evaluate("n => { try { if (n === 'engineer') chatsOpen(engThread('moreau-abc', 'Ilse Moreau').id); else "
-                              "ROUTES[n].open(n === 'thread' || n === 'share' ? [String(st.all[0].id)] : n === 'trend' ? ['ship'] : []); } catch (e) {} }", name)
+                              "ROUTES[n].open(n === 'thread' || n === 'share' || n === 'times' ? [String(st.all[0].id)] : n === 'trend' ? ['ship'] : []); } catch (e) {} }", name)
                 # tapped as soon as the view is up, well inside the 700ms its
                 # data is held back: after a fixed 60ms a loaded box may not
                 # have drawn the view yet, and the race went unchecked

@@ -10,7 +10,10 @@ their own.
 
 **Try it in the browser, nothing installed:** [the demo](https://public.mihai-safta.dev/lcars-demo/index.html)
 (it runs on made-up entries in your browser, and saves nothing to a server),
-and [the user manual](https://public.mihai-safta.dev/lcars-demo/manual/index.html).
+[the user manual](https://public.mihai-safta.dev/lcars-demo/manual/index.html),
+[the explainer, 2:24](https://public.mihai-safta.dev/lcars-landing/explainer-ab5ba0ae.mp4),
+and [the hype video, 1:01](https://public.mihai-safta.dev/lcars-landing/hype-70da5b7d.mp4)
+([upright](https://public.mihai-safta.dev/lcars-landing/hype-tall-7888c5ad.mp4)).
 
 Built by a crew of Claude Code engineers run by an AI first officer: the
 rules they work to are [CLAUDE.md](CLAUDE.md), their roles [crew/](crew/),

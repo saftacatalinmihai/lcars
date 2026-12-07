@@ -7,7 +7,7 @@
 // both together (minor for a feature, patch for a fix) - test/run.sh fails
 // when they disagree. It stays in the file's first kilobyte: that is all the
 // update check reads of the server's copy (updFetchVersion, a ranged GET).
-const APP_VERSION = "0.434.10";
+const APP_VERSION = "0.441.4";
 </script>
 <script>
 /* ===================== csp =====================
@@ -110,7 +110,8 @@ const APP_VERSION = "0.434.10";
   var A = { entry: 1, "new": 0, tasks: 0, calendar: 2, day: 1, stats: 1, readings: 1,
             media: 0, graph: 0, stars: 0, chats: 1, thread: 1, trend: 1, help: 0,
             course: 1, reports: 0, report: 3, shares: 0, whatsnew: 0, plan: 3, places: 1, share: 1,
-            queue: 0, rooms: 1, notes: 0, questions: 0, code: 2, apps: 0, routines: 1 };
+            queue: 0, rooms: 1, notes: 0, questions: 0, code: 2, apps: 0, routines: 1,
+            times: 1 };
   var dir = location.pathname.replace(/[^\/]*$/, "");
   var segs = (window.LCARS_DEMO ? dir + location.hash.replace(/^#\/?/, "").split("?")[0] : location.pathname).split("/");
   var base = null, route = { v: "", a: [] };
@@ -208,6 +209,13 @@ const APP_VERSION = "0.434.10";
      560   the readings' duo charts stacked     520   a sheet's grids one column
      430   the header's and the talk bar's gaps  400   a chat thread's header
      360   the 360px phone's switch, pick bar  340   the 320px header's pills
+   The iPhone Duo's outer display widened (html.duocol, iphone-duo.md 12):
+     480   its screen is 466, the console still 382: the 430 step's rules
+           too, as (device-width:466px) and (max-width:480px). No other
+           phone's screen is 466 wide, so a 440-point one keeps the roomier
+           header. To 480, under the Duo's next width (594): one of the
+           inner display's two windows, widened, is laid out some 469 to 476
+           wide with the console 385 of it.
    The pointer is read by (pointer:coarse), the primary pointer (never
    any-pointer), and (hover:none|hover), never as a width: since C3 the 44px
    targets are a finger's at any width (the coarse blocks), a mouse's tablet
@@ -586,14 +594,14 @@ header .pill .ic{width:18px;height:18px;stroke-width:2.33}
 #bEdMore{display:none}
 /* a press sinks the key: the bevel flips, so the light now falls on the
    bottom edge — which is what a pushed-in panel looks like */
-.pill:active:not([disabled]),.mini:active:not([disabled]),.kc:active,.seg button:active{
+.pill:active:not([disabled]),.mini:active:not([disabled]),.kc:active,.seg button:active,.colb.pressing{
   box-shadow:inset 0 2px 3px var(--black-50),inset 0 -1px 0 var(--white-05);
 }
 .pill.go{
   background:var(--orange);color:var(--ink);
   box-shadow:var(--bevel-lit);
 }
-.pill.go:active{filter:brightness(1.15)}
+.pill.go:active,.colb.pressing{filter:brightness(1.15)}
 @media (hover:hover){ .pill.go:hover{filter:brightness(1.15)} }
 .pill.danger{color:var(--red)}
 .pill.danger:active{background:var(--red);color:var(--ink)}
@@ -778,6 +786,11 @@ input:focus,select:focus,textarea:focus{
 input:focus-visible,select:focus-visible,textarea:focus-visible{
   outline:none;background:color-mix(in srgb,var(--amber) 10%,var(--panel3));
 }
+/* A placeholder is --dim in every field (5.8:1 on --panel3, 4.6:1 on the
+   fill above; audit.py 2.6), never the browser's own: Chromium's #757575 is
+   3.67:1 there, and Firefox draws one at opacity .54. On a phone the List's
+   count is the search's placeholder, so it must read. */
+::placeholder{color:var(--dim);opacity:1}
 button:focus-visible,.item:focus-visible,[tabindex]:focus-visible{
   outline:2px solid var(--amber);outline-offset:2px;
 }
@@ -1273,6 +1286,7 @@ mark{background:var(--amber);color:var(--ink);border-radius:var(--r2);padding:0 
 }
 .field>label .hint{text-transform:none;letter-spacing:0;font-weight:400}
 .hint{color:var(--dim);font-size:var(--fs-cap);font-family:var(--sans)}
+.hint.err{color:var(--red)}    /* after .hint: the same weight, so its --dim would win */
 .facts{display:inline-flex;flex-wrap:wrap;column-gap:12px;row-gap:2px}
 /* a gap between two facts inside a line of words or markup, where the facts
    are not spans of a .facts row (a hint's keys, a bubble's meta): the row's
@@ -1338,6 +1352,7 @@ mark{background:var(--amber);color:var(--ink);border-radius:var(--r2);padding:0 
   font-variant-numeric:tabular-nums;background:var(--well);border:1px solid transparent;border-radius:var(--r14);padding:6px 12px;min-height:34px;
 }
 @media (hover:hover){ .dchip:hover{background:var(--panel2)} }
+@media (pointer:coarse){ .dchip{min-height:44px} }
 .dchip.on,.dchip:active{background:color-mix(in srgb,var(--amber) 18%,var(--well));box-shadow:inset 0 2px 3px var(--black-50)}
 .dcto{color:var(--dim)}
 .dpane{display:flex;flex-direction:column;gap:4px;max-width:620px}
@@ -1353,7 +1368,6 @@ mark{background:var(--amber);color:var(--ink);border-radius:var(--r2);padding:0 
   padding:2px 0 4px;box-shadow:none;
 }
 #e_head:focus{outline:none;border-bottom-color:var(--line)}
-#e_head::placeholder{color:var(--dim);opacity:.5}
 .edmeta{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .edkind{cursor:pointer;border:0;min-height:26px;padding:2px 10px;max-width:100%;white-space:nowrap}
 /* the entry's tags under the kind chip (paintEntryTags, tags.md 7): each a
@@ -1837,7 +1851,10 @@ mark{background:var(--amber);color:var(--ink);border-radius:var(--r2);padding:0 
   background:var(--red);color:var(--ink);border:0;border-radius:var(--r8);cursor:pointer;
   font:600 var(--fs-cap) var(--disp);letter-spacing:.08em;padding:2px 8px;
 }
-.dlg.watch{max-width:420px}
+.dlg.watch,.dlg.times{max-width:420px}
+/* the sheet's span and its write's state each hold a line while empty: a
+   "saving…" coming or the span cleared moves nothing under the finger */
+#ts_sum,#ts_st{min-height:1lh}
 .wface{
   text-align:center;font-family:var(--disp);font-size:64px;line-height:1;
   color:var(--amber);font-variant-numeric:tabular-nums;letter-spacing:.04em;
@@ -3963,7 +3980,7 @@ button.qitem:focus-visible,button.qitem:active{background:var(--panel)}
    the wider fallback a cold or offline start draws (above) the row is
    ~55px over, and the conversation's label gives way (an ellipsis) so
    Speaker stays on the screen. */
-@media (max-width:430px){
+@media (max-width:430px),(device-width:466px) and (max-width:480px){
   .chtalk{gap:5px;padding-left:6px;padding-right:6px}
   .chtalk button{padding:0 9px;letter-spacing:.03em;flex-shrink:0}
   #talkptt{min-width:6.2em}
@@ -4676,6 +4693,44 @@ p.rtnext{margin:0}
    the entries rather than over their edges */
 @media (pointer:coarse) and (min-width:1100px){ #dayout .dins{min-height:44px;margin:0} }
 
+/* Back in the system's column (iphone-duo.md 12): on the Duo's outer display
+   upright the system keeps the right 84 points for its clock and Safari's
+   controls, and lays the page out only beside them (382 of 466). duoCol
+   widens the viewport over the whole screen (DuoWide's way: a viewport tag
+   with the screen's width and the window's height; Safari then draws what
+   falls under the column) and sets html.duocol: the console itself stays
+   382 wide (body's margin; layout containment makes body the containing
+   block of every fixed panel, so the sheets, the editor and the overlay
+   stop there too), and #bkcol, moved out of body to <html>, is the column:
+   its control (.colb: Back) standing in its lower part, never in the upper
+   part, where the phone draws its own marks (the clock and the wifi mark
+   end 151 points down, the captain's screenshot of 2026-12-04; his word of
+   2026-12-05 moved it from under them). It ends --duofoot above the
+   screen's foot: 124 points, where it stood over New in 0.441.0 (New
+   glitched on his Duo and was taken out; Back, which he found right, kept
+   its place), the one number to change by hand. The box is 64 wide by its
+   own width, not by the column's, so a column of another width draws the
+   same box. Back is never under an unrouted panel's scrim, the filters
+   drawer or the clock screen (a tap on the strip never reaches it).
+   One of the inner display's two windows has the strip on its outer side:
+   on the left (html.duoleft, duoCol's reading) the margin and the column
+   change sides, and body's containment brings every fixed panel with it. */
+#bkcol{display:none}
+html.duocol{--duocol:84px;--duofoot:calc(124px + env(safe-area-inset-bottom,0px));background:var(--bg)}
+html.duocol body{margin-right:var(--duocol);padding-right:0;contain:layout}
+html.duocol #bkcol{
+  display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:12px;
+  position:fixed;top:0;right:0;bottom:0;width:var(--duocol);padding-bottom:var(--duofoot);pointer-events:none;
+}
+html.duocol .colb{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  flex:none;width:64px;height:88px;
+  padding:0;border-radius:var(--rpill);pointer-events:auto;
+}
+html.duocol.duoleft body{margin-right:0;margin-left:var(--duocol);padding-left:0}
+html.duocol.duoleft #bkcol{right:auto;left:0}
+html.duocol:has(#ov.on:not([data-route]),body[data-drawer="on"],body[data-amb="on"]) #bkcol{visibility:hidden}
+
 /* ---------- the planner ---------- */
 /* the planner (openPlanner, docs/design/planner.md 3): time left to right,
    a band per kind, its label the sidebar's section bar in the kind's colour
@@ -5305,8 +5360,19 @@ body[data-voice="on"] #side{padding-bottom:58px}
 #fcount{margin-left:6px;color:var(--orange);font-weight:700}
 #fcount:empty{display:none}
 #bFilters{display:none}      /* desktop keeps the filter rail on screen */
-#bSopts{display:none}        /* phones fold the match-options row behind this */
-/* the fold must not hide a live setting silently: a dot says one is active */
+/* --- the match-options row folds away, at every width ---
+   Regex, case, word, invert and scope are power-user kit; folded behind
+   Match they give the list back a row of screen. Hidden, not removed — every
+   control keeps its state, and the dot on the button owns up to a
+   non-default one. (A phone has no Match on its row: the options are the
+   Filters drawer's first rows, the phone's block.) */
+#bSopts{display:inline-flex}
+#soptsrow{display:none}
+body[data-sopts="on"] #soptsrow{display:flex}
+/* each segment as wide as its word, the track's spare shared: three equal
+   thirds left "Meaning" 2px wider than its own */
+#mode button{flex:1 0 auto}
+#soptsrow>.lbl{display:none}   /* the drawer's bar: under the search box the box names them */
 #bSopts.hot::after{content:" ·";color:var(--orange);font-weight:700}
 #lfoot{display:none}         /* the phone's lower elbow, New in it */
 #newdial{display:none}
@@ -5319,6 +5385,9 @@ body[data-voice="on"] #side{padding-bottom:58px}
   border-radius:var(--r6);background:var(--well);
 }
 .dtrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+/* the steps: five columns, each a −/+ pair (PICK_STEPS' order), so a step
+   and its undo sit one above the other and the rows never wrap ragged */
+.dtsteps{display:grid;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
 /* ---------- the pane's layouts (docs/design/views-as-layouts.md) ----------
    The switch (#laysw) is the first row of the pane's head: a .seg at the meta
    size, 34px on a desk and 44px on a phone, a segment a layout. A layout is
@@ -5379,13 +5448,14 @@ select.layoffc:disabled,input.layoffc:disabled{color:var(--dim);opacity:1}
   letter-spacing:.06em;white-space:nowrap;font-family:var(--disp);box-shadow:var(--bevel);
 }
 @media (hover:hover){ .mini:not(.on):not(:disabled):hover{background:var(--raised-hi)} }
-.mini:disabled{color:var(--dim);box-shadow:none}
+/* .held: a live chip that cannot move further this way (the picker's hold) */
+.mini:disabled,.mini.held{color:var(--dim);box-shadow:none}
 .mini.on{box-shadow:var(--bevel-lit)}
 .mini:active:not([disabled]){background:var(--orange);color:var(--ink)}
 .dtread{display:flex;align-items:baseline;gap:10px;padding:0 2px}
 .dtread b{
   font-family:var(--sans);font-size:26px;line-height:1;color:var(--amber);font-weight:700;
-  font-variant-numeric:tabular-nums;
+  font-variant-numeric:tabular-nums;white-space:nowrap;
 }
 .dtread>span{font-family:var(--sans);font-size:var(--fs-cap);color:var(--dim)}
 
@@ -5431,10 +5501,17 @@ input[type=range].fine::-moz-range-track{
   background:linear-gradient(90deg,var(--track),var(--purple) 49%,var(--amber) 49% 51%,var(--purple) 51%,var(--track));
 }
 
-/* the template sheet's pickers (tplPkHTML): its chips and wheels 44px each way */
-.tplin .dtpick .mini{min-height:44px;min-width:44px}
-/* the wheels' digits a 44px target each way: the select spans its padded box */
-.tplin .dtsel{padding:0 6px}
+/* under a finger every picker's chips and wheels are 44px each way (the
+   editor's, the time sheet's, the template sheet's tplPkHTML): the wheels'
+   digits padded wide, and their box 44 tall, the select spanning it */
+@media (pointer:coarse){
+  .dtpick .mini,#ts_st .mini{min-height:44px;min-width:44px}
+  .dtsel{display:inline-flex;align-items:center;min-height:44px;padding:0 8px}
+  /* the padded wheels leave no room beside them for "held at the end,
+     10:00": it takes a row of its own, kept while empty (no jump) */
+  .dtread{flex-wrap:wrap;row-gap:0}
+  .dtread>.dtoff{flex-basis:100%;margin-left:0;min-height:1lh}
+}
 .tplin .dtread>span:not(.dtoff){font-size:var(--fs-meta)}
 
 /* ---------- editor action bar ---------- */
@@ -5474,10 +5551,10 @@ input[type=range].fine::-moz-range-track{
 
 /* ================= below the desk: the phone and the tablet =================
    Under 1100px (the ladder): the header's phone form (the chosen pills and
-   ⋯), the filters a drawer over the panes, the match options folded, the
-   list's two-line rows and its elbow frame with New at its foot, the speed
-   dial, the month's dots, the stack docked to the foot. The 44px targets
-   are the coarse block's after it (C3: a finger's at any width). What only the
+   ⋯), the filters a drawer over the panes (the match options fold at every
+   width: the search bar's rule), the list's two-line rows and its elbow
+   frame with New at its foot, the speed dial, the month's dots, the stack
+   docked to the foot. The 44px targets are the coarse block's after it (C3: a finger's at any width). What only the
    phone's one pane does - the editor a layer over the list, ‹ Back, sheets
    from the foot - is the next block's. */
 @media (max-width:1099px){
@@ -5546,13 +5623,6 @@ input[type=range].fine::-moz-range-track{
   #heat{grid-template-rows:repeat(7,13px)}
   #heat i{width:13px;height:13px}
 
-  /* --- the match-options row folds away ---
-     Regex, case, word, invert and scope are power-user kit; folded they give
-     the list back a row of screen. Hidden, not removed — every control keeps
-     its state, and the dot on the button owns up to a non-default one. */
-  #bSopts{display:inline-flex}
-  #soptsrow{display:none}
-  body[data-sopts="on"] #soptsrow{display:flex}
   #q{min-width:0}
 
   /* --- the list owns the screen --- */
@@ -5966,6 +6036,30 @@ input[type=range].fine::-moz-range-track{
   #edhead{padding-top:calc(8px + env(safe-area-inset-top))}
   #bBack{display:inline-flex}
   #bClose{display:none}
+  /* the List's head while the search is empty, on every phone: its count is
+     the placeholder (qHint), Select a tile of the ⋯ sheet (moreShown), and the
+     rows get its height; typed, a search at work shows its count and notes
+     there again, and picking keeps its bar */
+  body:not([data-pick="on"]) #searchbar:has(#q:placeholder-shown)~#listhead:has(>#layown[hidden]){display:none}
+  /* the switch and the search on one line: upright the switch is its lit tab
+     alone (the pill, the next block), on its side five scrolling tabs ("a
+     short phone screen"); the error and the note keep a line each */
+  #searchbar{flex-direction:row;flex-wrap:wrap;align-items:center;padding:4px 8px}
+  #searchbar>.srow{flex:1 1 200px;min-width:0}
+  #searchbar>:not(#laysw):not(.srow){flex-basis:100%}
+  /* Match is off a phone's search row: its options, the same node (script:
+     soptsPlace), are the Filters drawer's first rows, always drawn there, and
+     Filters carries Match's dot. The drawer is a column that shrinks its
+     children: without the flex the row collapses under Activity. The scope
+     gets a line of its own (beside the checkboxes at 330px it read "title"). */
+  #bSopts{display:none}
+  #side #soptsrow{display:flex;flex:0 0 auto}
+  #side #scope{flex-basis:100%}
+  /* a group like the drawer's others: its bar on a line of its own, and the
+     checkboxes on the group's left edge when they start a line */
+  #side #soptsrow>.lbl{display:flex;flex:1 0 100%}
+  #side #soptsrow .chk{padding-left:0}
+  #bFilters.hot::after{content:" ·";color:var(--orange);font-weight:700}
   /* At the foot of the screen, full width: placeToast() lifts it above the
      list's foot, the editor's bar, the read-out or a sheet, whichever is up,
      so it lands just over the last row and covers neither New nor the frame. */
@@ -5995,6 +6089,22 @@ input[type=range].fine::-moz-range-track{
      tall, over the day reader's ops brief Thread (buttons.py). */
   body[data-fd="on"] #ov{padding-bottom:calc(var(--fdh,120px) + 84px + env(safe-area-inset-bottom))}
   body[data-fd="on"] #ov .dlg{max-height:100%}
+}
+/* The phone upright (the ladder's 599 and 421; script: LAD_Q.pill, the one
+   query swPill reads, so a press and the drawing never disagree): the switch is
+   drawn as its lit tab alone, a pill at the head of the search's row that
+   names what shows, with the page's fold caret, and the rows get the switch's
+   row. A press opens the five on a row of their own, today's switch, in the
+   frame of the press (swOpen: body[data-laysw="on"]); a pick, a second press,
+   Escape or a tap anywhere else folds them again. The pill keeps 44px under
+   a short word. The caret is drawn, not said: its alt text is empty (the
+   name is the tab's word, the fold aria-expanded's), after the plain form
+   for a browser that drops the "/" one. */
+@media (max-width:599px) and (min-height:421px){
+  body:not([data-laysw="on"]) #laysw button:not(.on){display:none}
+  body:not([data-laysw="on"]) #laysw button{padding:0 12px;min-width:44px}
+  body:not([data-laysw="on"]) #laysw button::after{content:" \25be";content:" \25be" / ""}
+  body[data-laysw="on"] #laysw{flex-basis:100%}
 }
 @media (max-width:1099px) and (prefers-reduced-motion: no-preference){
   body.fdon .fdi:nth-child(2){transition-delay:.02s}
@@ -6185,9 +6295,10 @@ input[type=range].fine::-moz-range-track{
    phone's frame"): the header's strip turned upright, the list's left bar
    given over to it, and New at its foot, in the lower elbow's place, so the
    rows get the header's and the foot's height back. Same buttons, same DOM,
-   same order; the switch and the search share one row, the count goes into
-   the search's placeholder (paintCount) and Select into the ⋯ sheet. A
-   sheet, the drawer and the editor still lie over everything. */
+   same order; the switch and the search share one row (the count in the
+   search's placeholder and Select in the ⋯ sheet are every phone's: "the
+   phone: one pane"). A sheet, the drawer and the editor still lie over
+   everything. */
 @media (max-width:1099px) and (max-height:420px) and (orientation:landscape){
   :root{--hbar:84px}
   body{padding-left:calc(var(--hbar) + env(safe-area-inset-left))}
@@ -6229,16 +6340,10 @@ input[type=range].fine::-moz-range-track{
   }
   body:not([data-pick="on"]) .lfcap,body:not([data-pick="on"]) .lfbar{display:none}
   body:not([data-pick="on"]) #lnew{flex:1 1 auto;margin:0;min-width:0;padding:0 6px;font-size:var(--fs-meta);letter-spacing:.06em}
-  /* the switch and the search on one line; the count is the placeholder */
-  #searchbar{flex-direction:row;flex-wrap:wrap;align-items:center;padding:4px 8px}
+  /* the switch on the search's line (the phone's block): five tabs that scroll */
   #laysw{flex:0 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
   #laysw button{padding:0 8px;letter-spacing:.04em;flex:0 0 auto;min-width:44px}
-  #searchbar>.srow{flex:1 1 200px;min-width:0}
-  #searchbar>:not(#laysw):not(.srow){flex-basis:100%}
-  #bSopts,#bFilters{padding-left:8px;padding-right:8px;letter-spacing:.04em}
-  /* the List's head while the search is empty (its count is the placeholder,
-     qHint); typed, a search at work shows its count and notes there again */
-  body:not([data-pick="on"]) #searchbar:has(#q:placeholder-shown)~#listhead:has(>#layown[hidden]){display:none}
+  #bFilters{padding-left:8px;padding-right:8px;letter-spacing:.04em}
   /* the overlays at the list's foot clear of the bar, the list ending above them */
   #toast,body[data-voice="on"] #vhud,#fdbar,#tdeck{left:calc(var(--hbar) + 8px + env(safe-area-inset-left))}
   body[data-voice="on"] #lfoot{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
@@ -6261,7 +6366,7 @@ input[type=range].fine::-moz-range-track{
   #edactions .pill{padding:5px 10px}
 }
 
-@media (max-width:430px){
+@media (max-width:430px),(device-width:466px) and (max-width:480px){
   .brand{letter-spacing:.08em}
   /* four buttons leave the counts some room again; one line, never a wrap */
   .hstat{min-width:0;flex:0 1 auto}
@@ -6283,7 +6388,7 @@ input[type=range].fine::-moz-range-track{
 /* A narrow phone tightens the header rather than dropping anything more from
    it: four buttons and the brand fit a 320px screen at 44px a target, and the
    44px minimum height — what the thumb actually aims at — is untouched. */
-@media (max-width:430px){
+@media (max-width:430px),(device-width:466px) and (max-width:480px){
   header{gap:4px;padding-left:6px;padding-right:6px}
   header .pill{padding-left:5px;padding-right:5px}
   .brand{padding:5px 9px;margin-left:-6px}
@@ -6677,6 +6782,7 @@ input[type=range].fine::-moz-range-track{
         <button class="pill" id="bFilters">Filters<span id="fcount"></span></button>
       </div>
       <div class="srow wrap" id="soptsrow">
+        <div class="lbl" style="--c:var(--gold)" data-tag="00-000">Match</div>
         <div class="seg" id="mode">
           <button data-v="text" class="on" aria-pressed="true">Text</button>
           <button data-v="regex" aria-pressed="false">Regex</button>
@@ -7101,6 +7207,9 @@ input[type=range].fine::-moz-range-track{
   </div>
 </div>
 <div class="ver" id="verMark" aria-hidden="true"></div>
+<div id="bkcol">
+  <button type="button" class="pill go colb" id="bBackCol" hidden><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-back"/></svg>Back</button>
+</div>
 
 <script>
 "use strict";
@@ -7203,6 +7312,8 @@ const LAD_Q = Object.freeze({
   two: "(min-width:600px)",
   tablet: "(min-width:600px) and (min-height:421px) and (max-width:1099px)",
   short: "(max-width:1099px) and (max-height:420px) and (orientation:landscape)",
+  // a phone upright: the switch drawn as its lit tab alone, a pill (swPill)
+  pill: "(max-width:599px) and (min-height:421px)",
   coarse: "(pointer:coarse)",                 // the primary pointer is a finger (never any-pointer)
 });
 const mqOf = q => typeof window.matchMedia === "function" ? window.matchMedia(q) : null;
@@ -7210,7 +7321,7 @@ const mqOf = q => typeof window.matchMedia === "function" ? window.matchMedia(q)
 // tests' shim answers each query by its words
 const mqIs = q => { const m = mqOf(q); return !!m && !!m.matches; };
 const PHONE_MQ = mqOf(LAD_Q.phone), DESK_MQ = mqOf(LAD_Q.desk), COARSE_MQ = mqOf(LAD_Q.coarse),
-      TWO_MQ = mqOf(LAD_Q.two), TABLET_MQ = mqOf(LAD_Q.tablet);
+      TWO_MQ = mqOf(LAD_Q.two), TABLET_MQ = mqOf(LAD_Q.tablet), PILL_MQ = mqOf(LAD_Q.pill);
 // the phone's one pane (the editor a layer over the list, ‹ Back, bottom sheets)
 const phoneLay = () => mqIs(LAD_Q.phone);
 // the desk's columns and header, from 1100
@@ -7236,11 +7347,13 @@ function ladderRun() {
 }
 function onLadder(fn) { ladderFns.push(fn); }
 // the phone on its side under 420px tall: the header a bar down the left edge,
-// the list's head folded (the count into the search's placeholder, Select a
-// tile here). The CSS's query, word for word (ui-rules.md, "Fits 368").
+// the switch on the search's row (the list's head folded at rest is every
+// phone's, phoneLay). The CSS's query, word for word (ui-rules.md, "Fits 368").
+// Kept for its crossing alone (a phone turned stays the phone's: only this
+// and the pill's flip), as the pill's is: a keyboard that resizes the page
+// under 421 tall draws the five tabs, and swPaint follows it.
 const SHORT_MQ = mqOf(LAD_Q.short);
-const shortPhone = () => !!SHORT_MQ && SHORT_MQ.matches;
-for (const m of [PHONE_MQ, DESK_MQ, COARSE_MQ, SHORT_MQ, TWO_MQ, TABLET_MQ])
+for (const m of [PHONE_MQ, DESK_MQ, COARSE_MQ, SHORT_MQ, TWO_MQ, TABLET_MQ, PILL_MQ])
   if (m && m.addEventListener) m.addEventListener("change", () => {
     if (!ladderDue) { ladderDue = true; Promise.resolve().then(ladderRun); }
   });
@@ -7694,6 +7807,7 @@ async function apiNet(path, opts = {}) {
   if (cfg.user) headers.Authorization = "Basic " + b64(cfg.user + ":" + cfg.pass);
   const init = { method: opts.method || "GET", headers };
   if (opts.cache) init.cache = opts.cache;                 // the code view's reads: nothing of them kept
+  if (opts.keepalive) init.keepalive = true;               // sent even if the page goes (tsHide)
   if (opts.raw !== undefined) {
     // bytes rather than JSON: a slice of a recording (tapeSend)
     headers["Content-Type"] = "application/octet-stream";
@@ -10070,7 +10184,7 @@ const threadSpan = e => {
   return p && p !== e.id ? `<span style="color:var(--green)" title="continues #${p}">&#8618; #${p}</span>` : "";
 };
 
-const flagSpans = e =>
+const flagSpans = (e, reader) =>
   numSpans(e) + threadSpan(e) +
   (e.done_bool ?'<span style="color:var(--green)">done</span>' : "") +
   (e.deleted ? '<span style="color:var(--red)">deleted</span>' : "") +
@@ -10078,8 +10192,9 @@ const flagSpans = e =>
   // without opening it. Shown as local month-day and time — the year is
   // almost always this one, and the stamp beside it already carries the year
   // when it matters. Everything unscheduled says nothing at all, which is
-  // most of the journal.
-  (e.start_date
+  // most of the journal. Not in the reader's header, whose .rdwhen reads the
+  // span (rdWhen) and follows the time sheet's draft (BUG-2).
+  (e.start_date && !reader
     ? `<span style="color:var(--amber)" title="scheduled for ${esc(localOf(e.start_date))} local` +
       `${e.end_date ? " until " + esc(localOf(e.end_date)) : ""}">` +
       `${esc(localOf(e.start_date).slice(5))}</span>`
@@ -10251,6 +10366,10 @@ function placeToast() {
     const el = $(q), r = el && over(el) && box(el);
     if (r) obs.push(r);
   }
+  // the time sheet on a phone is its steps from top to foot, and a second
+  // nudge straight after a write is the use: the toast stands over the sheet
+  const times = phone && ovOn && box($("#dlg.times"));
+  if (times) obs.push(times);
   if (ovOn)
     for (const b of $("#dlg").querySelectorAll(".row button, button.pill, .chopt, .chsheet")) {
       const r = box(b);
@@ -10348,9 +10467,12 @@ function isDirty() { return document.body.classList.contains("dirty"); }
 // A write landed on e: the open entry takes it when it is e and holds no
 // unsaved text (afterWrite would take that text away without being asked),
 // else the list repaints. calWrote, planWrote and tplWrote all end this way.
+// The reader stays at its place: the write is to the entry being read.
 function landWrite(e) {
+  const top = $("#readbody").scrollTop;
   if (st.sel && st.sel.id === e.id && !isDirty()) afterWrite(e);
   else refresh();
+  $("#readbody").scrollTop = top;
 }
 // a short buzz under the finger, where the device has one
 function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
@@ -13781,6 +13903,7 @@ function applyQS(qs) {
 let lastUrl = null;            // the url as last written or applied, relative to the base
 // a history.back() of ours that has not landed: writes wait for its popstate
 let backPending = false;
+let backTmr;                   // backStep's 2 s bound on its press
 // armed for the one write that follows a choice (a row clicked, a link
 // followed): it pushes even where walking to the same kind would replace
 let pushNext = false;
@@ -13824,6 +13947,8 @@ const ROUTES = {
   trend:     { open: a => openTrend(a[0]) },
   help:      { open: () => openHelp() },
   course:    { open: a => openCourse(a[0]) },
+  // an id the page does not hold: the url back to the list, not left dead
+  times:     { open: a => { const e = st.byId.get(Number(a[0])); if (e) openTimes(e); else saveState(); } },
 };
 const BASE = window.LCARS_BASE || "./";
 
@@ -13922,6 +14047,36 @@ function pushes(was, u) {
   return !(urlKind(was) === "new" && urlKind(u) === "entry");
 }
 
+/* The column's Back (iphone-duo.md 12): shown when the console pushed
+   the step below, so Back cannot leave the console. history.state changes
+   at writeState's pushState (and its boot replace), reportView's pushState
+   and every popstate (Back, Forward, our own history.back() and go(-2)):
+   each calls this. replaceState keeps the state it is given. */
+function paintBack() {
+  $("#bBackCol").hidden = !(history.state && history.state.lcars);
+}
+// the column's Back and the voice's: the browser's own step, once; a second
+// tap before it lands (or while a close of ours is in flight) does nothing
+function backStep() {
+  if (!(history.state && history.state.lcars)) return false;
+  const b = $("#bBackCol");
+  if (backPending || b.classList.contains("pressing")) return true;
+  b.classList.add("pressing");
+  // a Back the browser ignores (no popstate) must not leave it pressed for good
+  // one timer: an earlier tap's must not drop this press while it is in flight
+  clearTimeout(backTmr);
+  backTmr = setTimeout(() => b.classList.remove("pressing"), 2000);
+  history.back();
+  return true;
+}
+// "back": the step when there is one, else the open entry closed as "close"
+// closes it (a deep-linked entry), else said
+function backSaid() {
+  if (backStep()) return;
+  if (st.sel || st.isNew) edBack();
+  else vRefuse("nothing to go back to");
+}
+
 function writeState() {
   lsSetStr("lcars.filters", stateQS(false));   // a query string, not JSON
   const push = pushNext, ret = backNext;
@@ -13929,11 +14084,19 @@ function writeState() {
   if (!histOk || backPending) return;
   const u = stateRel();
   if (u === lastUrl) return;
-  const was = lastUrl;
-  lastUrl = u;
+  let was = lastUrl;
   // the demo's host serves no path but the file's own: the route is the hash
-  const url = DEMO ? BASE + "index.html" + (u ? "#" + u : "") : BASE + u;
+  const at = r => DEMO ? BASE + "index.html" + (r ? "#" + r : "") : BASE + r;
+  // a view opened over the bare list while the journal still loads (Help
+  // over "scanning…") is a step over the list as it stands, its remembered
+  // filters (lcars.filters) in the url under it, so Back or a close lands on
+  // them; the boot's own first write stays a replace
+  const boot = was === null && st.route && !inDeck() && pageOf(curRel()) === "";
+  if (boot) { const q = stateQS(false); was = q ? "?" + q : ""; }
+  lastUrl = u;
+  const url = at(u);
   try {
+    if (boot) history.replaceState(history.state, "", at(was));
     const hs = history.state || {};
     if (was === null || inDeck()) history.replaceState(history.state, "", url);
     // Leaving the chats, or a thread for the list, by the steps that led in:
@@ -13963,6 +14126,7 @@ function writeState() {
     }
     else history.replaceState(history.state, "", url);
   } catch (e) { histOk = false; }   // file:// has origin "null" and refuses
+  paintBack();
 }
 let stateTmr;
 // A change of page is written on the next turn rather than after the typing
@@ -14035,6 +14199,9 @@ function applyPage(u) {
 
 window.addEventListener("popstate", () => {
   vtFlush();                     // a tap's change still in its transition lands first
+  clearTimeout(backTmr);
+  $("#bBackCol").classList.remove("pressing");   // the column's step has landed
+  paintBack();
   // the report viewer's step (reportView): Back off it closes the viewer and
   // leaves the page under it as it was; Forward onto it opens it again
   const rs = history.state && history.state.lcars === "report" ? history.state.rel : null;
@@ -15070,10 +15237,12 @@ function refresh() {
   // the Filters button's count and the drawer's Done are the showing
   // layout's: the List's here, another's from its own paint (paneCounts)
   if (st.lay === "list") paneCounts(v.length);
-  // the folded match row must not sit on a live setting silently (#bSopts.hot)
-  $("#bSopts").classList.toggle("hot",
-    segVal("#mode") !== "text" || $("#fCase").checked || $("#fWord").checked ||
-    $("#fInv").checked || $("#scope").value !== "all");
+  // the folded match row must not sit on a live setting silently: the dot
+  // on Match, and on Filters, which a phone draws it on (the options are in
+  // its drawer there)
+  const hot = segVal("#mode") !== "text" || $("#fCase").checked || $("#fWord").checked ||
+    $("#fInv").checked || $("#scope").value !== "all";
+  for (const b of [$("#bSopts"), $("#bFilters")]) b.classList.toggle("hot", hot);
   paintCount();
   // A content search cannot be complete until the bodies are all in, and a
   // silently short result list is worse than a slow one.
@@ -15098,17 +15267,19 @@ function refresh() {
 /* The list header, in one place: both sweeps report through it, the first
    because the list is genuinely incomplete, the second because the snippets and
    the content search still are. */
-// The search's placeholder: the layout's own words, or, on a short phone on
-// its side where the List's head is folded away (SHORT_MQ), the List's count
+// The search's placeholder: the layout's own words, or, on a phone, where the
+// List's head is not drawn at rest (the phone's block), the List's count, and
+// the loading's while the journal streams in. Those words are returned, "" once
+// loaded: the count row says the same ones (paintCount), typed here once.
 function qHint() {
   const q = $("#q"), L = LAYS[st.lay] || LAYS.list;
-  const ph = shortPhone() && st.lay === "list" ? `${st.view.length} of ${st.all.length}` : L.hint;
+  const load = st.loading ? `loading ${st.all.length}/${st.total || "?"}` : "";
+  const ph = phoneLay() && st.lay === "list" ? load || `${st.view.length} of ${st.all.length}` : L.hint;
   if (q.placeholder !== ph) q.placeholder = ph;
+  return load;
 }
 function paintCount() {
-  const note = st.loading ? `loading ${st.all.length}/${st.total || "?"}`
-             : st.bodies > 0 ? `${st.bodies} bodies loading` : "";
-  qHint();
+  const note = qHint() || (st.bodies > 0 ? `${st.bodies} bodies loading` : "");
   $("#count").innerHTML = `<b>${st.view.length}</b> of ${st.all.length}` +
     (st.matcher ? `<span class=fgap> </span>${st.matcher.inv ? "not matching" : "matching"} ${segVal("#mode")}` : "") +
     (st.ranked ? `<span class=fgap> </span><span style="color:var(--blue)">${st.meanHits ? "closest in meaning first" : "title matches first"}</span>` : "") +
@@ -15418,9 +15589,12 @@ function openDialog(html, opts) {
   dlg.onclick = null;
   dlg.oninput = null;
   if (!(opts && opts.cls && opts.cls.includes("codview"))) codStop();
+  tsLeave();                  // a time sheet's move not yet written is written first
   dlg.className = "dlg" + (opts && opts.wide ? " wide" : "") +
                           (opts && opts.cls ? " " + opts.cls : "");
   dlg.innerHTML = html;
+  // unrouted until its opener's routeAs: Back goes under its scrim meanwhile
+  $("#ov").removeAttribute("data-route");
   return dlg;
 }
 
@@ -15515,6 +15689,7 @@ function closeOv() {
   if (pk && pk.opts.leave && !pk.done) pk.opts.leave();
   pk = null;            // whichever picker was up, its rows are gone with it
   planLeave();          // the planner's typed name or title is kept, as the calendar's
+  tsLeave();            // and the time sheet's draft goes with its panel
   planRepaint = null;   // the planner's repaint goes with its panel, as the calendar's
   viewLeft("ov");       // and no sheet is left to follow the journal (the pane's layout goes on)
   // the page the panel was showing goes with it: the url returns to the list
@@ -15559,6 +15734,10 @@ let ovResolve = null;          // the pending question on this overlay, if any
    the sheet shows the ones the header does not. */
 const MORE_TILES = [
   ["#bNew", "new", "New entry"],
+  // the list head's Select, a tile only where that head is not drawn at rest:
+  // a phone (phoneLay), whose list gets the row. Among the first, so it is on
+  // the sheet's first screen at any phone's height (last, 382x580 hid it)
+  ["#bPick", "duplicate", "Select", () => pickMode(true)],
   ["#bDayPage", "today", "Today"],
   ["#bVoice", "voice", "Voice"],
   ["#bChat", "chats", "Chats"],
@@ -15584,9 +15763,6 @@ const MORE_TILES = [
   // no header button: the tile opens the list itself (connected apps, slice 4)
   ["#bApps", "share", "Connected apps", () => openApps()],
   ["#bCls", "lock", () => clsOn() ? "Lock classified" : "Unlock classified"],
-  // the list head's Select, a tile only where that head is folded away: a
-  // short phone on its side (SHORT_MQ), whose list gets the row back
-  ["#bPick", "duplicate", "Select", () => pickMode(true)],
 ];
 // a tile: its icon from the set (a name, or a function of the state) and its label
 const moreTile = ([sel, icon, label], i, cls) =>
@@ -15598,7 +15774,7 @@ const DESK_HEAD = ["#bNew", "#bVoice", "#bChat", "#bGraph", "#bStars", "#bDeck",
 // the tiles the ⋯ sheet shows at this width: what the header does not hold
 function moreShown() {
   const on = new Set(deskLay() ? DESK_HEAD : quick);
-  return MORE_TILES.map((t, i) => [t, i]).filter(([t]) => !on.has(t[0]) && (t[0] !== "#bPick" || shortPhone()));
+  return MORE_TILES.map((t, i) => [t, i]).filter(([t]) => !on.has(t[0]) && (t[0] !== "#bPick" || phoneLay()));
 }
 function moreFill(dlg) {
   const g = dlg.querySelector(".moregrid");
@@ -16914,8 +17090,11 @@ function followList() {
     railMarking = false;
     markRail();
     paintStick();
-    // mid-drag every frame is a jump of its own; filling around one is wasted
-    if (!rail.drag && fillList()) queueFill();
+    // mid-drag every frame is a jump of its own; filling around one is wasted.
+    // Nor with a fill already queued: it has this frame's slice or the next's,
+    // and a second one here made a repaint's frame two slices (a key in the
+    // search on a list tall enough to want both, over the frame's budget)
+    if (!rail.drag && !fillQueued && fillList()) queueFill();
   });
 }
 
@@ -17333,6 +17512,15 @@ function pickPlace() {
   else acts.insertBefore(run, $("#pkdel"));
 }
 onLadder(pickPlace);
+/* The match options likewise: on a phone the Filters drawer's first rows,
+   above Activity (Match is off the search's row there, the CSS's rule); from
+   the tablet up under the search box, behind Match. One node, moved. */
+function soptsPlace() {
+  const row = $("#soptsrow"), home = phoneLay() ? $("#side") : $("#searchbar");
+  if (row.parentNode !== home) home.insertBefore(row, $(phoneLay() ? "#heatgrp" : "#qerr"));
+}
+soptsPlace();
+onLadder(soptsPlace);
 
 // Every row the list shows is picked: All then reads None (it was Clear).
 const pickedAll = () => st.view.length > 0 && st.pick.size >= st.view.length && st.view.every(e => st.pick.has(e.id));
@@ -18035,13 +18223,15 @@ function detWhen(d) {
   const y = d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear();
   return `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}${y} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
-// The scheduled span in words: "unscheduled", "Thu 15 Oct 09:00", or with
-// an end on the same day "Thu 15 Oct 09:00 → 10:30".
-function detSpan() {
-  const s = parseUtc($("#e_start_date").value), e = parseUtc($("#e_end_date").value);
+// The scheduled span in words, "09:10–10:00", a start alone "from 09:10",
+// none "": a day (dayShort) before a time only where it is not its
+// reference's day, the start's the written time's (ref), the end's the start's.
+// The reader's header (rdWhen) and Details' summary read the same words.
+function spanWords(s, e, ref) {
+  const at = (d, r) => (r && isoDay(d) === isoDay(r) ? "" : dayShort(d) + " ") +
+    `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   if (!s) return "";
-  if (!e) return detWhen(s);
-  return detWhen(s) + " → " + (isoDay(e) === isoDay(s) ? `${pad2(e.getHours())}:${pad2(e.getMinutes())}` : detWhen(e));
+  return e ? at(s, ref) + "–" + at(e, s) : "from " + at(s, ref);
 }
 // The kind carries readings (the explorer draws it), or this row has one.
 // measureSeries walks every row; the answer only moves with the kind or
@@ -18059,7 +18249,7 @@ function paintDet() {
   const w = parseUtc($("#e_created_at_utc").value);
   const s = parseUtc($("#e_start_date").value), e = parseUtc($("#e_end_date").value);
   const done = $("#e_done_bool").value === "1";
-  const span = detSpan();
+  const span = spanWords(s, e, w);
   $("#dc_dt").textContent = w ? detWhen(w) : "not set";
   $("#dc_dt").title = "created_at_utc " + ($("#e_created_at_utc").value || "—") + " UTC · tap for the picker";
   $("#dc_sd").textContent = s ? detWhen(s) : "Add a time";
@@ -18276,15 +18466,57 @@ function fmtUtc(d) {
    one set (mountPicker), keyed by a two-letter prefix that names each
    picker's elements (dt_slider, sd_slider, ed_slider, …).
 
+   A row names its column (col) and its home (ADR 0007): PICK_HOMES holds
+   where the value lives - get, set, id (whose row the fine slider's anchor
+   belongs to) and moved (what a move does once the value is set) - so every
+   function below reads and writes through the home, never a field by name.
+   The form's are the #e_<col> fields the editor saves; the sheet's, the time
+   sheet's draft (ts.draft), which the sheet writes itself.
+
    start_date and end_date differ in one way: blank is a real value there, and
    the common one — nothing in this app ever fills them in for you. So an
    empty one reads "unscheduled", not "unparseable", has a clear chip, and a
-   picker gesture on it starts from somewhere sensible (pickerBase).        */
+   picker gesture on it starts from the row named by from (pickerBase). And
+   neither passes the other: stop names the other end, end says this one is
+   the end (applyPicker's hold; the start's clear takes both).              */
 const PICKERS = {
-  dt: { field: "#e_created_at_utc" },
-  sd: { field: "#e_start_date", blank: "unscheduled" },
-  ed: { field: "#e_end_date", blank: "no end — an instant, not a block" },
+  dt: { col: "created_at_utc", home: "form" },
+  sd: { col: "start_date", home: "form", blank: "unscheduled", from: "dt", stop: "ed" },
+  ed: { col: "end_date", home: "form", blank: "no end — an instant, not a block", from: "sd", stop: "sd", end: true },
+  rw: { col: "created_at_utc", home: "sheet" },
+  rs: { col: "start_date", home: "sheet", blank: "unscheduled", from: "rw", stop: "re" },
+  re: { col: "end_date", home: "sheet", blank: "no end", from: "rs", stop: "rs", end: true },
 };
+const PICK_HOMES = {
+  /* The form's moved: deliberately not markDirty() - that re-encodes the
+     whole content field to recount bytes, which would stutter on every tick
+     of a slider drag. All three re-synced: end_date's hint is measured from
+     start_date. zone: the hint's words for the viewer's zone. */
+  form: {
+    get: p => $("#e_" + p.col).value,
+    set: (p, v) => { $("#e_" + p.col).value = v; },
+    id: () => st.isNew ? "new" : st.sel && st.sel.id,
+    moved() {
+      document.body.classList.add("dirty");
+      armAutosave();
+      syncPickers();
+      paintDet();
+    },
+    zone: z => `picker = ${z}; field above is UTC`,
+  },
+  // the time sheet's: no field above it, so no UTC talk (ui-rules "Words");
+  // began, where its readout measures a move from: the burst's start (AC-3)
+  sheet: {
+    get: p => ts.draft[p.col],
+    began: p => parseUtc(ts.began[p.col]),
+    set: (p, v) => { ts.draft[p.col] = v; },
+    id: () => ts.id,
+    moved: () => tsMoved(),
+    zone: z => z,
+  },
+};
+const pickHome = k => PICK_HOMES[PICKERS[k].home];
+const pickVal = k => pickHome(k).get(PICKERS[k]);
 /* The slider used to span the whole day, which is the wrong job for it: a
    stamp is nearly always a few minutes off, and on a phone a day's slider
    put five minutes in a couple of pixels. So the jobs are split, without
@@ -18305,21 +18537,22 @@ const PICKERS = {
 const FINE_X = 100, FINE_MIN = 60;
 const fineOff = x => Math.sign(x) * Math.round(FINE_MIN * (x / FINE_X) ** 2);
 const pickFine = {};
+const pickAnchor = (k, t) => (pickFine[k] = { anchor: t, at: t, x: 0, id: pickHome(k).id() });
 const dtOpts = n => Array.from({ length: n }, (_, i) =>
   `<option value="${i}">${pad2(i)}</option>`).join("");
 
-// Offsets both ways: a stamp is as often too early as too late.
-const PICK_STEPS = [[15, "15m"], [60, "1h"], [180, "3h"], [1440, "24h"]];
+// Offsets both ways: a stamp is as often too early as too late. A whole
+// day's step is a calendar day (shiftDays), the rest elapsed time.
+const PICK_STEPS = [[5, "5m"], [15, "15m"], [60, "1h"], [180, "3h"], [1440, "1d"]];
 
 function pickerHTML(k) {
   const steps = PICK_STEPS.map(([m, l]) =>
     `<button type="button" class="mini" data-off="-${m}">−${l}</button>` +
     `<button type="button" class="mini" data-off="${m}">+${l}</button>`).join("");
   return `<div class="dtrow">
-      <input type="date" id="${k}_date">
-      <button type="button" class="mini" id="${k}_dm">−1d</button>
-      <button type="button" class="mini" id="${k}_dp">+1d</button>
-    </div>
+      <input type="date" id="${k}_date" aria-label="date"><button type="button" class="mini" data-off="now">now</button>` +
+    (PICKERS[k].blank ? `<button type="button" class="mini" id="${k}_clr" data-off="clear">clear</button>` : "") +
+    `</div>
     <div class="dtread"><b class="dthm"
       ><span class="dtsel"><i id="${k}_hhv">--</i><select id="${k}_hh"
         aria-label="hour">${dtOpts(24)}</select></span>:<span class="dtsel"
@@ -18328,29 +18561,30 @@ function pickerHTML(k) {
       ><span id="${k}_when"></span><span class="dtoff" id="${k}_fineread"></span></div>
     <input type="range" class="fine" id="${k}_fine" min="-${FINE_X}" max="${FINE_X}" step="1"
            value="0" aria-label="minutes either side of the original time">
-    <div class="dtrow" id="${k}_chips">
-      <button type="button" class="mini" data-off="now">now</button>${steps}` +
-    (PICKERS[k].blank ? `<button type="button" class="mini" data-off="clear">clear</button>` : "") +
-    `</div>
+    <div class="dtsteps">${steps}</div>
     <span class="hint" id="${k}_hint"></span>`;
 }
 
 /* Where a gesture on the picker starts from. The field itself when it parses;
-   for a blank end_date the start, so the usual gesture — drag a block onto an
-   hour, then say how long it runs — is one +1h from the start; else now. */
-const pickerBase = k => parseUtc($(PICKERS[k].field).value) ||
-  (k === "ed" && parseUtc($("#e_start_date").value)) || new Date();
+   a blank one its from's base: a blank end_date the start, so the usual
+   gesture — drag a block onto an hour, then say how long it runs — is one +1h
+   from the start; a blank start the written time (decision 5); else now. */
+const pickerBase = k => parseUtc(pickVal(k)) || (PICKERS[k].from ? pickerBase(PICKERS[k].from) : new Date());
 
-// Everything a picker does funnels through here: write UTC, then re-render.
-// Deliberately not markDirty() — that re-encodes the whole content field to
-// recount bytes, which would stutter on every tick of a slider drag. All
-// three are re-synced because end_date's hint is measured from start_date.
-function applyPicker(k, d) {
-  $(PICKERS[k].field).value = d ? fmtUtc(d) : "";
-  document.body.classList.add("dirty");
-  armAutosave();
-  syncPickers();
-  paintDet();
+/* Everything a picker does funnels through here: write UTC into the home,
+   then what the home does after a move (PICK_HOMES). A move that would carry
+   a start past its end, or an end before its start, stops at the other one
+   (a zero length is allowed) and is marked held: src, the chip that moved it
+   (its data-off, or "fine" for the slider), for syncPicker to paint. */
+const pickHold = {};
+function applyPicker(k, d, src) {
+  const p = PICKERS[k], home = PICK_HOMES[p.home], o = p.stop && parseUtc(pickVal(p.stop));
+  const held = !!(d && o && (p.end ? d < o : d > o));
+  if (held) d = o;
+  pickHold[k] = held && { at: d.getTime(), id: home.id(), src };
+  home.set(p, d ? fmtUtc(d) : "");
+  if (!d && p.stop && !p.end) home.set(PICKERS[p.stop], "");    // the start's clear: both
+  home.moved(k);
 }
 
 // Building an Intl.DateTimeFormat costs milliseconds, and the picker is synced
@@ -18360,8 +18594,14 @@ const localZone = () => zoneName ||
   (zoneName = Intl.DateTimeFormat().resolvedOptions().timeZone || "local");
 
 function syncPicker(k) {
-  const p = PICKERS[k], raw = $(p.field).value.trim(), d = parseUtc(raw);
-  const el = s => $(`#${k}_${s}`);
+  const p = PICKERS[k], raw = pickVal(k).trim(), d = parseUtc(raw);
+  const el = s => $(`#${k}_${s}`), h = d && pickHold[k];
+  // held only while the field still holds what the hold put there
+  const held = !!h && h.at === d.getTime() && h.id === pickHome(k).id();
+  if (p.blank) el("clr").textContent = !p.end && pickVal(p.stop).trim() ? "clear both" : "clear";
+  for (const b of $(`.dtpick[data-pick="${k}"]`).querySelectorAll("button")) {
+    b.classList.toggle("held", held && b.dataset.off === h.src);
+  }
   if (!d) {
     const blank = !raw && p.blank;
     pickFine[k] = null;
@@ -18376,61 +18616,58 @@ function syncPicker(k) {
   el("date").value = isoDay(d);
   el("hh").value = d.getHours();
   el("mm").value = d.getMinutes();
-  const id = st.isNew ? "new" : st.sel && st.sel.id;
   let f = pickFine[k];
-  if (!f || f.at !== d.getTime() || f.id !== id) {
-    f = pickFine[k] = { anchor: d.getTime(), at: d.getTime(), x: 0, id };
-  }
+  // a slider held at the other end stays under the finger, on its anchor
+  const moved = f && f.at !== d.getTime() && !(held && h.src === "fine");
+  if (!f || moved || f.id !== pickHome(k).id()) f = pickAnchor(k, d.getTime());
   el("fine").value = f.x;
-  const fo = Math.round((f.at - f.anchor) / 60000), fa = new Date(f.anchor);
-  el("fineread").textContent = fo
-    ? `${fo > 0 ? "+" : "−"}${fmtDur(Math.abs(fo))} from ${pad2(fa.getHours())}:${pad2(fa.getMinutes())}`
+  // the distance from the home's start when it keeps one (the sheet's
+  // burst: a step re-anchors the slider), else from the slider's anchor
+  const fa = pickHome(k).began?.(p) || new Date(f.anchor), fo = Math.round((d - fa) / 60000);
+  el("fineread").textContent = held ? `held at the ${p.end ? "start" : "end"}, ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+    : fo ? `${fo > 0 ? "+" : "−"}${fmtDur(Math.abs(fo))} from ${pad2(fa.getHours())}:${pad2(fa.getMinutes())}`
     : "";
   el("hhv").textContent = pad2(d.getHours());
   el("mmv").textContent = pad2(d.getMinutes());
   el("when").textContent = dayWords(d);
   // offset is read off the selected date, so it stays right across a DST edge
   const off = -d.getTimezoneOffset() / 60;
-  let hint = `picker = ${localZone()} (UTC${off < 0 ? "−" : "+"}${Math.abs(off)}); field above is UTC`;
+  let hint = pickHome(k).zone(`${localZone()} (UTC${off < 0 ? "−" : "+"}${Math.abs(off)})`);
   // The duration is the thing worth showing on the end, and a backwards range
   // is worth naming: the server stores it without complaint (it is not its
   // business to refuse), so this is the only place it gets caught.
-  const s = k === "ed" && parseUtc($("#e_start_date").value);
+  const s = p.end && parseUtc(pickVal(p.stop));
   if (s) {
     const mins = Math.round((d - s) / 60000);
     hint = mins < 0 ? "⚠ ends before it starts" : `${fmtDur(mins)}; ${hint}`;
   }
   el("hint").textContent = hint;
 }
-function syncPickers() { for (const k in PICKERS) syncPicker(k); }
+function syncPickers(home = "form") {
+  for (const k in PICKERS) if (PICKERS[k].home === home) syncPicker(k);
+}
 
+// A wall-clock move from the base: each part given (y, mo, da, h, m)
+// replaces the base's, n days added, the seconds kept.
+function pickWall(k, { y, mo, da, n = 0, h, m }, src) {
+  const b = pickerBase(k);
+  applyPicker(k, new Date(y ?? b.getFullYear(), mo ?? b.getMonth(), (da ?? b.getDate()) + n,
+                          h ?? b.getHours(), m ?? b.getMinutes(), b.getSeconds()), src);
+}
 // Calendar-day arithmetic, so "−1d" keeps the same wall-clock time over DST.
-function shiftDays(k, n) {
-  const b = pickerBase(k);
-  applyPicker(k, new Date(b.getFullYear(), b.getMonth(), b.getDate() + n,
-                          b.getHours(), b.getMinutes(), b.getSeconds()));
-}
+const shiftDays = (k, n, src) => pickWall(k, { n }, src);
 // The readout's wheels: an hour or a minute of the same day, the rest kept.
-function pickClock(k, h, m) {
-  const b = pickerBase(k);
-  applyPicker(k, new Date(b.getFullYear(), b.getMonth(), b.getDate(),
-                          h == null ? b.getHours() : h, m == null ? b.getMinutes() : m,
-                          b.getSeconds()));
-}
+const pickClock = (k, h, m) => pickWall(k, { h, m });
 // The fine slider at position x: its anchor plus x's minutes. A blank field
 // anchors where any other gesture on it would start (pickerBase).
 function fineTo(k, x) {
-  let f = pickFine[k];
-  if (!f) {
-    const t = pickerBase(k).getTime();
-    f = pickFine[k] = { anchor: t, at: t, x: 0, id: st.isNew ? "new" : st.sel && st.sel.id };
-  }
+  const f = pickFine[k] || pickAnchor(k, pickerBase(k).getTime());
   f.x = x;
   f.at = f.anchor + fineOff(x) * 60000;
-  applyPicker(k, new Date(f.at));
+  applyPicker(k, new Date(f.at), "fine");
 }
-// The ±15m/±1h/… chips: plain elapsed time, unlike shiftDays above.
-const shiftMinutes = (k, n) => applyPicker(k, new Date(pickerBase(k).getTime() + n * 60000));
+// The ±5m/±15m/±1h/… chips: plain elapsed time, unlike shiftDays above.
+const shiftMinutes = (k, n, src) => applyPicker(k, new Date(pickerBase(k).getTime() + n * 60000), src);
 
 function mountPicker(k) {
   $(`.dtpick[data-pick="${k}"]`).innerHTML = pickerHTML(k);
@@ -18438,25 +18675,22 @@ function mountPicker(k) {
   $(`#${k}_mm`).addEventListener("change", () => pickClock(k, null, Number($(`#${k}_mm`).value)));
   $(`#${k}_fine`).addEventListener("input", () => fineTo(k, Number($(`#${k}_fine`).value)));
   $(`#${k}_date`).addEventListener("change", () => {
-    const v = $(`#${k}_date`).value;
-    if (!v) return;
-    const [y, mo, da] = v.split("-").map(Number);
-    const b = pickerBase(k);
-    applyPicker(k, new Date(y, mo - 1, da, b.getHours(), b.getMinutes(), b.getSeconds()));
+    // an emptied field ("" splits to one part, no day) moves nothing
+    const [y, mo, da] = $(`#${k}_date`).value.split("-").map(Number);
+    if (da) pickWall(k, { y, mo: mo - 1, da });
   });
-  $(`#${k}_dm`).onclick = () => { sfx("tap"); shiftDays(k, -1); };
-  $(`#${k}_dp`).onclick = () => { sfx("tap"); shiftDays(k, 1); };
-  $(`#${k}_chips`).addEventListener("click", ev => {
-    const b = ev.target.closest("button");
+  $(`.dtpick[data-pick="${k}"]`).addEventListener("click", ev => {
+    const b = ev.target.closest("button[data-off]");
     if (!b) return;
     sfx("tap");
     const off = b.dataset.off;
-    if (off === "now") applyPicker(k, new Date());
+    if (off === "now") applyPicker(k, new Date(), off);
     else if (off === "clear") applyPicker(k, null);
-    else shiftMinutes(k, Number(off));
+    else if (off % 1440) shiftMinutes(k, Number(off), off);
+    else shiftDays(k, off / 1440, off);
   });
 }
-for (const k in PICKERS) mountPicker(k);
+for (const k in PICKERS) if (PICKERS[k].home === "form") mountPicker(k);
 
 // Minutes as "1h 30m" — short enough to sit in a hint, and used by the day
 // view's blocks too.
@@ -18782,16 +19016,23 @@ function paintReadMeta(e) {
   $("#rd_meta").dataset.id = e.id;
   $("#rd_meta").innerHTML =
     kindBadge(e.kind) +
-    `<button type="button" class="rdwhen" data-watch title="written ${esc(localOf(e.created_at_utc))} · stopwatch">` +
-      `${esc(relStamp(e.created_at_utc))}</button>` +
+    `<button type="button" class="rdwhen" data-times title="written ${esc(localOf(e.created_at_utc))}: change the times">` +
+      `${rdWhen(tsRow(e))}</button>` +
     watchChip(e) +
     cdavChip(e) +
     (e.kind === kindOf("trip") ? `<button type="button" class="rdmap" data-course title="this course on the map">&#10148; Map</button>` +
       `<button type="button" class="rdmap" data-tripdays title="what was written on the trip's days, where">&#9998; Days</button>` : "") +
     crewByChip(e) +
-    flagSpans(e) +
+    flagSpans(e, true) +
     reportHeadLink(e);
   watchTick();
+}
+
+// The reader's time: when it was written, then its span (spanWords), two
+// facts apart by a .fgap (ui-rules "Facts apart").
+function rdWhen(r) {
+  const span = spanWords(parseUtc(r.start_date), parseUtc(r.end_date), parseUtc(r.created_at_utc));
+  return esc(relStamp(r.created_at_utc)) + (span ? `<span class="fgap"></span>${esc(span)}` : "");
 }
 
 /* ---------- the stopwatch ----------
@@ -18959,6 +19200,7 @@ $("#rd_meta").addEventListener("click", ev => {
   if (!e) return;
   if (ev.target.closest("[data-wstop]")) { watchStop(e); return; }
   if (ev.target.closest("[data-watch]")) openWatch(e);
+  if (ev.target.closest("[data-times]")) openTimes(e);
   if (ev.target.closest("[data-cdav]")) openCdav(e);
   if (ev.target.closest("[data-course]")) openCourse(e.id);
   if (ev.target.closest("[data-tripdays]")) openTripMap(e.id);
@@ -18966,6 +19208,204 @@ $("#rd_meta").addEventListener("click", ev => {
   const ro = ev.target.closest("a.rdopen");
   if (ro) reportPress(ro);
 });
+
+/* ---------- the time sheet ----------
+   The reader's time opens this: the entry's Start, End and Written, each the
+   editor's own picker in the sheet's home (ADR 0007), whose value is ts.draft
+   - never the row in memory, never the form - so a move here arms nothing of
+   the editor's. It opens from the row as it is, no fetch, on Start (on
+   Written when there is no start). A move paints the sheet and the reader's
+   .rdwhen once a frame (tsMoved): a drag's input events come faster than
+   frames, and nothing else (the list, the form's pickers) is drawn.
+   A burst of moves is one patch() TS_WAIT after the last (tsFlush), none
+   while a slider is held, at once when the sheet goes; the list and the
+   row move only when its answer lands. */
+let ts = null;        // { id, draft: { col: UTC text }, began, stamp, raf, tmr, state, held, wire }
+let tsLeft = null;    // the sheet last left: it comes back while its write is on the wire
+const TS_TABS = [["rs", "Start"], ["re", "End"], ["rw", "Written"]];
+const TS_COLS = TS_TABS.map(([k]) => PICKERS[k].col);
+const TS_WAIT = 600;
+// a finger or a mouse let go anywhere: no slider is held
+for (const ty of ["pointerup", "pointercancel"]) document.addEventListener(ty, () => { if (ts) ts.held = false; }, true);
+const TS_SAID = { saving: "saving…", saved: "saved", queued: "waiting to send", moved: "changed elsewhere" };
+// the times the header shows for e: the sheet's draft while it is up on e
+const tsRow = e => ts && ts.id === e.id && $("#dlg").classList.contains("times") ? ts.draft : e;
+// a Secret entry is its number: no title in a toast or the sheet
+const tsName = e => clsSecret(e) ? "#" + e.id : calName(e);
+
+function openTimes(e) {
+  if (!e) return;
+  frame("Times",
+    `<div class="seg" id="ts_tabs" role="group" aria-label="which time">` +
+      TS_TABS.map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="false">${l}</button>`).join("") +
+    `</div><div class="hint facts" id="ts_sum"></div><div class="hint" id="ts_st" aria-live="polite"></div>` +
+    TS_TABS.map(([k]) => `<div class="dtpick" data-pick="${k}" hidden></div>`).join(""),
+    { cls: "times", close: "ts_close", footer: `<button class="pill" id="ts_watch">Stopwatch</button>` });
+  // after frame(): its openDialog leaves the last. The same entry's, its
+  // write still out, carries on: drawn from the row it would be its own 412
+  const was = tsLeft && tsLeft.id === e.id && tsLeft.wire ? tsLeft : null;
+  ts = was ? Object.assign(was, { raf: 0, held: false }) : { id: e.id, draft: {}, began: {}, raf: 0, tmr: 0, state: "" };
+  for (const [k] of TS_TABS) {
+    mountPicker(k);
+    $(`#${k}_fine`).onpointerdown = () => { ts.held = true; };
+  }
+  $("#ts_st").onclick = ev => ev.target.closest("button") && tsFlush();
+  $("#ts_tabs").onclick = ev => { const b = ev.target.closest("button[data-v]"); if (b) tsTab(b.dataset.v); };
+  $("#ts_watch").onclick = () => { closeOv(); openWatch(st.byId.get(e.id)); };
+  tsTab(e.start_date ? "rs" : "rw");
+  // the sheet follows the journal (another device, its own write landing,
+  // the outbox's send), never over a move not yet written
+  viewShows("ov", "#ts_sum", () => tsTake(st.byId.get(ts.id)), () => TS_COLS.some(c => ts.draft[c] !== ts.began[c]));
+  if (!was) tsTake(e);
+  else { viewDrew("ov"); tsPaint(); }
+  routeAs("times", e.id);
+  openOv($("#ts_tabs .on"));     // the lit tab first: no keyboard rises on a phone
+}
+
+// B, the palette's row and the order: the reader's entry's sheet; in the
+// editor its own Details on Start, so a time has one control in a view
+function timesDoor() {
+  if (st.isNew || (st.sel && !st.read)) {
+    $("#eddet").open = true;
+    detPane("sd");
+    return;
+  }
+  openTimes(vSaved());
+}
+
+function tsTab(k) {
+  setSeg("#ts_tabs", k);
+  for (const p of $("#dlg").querySelectorAll(".dtpick")) p.hidden = p.dataset.pick !== k;
+}
+
+// however many moves land in a frame, one paint; the burst's wait starts again
+function tsMoved() {
+  if (ts.state !== "saving") ts.state = "";
+  clearTimeout(ts.tmr);
+  ts.tmr = setTimeout(() => tsFlush(), TS_WAIT);
+  if (!ts.raf) ts.raf = railRaf(tsPaint);
+}
+
+// the sheet drawn from the row as it is
+function tsTake(e) {
+  if (!ts || !e || ts.id !== e.id) return;
+  for (const c of TS_COLS) ts.draft[c] = ts.began[c] = e[c] || "";
+  ts.stamp = e.last_modified_at_utc;
+  if (ts.state === "queued" && !ob.ops.has(e.id)) ts.state = "saved";
+  viewDrew("ov");
+  tsPaint();
+}
+// the span and its length: the sheet's line and the toast's
+function tsSpan(d) {
+  const s = parseUtc(d.start_date), en = parseUtc(d.end_date);
+  return [spanWords(s, en, parseUtc(d.created_at_utc)), s && en ? fmtDur(Math.round((en - s) / 60000)) : ""];
+}
+
+// The three pickers (End's length and Start's "clear both" follow the
+// other), the span and its length, the write's state, and .rdwhen when it differs.
+function tsPaint() {
+  if (!ts || !$("#dlg").classList.contains("times")) return;
+  ts.raf = 0;
+  syncPickers("sheet");
+  const d = ts.draft, fail = ts.state === "fail";
+  $("#ts_sum").innerHTML = factsHtml(tsSpan(d));
+  $("#ts_st").classList.toggle("err", fail);
+  $("#ts_st").innerHTML = fail ? `not saved <button type="button" class="mini">Retry</button>` : TS_SAID[ts.tmr ? "saving" : ts.state] || "";
+  const w = $("#rd_meta").dataset.id === String(ts.id) && $("#rd_meta").querySelector("[data-times]");
+  if (w && w.innerHTML !== rdWhen(d)) w.innerHTML = rdWhen(d);
+}
+
+// the sheet's leaving (closeOv, another dialog): a burst still waiting is
+// written now, a slider held or not, the draft goes, and the header, drawn
+// from the draft while it was up, is the row's again
+function tsLeave() {
+  const t = ts, e = t && st.byId.get(t.id);
+  ts = null;
+  tsLeft = t || tsLeft;
+  tsFlush(t);
+  if (e && $("#rd_meta").dataset.id === String(e.id)) paintReadMeta(e);
+}
+
+// The columns moved since the burst began, in one write. A slider held
+// (ts.held, from its pointerdown to the release: :active, design.md 8's
+// cheaper cut, is let go by Chromium's touch drag held still - perf.py's
+// times-drag), and it looks again a wait later: nothing is sent under a
+// finger. A write on the wire: with the sheet up the wait starts again (a
+// write landing mid-burst cuts nothing), a sheet gone looks once it lands
+// (`t`, the sheet's own state).
+function tsFlush(t = ts, now = false) {
+  if (!t) return;
+  clearTimeout(t.tmr);
+  t.tmr = 0;
+  if (t.wire) return void (t === ts ? tsMoved() : t.wire.then(() => tsFlush(t)));
+  if (t === ts && t.held) return tsMoved();
+  const body = {}, was = {};
+  for (const c of TS_COLS) if (t.draft[c] !== t.began[c]) { body[c] = t.draft[c]; was[c] = t.began[c]; }
+  if (!Object.keys(body).length) return;
+  // a throw past tsWrite's try is said, and never stops the chain above
+  t.wire = tsWrite({ t, id: t.id, body, was, stamp: t.stamp, now }).finally(() => { t.wire = null; })
+    .catch(err => { t.state = "fail"; tsPaint(); toast(`#${t.id}: the times were not saved: ${err.message}`, true); });
+}
+
+// The page going away inside a burst's wait (a reload, the tab closed, a
+// phone switching app, whose timers then stop): the burst is written now,
+// its PATCH sent before the event returns, on the row in memory (a read
+// first would never finish), kept alive past the page (tsWrite's `now`).
+// One on the wire is left to finish first.
+function tsHide() {
+  if (!document.hidden || !ts || !ts.tmr || ts.wire) return;
+  ts.held = false;
+  tsFlush(ts, true);
+}
+document.addEventListener("visibilitychange", tsHide);
+
+/* planWrite's shape on patch(): `w` is { t, id, body, was, stamp, now, how }, the
+   sheet's state, the columns, what they were and the stamp the sheet drew
+   them from; `now`, no read first (tsHide), a 412 then read again. A row
+   moved since on any of them is a 412 of the sheet's own: the fresh read's
+   guard alone would write over it. A dirty form is saved first: it holds
+   the old times, and its next save would hand them back. The landing's
+   repaint (landWrite) is what draws the sheet again (its viewShows). */
+async function tsWrite(w) {
+  const e = st.byId.get(w.id), n = e && tsName(e);
+  const mark = s => { if (ts && ts.id === w.id) { ts.state = s; tsPaint(); } };
+  if (!e) return;
+  mark("saving");
+  let r;
+  try {
+    if (st.sel === e && isDirty()) await save();
+    if (st.sel === e && isDirty()) throw new Error("the entry's text is not saved");
+    r = await patch(w.id, fresh => {
+      if (fresh.last_modified_at_utc !== w.stamp && colsMoved(fresh, w.was))
+        throw Object.assign(new Error("changed elsewhere"), { http: 412, fresh });
+      return w.body;
+    }, w.now ? 1 : 0, w.now ? { seen: e, keepalive: true } : {});
+  } catch (err) {
+    if (err.http === 412) {
+      await refetchInto(e).catch(() => landBody(e, err.fresh));   // the server's 412: err.fresh is the read before the other write
+      tsTake(e);
+      mark("moved");
+      landWrite(e);
+      return toast(`${n} was changed elsewhere: drawn again as it is`, true);
+    }
+    if (err.wrote) {
+      if (w.t) Object.assign(w.t.began, w.body);   // landed: never written again
+      mark("saved");
+      return wroteUnread(`${n} times saved`, e, true, () => tsTake(e));
+    }
+    mark("fail");
+    return toast(`${n}: the times were not saved: ${err.message}`, true, { label: "Retry", fn: () => w.t ? tsFlush(w.t) : tsWrite(w) });
+  }
+  if (w.t) Object.assign(w.t.began, w.body);   // landed: first, before anything that can throw
+  sfx("save");
+  mark(r.queued ? "queued" : "saved");
+  landWrite(e);
+  if (w.how) return toast(`${n} put back`);
+  const said = "created_at_utc" in w.body ? "written " + relStamp(e.created_at_utc)
+    : w.body.start_date === "" ? "start and end cleared" : tsSpan(e).filter(Boolean).join(", ");
+  toast(`${n} ${said}`, false, { label: "Undo", fn: () => undoCols(w.id, w.body, tsName,
+    now => tsWrite({ id: w.id, body: w.was, was: w.body, stamp: now.last_modified_at_utc, how: "undo" })) });
+}
 
 /* ---------- a task's CalDAV side ----------
    A task is published to Apple Reminders (lcars_caldav.h) as a VTODO built
@@ -21637,18 +22077,22 @@ async function refetchInto(row) {
    A read-back that fails after the PATCH landed is thrown with `err.wrote`
    (and `err.fresh`, the read it was built on; `err.landed`, the stamp the
    PATCH answered, when it did): the write is on the server, so a caller
-   says it landed (wroteUnread) and never writes it again. */
-async function patch(id, fields, again = 0) {
+   says it landed (wroteUnread) and never writes it again.
+   `how.seen` is a row to build the first round on in place of the read (its
+   stamp the guard; a 412 is then a round of `again`), and `how.keepalive`
+   the PATCH's: a page going away sends it within the event (tsHide). */
+async function patch(id, fields, again = 0, how = {}) {
   id = Number(id);
   const path = "/entries/" + id;
   for (let n = 0; ; n++) {
-    const fresh = await api(path);
+    const fresh = n === 0 && how.seen ? how.seen : await api(path);
     const body = fields(fresh);
     if (body == null) return { wrote: false, queued: false, fresh, row: null };
     const op = ob.ops.get(id), ver = op ? op.ver : -1;
     let landed = null;
     try {
-      landed = await api(path, { method: "PATCH", body: Object.assign({ if_modified: fresh.last_modified_at_utc }, body) });
+      landed = await api(path, { method: "PATCH", keepalive: how.keepalive,
+                                 body: Object.assign({ if_modified: fresh.last_modified_at_utc }, body) });
     } catch (err) {
       if (err && err.http === 412) {
         if (n < again) continue;
@@ -21682,6 +22126,16 @@ function wroteUnread(said, row, retry, then) {
     if (then) then();
     toast(said);
   }, () => wroteUnread(said, row, retry, then)) } : undefined);
+}
+// The row differs from `cols` in one of its columns (a missing one reads "")
+const colsMoved = (row, cols) => Object.keys(cols).some(k => String(row[k] ?? "") !== String(cols[k]));
+// An Undo: put(row) writes the columns back, unless something wrote them
+// since they became `now` (left as they are, and said by name(row))
+function undoCols(id, now, name, put) {
+  const e = st.byId.get(id);
+  if (!e) return;
+  if (colsMoved(e, now)) return toast(`${name(e)} changed since: left as it is`, true);
+  put(e);
 }
 
 /* The tail every write shares: the form goes clean on the row that came back,
@@ -24161,15 +24615,33 @@ const FILTER_AT = {
   scope: { els: ["#scope"] }, meaning: { els: ['#mode button[data-v="meaning"]'] },
 };
 
-// the lit segment: the sheet on screen, when it is a layout's; else the pane's
+// a phone upright draws the switch as its lit tab alone: the CSS's own query,
+// read at each press (under 421 tall, upright too, the five tabs are drawn
+// and a press on one is a pick, never the pill's opening)
+const swPill = () => mqIs(LAD_Q.pill);
+/* The pill's fold: open, the five tabs have a row of their own. A tab that is
+   hidden again by a close gives the focus to the lit one, the pill. Not a
+   page: no url, no history step, gone with a reload. */
+function swOpen(on) {
+  document.body.dataset.laysw = on ? "on" : "off";
+  swPaint();
+  const had = document.activeElement;
+  if (!on && swPill() && had && had.parentNode === $("#laysw") && !had.classList.contains("on")) $("#laysw .on").focus();
+}
+// the lit segment: the sheet on screen, when it is a layout's; else the pane's.
+// As a pill the lit tab is a disclosure and says whether the five are shown
 function swPaint() {
   const sheet = st.route ? Object.keys(LAYS).find(k => LAYS[k].sheet && LAYS[k].route === st.route.v) : null;
-  const on = sheet || st.lay;
+  const on = sheet || st.lay, pill = swPill();
   for (const b of $("#laysw").children) {
     const lit = b.dataset.v === on;
     b.classList.toggle("on", lit);
     b.setAttribute("aria-pressed", lit ? "true" : "false");
+    if (lit && pill) b.setAttribute("aria-expanded", document.body.dataset.laysw === "on" ? "true" : "false");
+    else b.removeAttribute("aria-expanded");
   }
+  // a routed view's overlay keeps the column's Back over its scrim (iphone-duo.md 12)
+  $("#ov").toggleAttribute("data-route", !!st.route);
 }
 /* The Filters button's count and the drawer's Done: what the showing layout
    reads, and how many it shows ("Show 24": lines, on Tasks). The search is
@@ -25966,6 +26438,7 @@ function reportView(rel, title, step) {
       if (rv.pushed) history.replaceState(s, "", reportPage(rel));
       else { history.pushState(s, "", reportPage(rel)); rv.pushed = true; }
     } catch (e) { histOk = false; }
+    paintBack();
   } else if (step === false) rv.pushed = true;
   if (!rel) { say("finding the latest report…"); return; }
   if (!reportInline(rel)) {
@@ -28008,6 +28481,34 @@ function planRowHtml(it) {
     `<span class="plrl">${fail ? planFailWord(it.draft, mk) : busy ? (it.draft ? "planning…" : "saving…") : esc(planLenOf(it))}</span></button>`;
 }
 
+/* The axis' top marks (planTicks') of the view a to z, w px wide, with its
+   left edge named (its month and year, or its year where the marks are
+   years), as a period's first mark was before the pan. A mark a little left of the edge gives way to it; the first mark inside the
+   view is never dropped (from the 1st to about the 15th that hid the month
+   the most of the view is in, NOV | 22 29 6 13 | JAN): where the edge's
+   label would run into it, the edge gives its year to the mark (NOV, DEC
+   2026), and where even its month will not fit, the two are one label at
+   the edge (NOV–DEC 2026). The same text twice (a week's Sundays) is one.
+   The widths are the Antonio face's at --fs-meta, wide enough for its
+   fallbacks: an estimate, as a measure would be a forced layout. */
+const planAxisW = s => 10 + s.length * 9;
+function planAxisTop(marks, zoom, a, z, w) {
+  const v0 = planMs(a), x = k => (planMs(k) - v0) / (planMs(z) - v0) * w;
+  const edge = zoom === "year" || zoom === "five" ? a.slice(0, 4) : MO[+a.slice(5, 7) - 1] + " " + a.slice(0, 4);
+  const top = marks.filter(([k]) => k === a || x(k) < -0.12 * w || x(k) > 0);
+  if (top.some(([k]) => k === a)) return top;
+  const i = top.findIndex(([k]) => x(k) > 0), n = top[i], yr = / \d{4}$/;
+  let e = edge;
+  if (n && planAxisW(e) > x(n[0])) {
+    const short = e.replace(yr, ""), y = (e.match(yr) || [""])[0];
+    if (n[1] === e) top.splice(i, 1);
+    else if (short !== e && planAxisW(short) <= x(n[0])) { e = short; if (!yr.test(n[1])) top[i] = [n[0], n[1] + y]; }
+    else { top.splice(i, 1); e = yr.test(n[1]) && !n[1].endsWith(y) ? e + "–" + n[1] : short + "–" + n[1].replace(yr, "") + y; }
+  }
+  top.push([a, e]);
+  return top;
+}
+
 /* The chart: the grid, the axis and each band's track, each track the drawn
    range (PLAN_DRAWN views wide, the view its middle) inside a clip the
    view's width (.plclip; the grid's .plgin in .plgrid), so a pan moves the
@@ -28015,11 +28516,7 @@ function planRowHtml(it) {
 function planChartHtml(m, w) {
   const t = planTicks(planZoom, m.d0, m.d1, w), { bot, lines, shade } = t;
   const p0 = planMs(m.d0), p1 = planMs(m.d1), at = k => planPct((planMs(k) - p0) / (p1 - p0));
-  // the view's left edge is named (its month, or its year where the marks are
-  // years), as a period's first mark was before the pan: the marks near it give way
-  const v0 = planMs(m.a), vs = planMs(m.z) - v0, yrs = planZoom === "year" || planZoom === "five";
-  const top = t.top.filter(([k]) => k === m.a || planMs(k) < v0 - 0.12 * vs || planMs(k) > v0 + 0.2 * vs);
-  if (!top.some(([k]) => k === m.a)) top.push([m.a, yrs ? m.a.slice(0, 4) : MO[+m.a.slice(5, 7) - 1] + " " + m.a.slice(0, 4)]);
+  const top = planAxisTop(t.top, planZoom, m.a, m.z, w);
   const dayW = planPct(864e5 / (p1 - p0));
   const td = m.today > 0 && m.today < 1;
   // the marks and the blocks wholly in a side are drawn when a pan first
@@ -28490,14 +28987,14 @@ async function planWrite(id, fields, how) {
   if (!e) return false;
   const was = {};
   for (const k in fields) was[k] = e[k] == null ? "" : e[k];
-  if (Object.keys(fields).every(k => String(fields[k]) === String(was[k]))) return false;
+  if (!colsMoved(was, fields)) return false;
   const base = e.last_modified_at_utc;
   planMark.set(id, { state: "saving", fields, how });
   planPaint();
   try {
     const server = await api("/entries/" + id);
     if (String(server.last_modified_at_utc) !== String(base) &&
-        Object.keys(fields).some(k => String(server[k] == null ? "" : server[k]) !== String(was[k]))) {
+        colsMoved(server, was)) {
       planMark.delete(id);
       await refetchInto(e);
       planWrote(e);
@@ -28516,7 +29013,7 @@ async function planWrite(id, fields, how) {
   sfx("save");
   planWrote(e);
   if (how === "undo") toast(`${calName(e)} put back`);
-  else toast(planSaid(e, fields, how), false, { label: "Undo", fn: () => planUndo(id, was, fields) });
+  else toast(planSaid(e, fields, how), false, { label: "Undo", fn: () => undoCols(id, fields, calName, () => planWrite(id, was, "undo")) });
   return true;
 }
 // the toast's words for a write: what it is now
@@ -28527,16 +29024,6 @@ function planSaid(e, f, how) {
   const a = dayKey(e.start_date), b = dayKey(e.end_date);
   if (!b) return `Moved ${n} to ${planDates(a, a)}, a milestone`;
   return `${how === "stretch" || f.start_date === undefined ? "Changed" : "Moved"} ${n} to ${planDates(a, b)}, ${planLength(a, b)}`;
-}
-// Undo: the columns put back, unless something wrote them since (left as they are, and said)
-function planUndo(id, was, fields) {
-  const e = st.byId.get(id);
-  if (!e) return;
-  if (Object.keys(fields).some(k => String(e[k] == null ? "" : e[k]) !== String(fields[k]))) {
-    toast(`${calName(e)} changed since: left as it is`, true);
-    return;
-  }
-  planWrite(id, was, "undo");
 }
 function planRetry(id) {
   const m = planMark.get(id);
@@ -35566,11 +36053,27 @@ $("#bMore").onclick = openMore;
 $("#bStats").onclick = openStats;
 $("#bMonth").onclick = () => openMonth();
 $("#bTasks").onclick = () => showAs("tasks");
-// the pane's switch: a segment a layout (one still a sheet opens its sheet)
+// the pane's switch: a segment a layout (one still a sheet opens its sheet).
+// A phone upright's pill (swPill) is the only tab drawn while folded: its press
+// shows the five, and a pick or a second press on the lit one folds them, all
+// in the frame of the press (the pick first: the picked tab is then the pill,
+// and keeps the focus)
 $("#laysw").onclick = ev => {
   const b = ev.target.closest("button");
-  if (b) showAs(b.dataset.v);
+  if (!b) return;
+  const open = document.body.dataset.laysw === "on";
+  if (swPill() && !open) { swOpen(true); sfx("toggle"); return; }
+  if (!open || !b.classList.contains("on")) showAs(b.dataset.v);
+  if (open) swOpen(false);
 };
+// a tap anywhere else folds the five. On the click, never the pointer's down:
+// the fold moves the list 51px, and a close between a finger's down and its
+// up would land the tap on another row
+document.addEventListener("click", ev => {
+  if (document.body.dataset.laysw === "on" && !ev.target.closest("#laysw")) swOpen(false);
+}, true);
+onLadder(() => swOpen(false));
+swPaint();   // a phone's pill says it is a fold from the first frame
 $("#bMedia").onclick = openMediaView;
 $("#bReports").onclick = openReports;
 $("#bResurf").onclick = resurface;
@@ -36537,6 +37040,22 @@ async function uiSheetTap(id) {
 $("#bFresh").onclick = toggleFresh;
 $("#bCrewShow").onclick = toggleCrew;
 $("#bHelp").onclick = () => helpDoor();
+// The column's Back takes its step as the finger lands, read by where the
+// touch is and not by what it hit: under the system's column a touch may be
+// cancelled before its click, or hit nothing (0.439.0's Back was drawn there
+// and did nothing on the captain's Duo). The click that follows a touch is
+// that touch's, and is passed over; a click alone (a key, VoiceOver) steps,
+// in the page's first second too (no touch yet). New stood under it in
+// 0.441.0 and glitched on the captain's Duo: taken out, Back alone again.
+let backDown = -1e4;
+window.addEventListener("pointerdown", e => {
+  const b = $("#bBackCol"), r = b.getClientRects()[0];
+  if (!r || getComputedStyle(b).visibility === "hidden") return;
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+  backDown = performance.now();
+  backStep();
+}, true);
+$("#bBackCol").onclick = () => { if (performance.now() - backDown > 1000) backStep(); };
 $("#bKindPick").onclick = openKindPicker;
 $("#bKindAll").onclick = clearKinds;
 $("#bTagPick").onclick = openTagPicker;
@@ -36546,6 +37065,78 @@ $(".brand").onclick = resetView;
 // one source: the header's mark, and the one every screen covering it shows
 $("#appVer").textContent = $("#verMark").textContent = "v" + APP_VERSION;
 if (inDeck()) document.documentElement.classList.add("indeck");
+/* The iPhone Duo's outer display, upright (iphone-duo.md 12): no other
+   phone's screen is 466 points wide, and the Duo keeps that whichever
+   display is in use; the part the system leaves the page there is 382
+   (the inner display's windows beside another are 385, and turned, 594).
+   Widened, the page is laid out over the whole 466 with the system's column
+   over its right 84, where #bkcol puts Back (the CSS above). The part shown
+   is read as visualViewport's width times its scale: 382 whether widened or
+   not (Safari counts innerWidth in that part too, DuoWide's notes). Each
+   resize decides again: turned or unfolded, the device-width tag is put back.
+   The height is the window's: a tag lower than the window leaves its foot bare.
+   While a text field has the focus the page is not widened at all (the
+   page's own tag, no column): with a layout wider than the part shown,
+   Safari, bringing a focused field into view, slides the page sideways
+   under the system's column - the editor cut off on the left, Back over the
+   keyboard (the captain's Duo, a new entry, 0.441.1's screenshot). At the
+   page's own width there is nowhere to slide; the keyboard covers Back's
+   place anyway. The tag is put back as the focus lands (focusin, before
+   Safari moves anything) and the widening returns when it leaves.
+   One of the inner display's two windows (the part shown 385, a point either
+   way) gets the same tag, and nothing there is assumed (no Duo has shown it):
+   the column is what was measured, the layout's width less the part shown,
+   drawn only if a 64px control fits it and the ladder's 480 holds (64..95),
+   on the side the part shown leaves free (visualViewport.offsetLeft: 0, the
+   strip on the right; the column's width, on the left; anything else is no
+   reading, and no column). The look taken as the tag is written is often too
+   early, so one more is booked (duoTry, the part shown it is for; a resize
+   before it looks by itself). If that fails too the part shown is remembered
+   (duoNo) and the window is no split window until it changes: the off branch
+   puts the page's own tag back, the console as at 385 wide with no Duo, and
+   no look is booked again. A try the readings moved under before its later
+   look (the part shown no longer 385 once widened) is refused the same way:
+   never a tag written and taken back in turns. */
+const VP_TAG = document.querySelector('meta[name="viewport"]');
+const VP_OWN = VP_TAG ? VP_TAG.getAttribute("content") : "";
+let duoNo = 0, duoTry = 0;
+function duoCol(last) {
+  const sc = window.screen, vv = window.visualViewport;
+  if (!VP_TAG || !sc || sc.width !== 466) return;
+  const shown = vv ? vv.width * vv.scale : innerWidth, root = document.documentElement;
+  if (last === true) duoTry = 0;      // the later look itself (a resize passes its event)
+  if (duoNo !== Math.round(shown)) duoNo = 0;
+  // (should Safari count the widened page whole, 466 is still the column's)
+  const part = shown >= 370 && shown <= 383, split = vv && !duoNo && shown >= 384 && shown <= 386;
+  const on = (part || split || (root.classList.contains("duocol") && Math.round(shown) === sc.width)) && innerHeight > shown;
+  if (!on || fieldFocused()) {
+    if (!on && duoTry) duoNo = duoTry;
+    if (VP_TAG.getAttribute("content") !== VP_OWN) { root.classList.remove("duocol", "duoleft"); VP_TAG.setAttribute("content", VP_OWN); }
+    return;
+  }
+  if (part) root.style.setProperty("--duocol", (sc.width - Math.round(shown)) + "px");
+  if (!split) root.classList.add("duocol");
+  if ($("#bkcol").parentNode !== root) root.appendChild($("#bkcol"));
+  const c = VP_OWN.replace("width=device-width", "width=" + sc.width + ",height=" + Math.ceil(innerHeight - 0.05) + ",minimum-scale=1");
+  if (VP_TAG.getAttribute("content") !== c) VP_TAG.setAttribute("content", c);
+  if (!split) { root.classList.remove("duoleft"); return; }
+  // the split window, read after the tag: did it take, how wide, which side
+  const col = root.clientWidth - Math.round(shown), left = Math.abs(vv.offsetLeft - col) <= 1;
+  if (col < 64 || col > 95 || !(left || Math.abs(vv.offsetLeft) <= 1)) {
+    if (last === true) { duoNo = Math.round(shown); duoCol(); }
+    else if (!duoTry) { duoTry = Math.round(shown); setTimeout(duoCol, 300, true); }
+    return;
+  }
+  root.style.setProperty("--duocol", col + "px");
+  root.classList.toggle("duoleft", left);
+  root.classList.add("duocol");
+}
+duoCol();
+window.addEventListener("resize", duoCol);
+// the focus into a field or out of one: out is read a task later, when the
+// field the focus moved to (if any) has it
+document.addEventListener("focusin", duoCol);
+document.addEventListener("focusout", () => setTimeout(duoCol, 0));
 
 /* The header's clock: the local time, painted at once (no empty slot on the
    first frame) and then on each second's boundary — a timeout aimed at the
@@ -42433,8 +43024,9 @@ $("#bClose").onclick = closeRow;
 $("#bBack").onclick = edBack;
 $("#bFilters").onclick = () =>
   (document.body.dataset.drawer === "on" ? closeDrawer() : openDrawer());
-// the phone's fold for the match-options row; a no-op on desktop, where the
-// row is always on screen and the button is display:none
+// the fold for the match-options row, from the tablet up (a phone's are in
+// the Filters drawer, soptsPlace): the row opens under the search in the
+// frame of the press, and a reload folds it again
 $("#bSopts").onclick = () => {
   const on = document.body.dataset.sopts === "on";
   document.body.dataset.sopts = on ? "off" : "on";
@@ -43152,6 +43744,7 @@ function paletteRows() {
     if (/^task/.test(st.sel.kind || ""))
       add("entry · reminders: due, alerts, every CalDAV field", "", () => openCdav(st.sel));
   }
+  add("entry · change the times", "B", timesDoor);
   if (st.sel || st.isNew) add("entry · re-read from the server", "r", refreshSel);
 
   add("voice · " + (vx.on ? "stop listening" : "start listening"), "m", voiceToggle, vx.on);
@@ -43680,7 +44273,10 @@ const VCMDS = [
     help: "the open entry's other buttons, as a sheet (the phone's ⋯)", fn: () => openEdMore() },
   { say: "delete entry", alias: ["delete this entry", "delete the entry"],
     help: "delete, or restore a deleted one", fn: () => delOrRestore() },
-  { fd: "go", say: "close", alias: ["close the entry", "go back", "back to the day",
+  { fd: "go", say: "back", alias: ["go back", "step back"],
+    help: "the step Back takes: the view or entry before this one; with none, the open entry closed",
+    fn: () => backSaid() },
+  { fd: "go", say: "close", alias: ["close the entry", "back to the day",
                           "back to the tasks", "back to the search"],
     help: "close the editor, back where it was opened from: the day, the tasks, the search or the list",
     fn: () => edBack() },
@@ -43807,6 +44403,8 @@ const VCMDS = [
     fn: () => voiceWatch("clear") },
   { fd: "go", say: "the stopwatch", alias: ["open the stopwatch", "show the stopwatch", "stopwatch"],
     help: "the stopwatch panel for the open entry", fn: () => voiceWatch("open") },
+  { fd: "go", say: "change the times", alias: ["set the times"],
+    help: "the open entry's start, end and written time; in the editor, Details' Start", fn: () => timesDoor() },
 
   { head: "Reminders (a task's CalDAV fields)", fd: "ask" },
   { fd: "go", say: "reminders", alias: ["the reminders", "show the reminders", "open the reminders",
@@ -43937,6 +44535,9 @@ const VCMDS = [
     help: "search in: title + content (the default)", fn: () => filterSaid("#scope", "all") },
   { say: "search every field", alias: ["every field", "search all fields", "search all the fields"],
     help: "search in: every field", fn: () => filterSaid("#scope", "any") },
+  { say: "match options", alias: ["search options"],
+    help: "search: the match options under the box, opened or folded &mdash; on a phone, the filters drawer at its top",
+    fn: () => { if (phoneLay()) { openDrawer(); $("#side").scrollTop = 0; } else $("#bSopts").click(); } },
   // the search's checkboxes, each a set and a clear
   { say: "match case", alias: ["match the case", "case sensitive"],
     help: "search: capitals count", fn: () => chkSaid("#fCase", true, "match case") },
@@ -68116,6 +68717,8 @@ const KEYS = [
     when: () => st.sel && !st.isNew, need: "with a saved entry open", fn: () => duplicate() },
   { key: "F", help: "share the open entry &mdash; each network's own composer, filled in; you press its button",
     when: () => st.sel && !st.isNew, need: "with a saved entry open", fn: () => shareThis() },
+  { key: "B", help: "the open entry's times &mdash; start, end and when it was written; in the editor, Details' Start",
+    fn: () => timesDoor() },
   { key: "w", help: "continue the open entry &mdash; write on in a new one, linked back, so the two read as a thread",
     when: () => st.sel && !st.isNew, need: "with a saved entry open", fn: () => continueEntry() },
   { key: "x", help: "pick several entries &mdash; again to leave", fn: () => pickMode(!st.picking) },
@@ -68750,6 +69353,7 @@ document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") {
     if ($("#ov").classList.contains("on")) { if (!chatEscape()) shutOv(); return; }
     if (document.body.dataset.drawer === "on") { closeDrawer(); return; }
+    if (document.body.dataset.laysw === "on") { swOpen(false); return; }
     // the first Escape in the form lets go of the field, the second leaves (P13)
     if (typing && escLetGo(ev.target)) return;
     if (escUnedit(ev.target, typing)) {

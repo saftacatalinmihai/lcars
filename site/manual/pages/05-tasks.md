@@ -100,6 +100,8 @@ A Plan entry with a **Start**{ui} and no **End**{ui} is a milestone: a diamond o
 
 Open the entry and say "computer, start the timer" (or open "the stopwatch"). It counts up from now; "stop the timer" ends it. The start and end are kept in the entry's **Scheduled**{ui}.
 
+While it runs, the reader's header shows the time so far; tap it to open the stopwatch, or tap **STOP**{ui} to end it there. The **Times**{ui} sheet (tap the reader's time, or press **B**) has a **Stopwatch**{ui} button too, and moves a start you set too late: see [Write an entry](#write).
+
 ### Related
 
 - [Write an entry](#write)

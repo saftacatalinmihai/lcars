@@ -111,6 +111,12 @@ if fm:
     for name in ("txt", "dim"):
         rr = ratio(_hex(name), fill)
         chk(rr >= 4.5, f"2.6 --{name} on a focused field (#{fill}) is AA ({rr:.2f}:1)")
+# and the placeholder is --dim in every field, never the browser's own grey
+# (Chromium's #757575 is 3.67:1 on --panel3; Firefox draws one at opacity
+# .54): one rule for all, and a rule of one field's names a token too
+chk("\n::placeholder{color:var(--dim);opacity:1}" in style, "2.6 every field's placeholder is --dim, whole")
+ph = re.findall(r"([^{}]*::placeholder)\s*\{([^}]*\bcolor:[^;}]*)", style)
+chk(all(re.search(r"\bcolor:var\(--[\w-]+\)$", d) for _, d in ph), "2.6 a placeholder's colour is a token")
 
 # --- bleeding section bars are not clipped by their own scroller ---
 # .shead/.kh reach past the dialog's padding with a negative margin; the

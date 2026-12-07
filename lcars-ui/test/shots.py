@@ -72,12 +72,19 @@ SHORT = "- quick note about [[coffee]]\n- DOING water the plants\n"
 
 rows = []
 import os
+# LCARS_SHOTS_VARIED=1 (the explainer's shoot, video/explainer/README.md):
+# each short entry's task its own chore, where the manual's pictures and the
+# tests keep the one line, so Tasks is a list of different things on screen
+VARIED = bool(os.environ.get("LCARS_SHOTS_VARIED"))
+CHORES = ["water the plants", "book the dentist", "pay the electricity bill", "return the library books",
+          "fix the bike's back light", "order printer ink", "call the insurer", "defrost the freezer",
+          "send the birthday card", "renew the parking permit", "take the jackets to the cleaner"]
 FIXED_NOW = datetime.datetime.fromisoformat(os.environ["LCARS_SHOTS_NOW"]) if os.environ.get("LCARS_SHOTS_NOW") else None
 now = (FIXED_NOW or datetime.datetime.now()).replace(hour=14, minute=30, second=0, microsecond=0)
 for i in range(80):
     day = now - datetime.timedelta(hours=7 * i)
     kind = KINDS[i % len(KINDS)]
-    content = MD if i % 9 == 0 else SHORT
+    content = MD if i % 9 == 0 else SHORT if not VARIED else SHORT.replace("water the plants", CHORES[i % len(CHORES)])
     rows.append({
         "id": 1200 - i,
         "kind": kind,
@@ -164,23 +171,6 @@ for n, (age, t, c) in enumerate(OLD):
 # without moving any other shot's list by a line.
 EXTRA = []
 
-# GET /reports, for the Reports page (made-up titles, the store's shape)
-REPORTS = [
-    {"path": "reports/2026/10/main-bridge-before-and-after-1a2b3c4d.html", "title": "Main bridge: before and after",
-     "type": "html", "bytes": 48213, "published_utc": (now - datetime.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")},
-    {"path": "reports/2026/10/sleep-the-last-ninety-days-5e6f7a8b.png", "title": "Sleep, the last ninety days",
-     "type": "png", "bytes": 182044, "published_utc": (now - datetime.timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")},
-    {"path": "reports/2026/10/deck-frame-budget-week-42-9c0d1e2f.html", "title": "Deck frame budget, week 42",
-     "type": "html", "bytes": 73410, "published_utc": (now - datetime.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")},
-    {"path": "reports/2026/10/german-course-words-learned-3a4b5c6d.csv", "title": "German course: words learned",
-     "type": "csv", "bytes": 9120, "published_utc": (now - datetime.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")},
-    {"path": "reports/2026/10/ten-forward-models-measured-7e8f9a0b.html", "title": "Ten Forward models, measured",
-     "type": "html", "bytes": 61877, "published_utc": (now - datetime.timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ")},
-    {"path": "reports/2026/10/the-arena-sizes-a-year-on-1c2d3e4f.pdf", "title": "The arena's sizes, a year on",
-     "type": "pdf", "bytes": 240117, "published_utc": (now - datetime.timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")},
-]
-
-
 def xrow(rid, kind, title, content, ago_h=0.5, **more):
     day = now - datetime.timedelta(hours=ago_h)
     r = {"id": rid, "kind": kind, "title": title, "content": content, "content_length": len(content.encode()),
@@ -188,6 +178,23 @@ def xrow(rid, kind, title, content, ago_h=0.5, **more):
          "created_at_utc": day.strftime("%Y-%m-%d %H:%M:%S"), "last_modified_at_utc": day.strftime("%Y-%m-%d %H:%M:%S")}
     r.update(more)
     return r
+
+
+# The Reports page's rows (docs/design/reports-as-entries.md): entries of
+# kind report, their first line the marker `report:: <type> <rel>`, made-up
+# titles, added by its shot alone (the page has read no GET /reports since
+# reports became entries, so a stub of that answered nothing).
+def report_row(rid, title, typ, slug, ago_h):
+    rel = (now - datetime.timedelta(hours=ago_h)).strftime("media/reports/%Y/%m/") + slug + "." + typ
+    return xrow(rid, "report", title, f"report:: {typ} {rel}\n", ago_h=ago_h)
+
+
+REPORTS = [report_row(1310, "Main bridge: before and after", "html", "main-bridge-before-and-after-1a2b3c4d", 3),
+           report_row(1311, "Sleep, the last ninety days", "png", "sleep-the-last-ninety-days-5e6f7a8b", 20),
+           report_row(1312, "Deck frame budget, week 42", "html", "deck-frame-budget-week-42-9c0d1e2f", 48),
+           report_row(1313, "German course: words learned", "csv", "german-course-words-learned-3a4b5c6d", 72),
+           report_row(1314, "Ten Forward models, measured", "html", "ten-forward-models-measured-7e8f9a0b", 120),
+           report_row(1315, "The arena's sizes, a year on", "pdf", "the-arena-sizes-a-year-on-1c2d3e4f", 192)]
 
 
 # A Secret entry (docs/design/confidential-entries.md): on the server only
@@ -274,8 +281,6 @@ def handle(route):
                                    # are stamped 14:30, ahead of it before then
                                    "now_utc": (FIXED_NOW.astimezone(datetime.timezone.utc) if FIXED_NOW else datetime.datetime.now(datetime.timezone.utc))
                                    .strftime("%Y-%m-%d %H:%M:%S")})
-    if url.split("?")[0].endswith("/reports"):
-        return route.fulfill(json=REPORTS)
     if url.split("?")[0].endswith("/vault"):
         # a vault with a password set (its wrap's contents never read here):
         # the header's lock shows, and a Secret entry asks to be unlocked
@@ -883,7 +888,7 @@ def main():
         shoot(p, 1440, 900, "desktop-fuzzy-kinds.png", open_fuzzy_kinds)
         shoot(p, 1440, 900, "desktop-ambient.png", open_ambient)
         shoot(p, 1440, 900, "desktop-config.png", open_config)
-        shoot(p, 1440, 900, "desktop-reports.png", open_reports)
+        shoot(p, 1440, 900, "desktop-reports.png", open_reports, extra=REPORTS)
         shoot(p, 1440, 900, "desktop-secret-locked.png", open_secret, extra=SECRET)
         shoot(p, 1440, 900, "desktop-secret-unlocked.png", open_secret_unlocked, extra=SECRET)
         shoot(p, 1440, 900, "desktop-note-sent.png", open_note_sent, extra=NOTE_SENT)

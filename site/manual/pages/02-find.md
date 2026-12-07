@@ -1,12 +1,12 @@
 ## 2. Find and look back {#find}
 
-To find an entry, type in **Search the journal**{ui} at the top of the list; to narrow the list, open **Filters**{ui}.
+To find an entry, type in **Search the journal**{ui} at the top of the list; to narrow the list, open **Filters**{ui}. On a phone the search box shows the list's count ("66 of 85") instead of those words until you type.
 
 ### Search
 
 Type words in **Search the journal**{ui}. The list shows the entries holding every word, anywhere. Put "a phrase" in quotes to search it whole.
 
-Tap **Match**{ui} for more:
+For more, tap **Match**{ui} beside the box at a desk or on a tablet: the options open under the box, and a second tap folds them away. On a phone the same options are the first rows of **Filters**{ui}. A dot on the button (**Match**{ui}, or **Filters**{ui} on a phone) says an option is set. Or say "computer, match options".
 
 - **Text**{ui}, **Regex**{ui} or **Meaning**{ui}. **Meaning**{ui} finds entries close in meaning to what you typed, closest first, even when the words differ. A `~` in front of a search does the same. Meaning needs the server's embeddings; without them, **W** says so.
 - **Match case**{ui}, **Whole words**{ui}, and **Not matching**{ui} (the entries without the words). By voice: "computer, match case" or "ignore case", "whole words only" or "parts of words too", "invert the match" or "stop inverting".
@@ -14,7 +14,7 @@ Tap **Match**{ui} for more:
 
 ### Filter the list
 
-Tap **Filters**{ui} (on a phone it opens as a drawer; tap **Done**{ui} to close it). At a desk the filters are the left column.
+Tap **Filters**{ui} (on a phone it opens as a drawer, the match options above at its top; tap **Done**{ui} to close it). At a desk the filters are the left column.
 
 - **Kind**{ui}: a tap on a kind's chip turns it on or off, and the list shows the kinds that are on. Ctrl-click (⌘-click on a Mac) keeps only that one. **Find a kind**{ui} (**K**) searches every kind by name. **All kinds** (**C**) clears the kind filter.
 - **Tags**{ui}: under **Kind**{ui}, a chip for each tag with how many entries carry it, the most used first. A tap turns a tag on or off; with several on, the list shows the entries carrying any of them. Ctrl-click (⌘-click on a Mac) keeps only that one. **Find a tag**{ui} (**Y**) searches every tag by name, and **All tags**{ui} (**X**) clears the tag filter. The group appears once an entry has a tag. Say "computer, filter by tag running" or "computer, all tags". The kind and tag filters apply together: kind `workout` and tag `running` show the workouts tagged running.
@@ -38,7 +38,7 @@ To put them in your own order, tap **⇅ Arrange**{ui} beside it (shown once the
 - **Today**{ui}, in the header, shows today's entries by time.
 - **[** and **]** move a day; **{** and **}** a month.
 - **Month**{ui} (**M**) opens the calendar. See [Tasks and the calendar](#tasks).
-- The switch at the top of the list draws the journal another way: **List**{ui}, **Tasks**{ui}, **Month**{ui}, **Planner**{ui}, **Media**{ui}. The search and the filters stay as you set them. Or say "computer, show it as tasks" and "computer, back to the list".
+- The switch at the top of the list draws the journal another way: **List**{ui}, **Tasks**{ui}, **Month**{ui}, **Planner**{ui}, **Media**{ui}. The search and the filters stay as you set them. On a phone held upright the switch is one button, left of the search box, naming what shows: a tap opens the five, and a tap on one picks it and folds them again. Or say "computer, show it as tasks" and "computer, back to the list".
 
 ### What is new since I looked?
 

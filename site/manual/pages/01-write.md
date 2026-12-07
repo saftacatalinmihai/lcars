@@ -300,6 +300,12 @@ To tag the open entry by voice, say "computer, tag this entry with running".
 
 Open **Details**{ui}, under the content. **Written**{ui} is when the entry happened; tap it to change the day or the time. **Scheduled**{ui} gives it a start and an end, which puts it on the calendar. **Done**{ui} marks it open or done. **Value**{ui} holds a number, such as a price.
 
+Each of the three times has the same control: the day, the hour and minute, a fine slider for an hour either side, **now**{ui}, and steps in pairs from five minutes to a day, earlier and later (−5m, +5m up to −1d, +1d; a day keeps the clock time). An empty start's first step begins from the written time, and an empty end's from the start, so +1h on a new end makes an hour-long span.
+
+Start and End hold at each other: a move that would carry the start past the end stops at the end, and the step that tried is marked, the same the other way. A start and end at the same minute is allowed. On Start, **clear both**{ui} takes off the start and the end together; on End, **clear**{ui} takes off the end alone.
+
+To nudge the times without opening the editor, tap the time in the reader's header (it reads the span, such as 09:10–10:00, or "from 09:10" with no end), press **B**, or say "computer, change the times". The **Times**{ui} sheet opens on **Start**{ui} (on **Written**{ui} when there is no start), with **End**{ui} beside it, the length of the span, and the same control. Every move shows at once in the sheet and the header; there is no Save: a second or so after you stop, the change is written, "saving…" then "saved", with **Undo**{ui} in the message at the bottom. Offline it reads "waiting to send" until the server has it; a time changed on another device meanwhile is shown, and yours not written; a failed write is marked in red with **Retry**{ui}. Escape or Back closes the sheet, writing what is still pending. In the editor, **B** opens **Details**{ui} on the start instead.
+
 To add something you remember later, open the entry before it and press **o** (or say "computer, new entry after this one"). The new entry is stamped halfway between the two.
 
 ### Keep writing in a new entry

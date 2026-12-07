@@ -86,18 +86,35 @@ class Scratch(unittest.TestCase):
 
 class Argv(Scratch):
     def test_the_slug_carries_the_effort(self):
-        self.assertEqual(A.slug("gemini-4-argon", "high"), "gemini-4-argon-high")
-        self.assertEqual(A.slug("gemini-4-argon", "low"), "gemini-4-argon-low")
-        self.assertEqual(A.slug("gemini-4-argon", "xhigh"), "gemini-4-argon-high", "no slug has xhigh")
-        self.assertEqual(A.slug("gemini-3.8-flash-medium", "high"), "gemini-3.8-flash-medium", "a whole slug as it is")
-        self.assertTrue(A.model_ok("gemini-4-argon") and A.model_ok("claude-opus-5-5-low"))
-        self.assertFalse(A.model_ok("opus") or A.model_ok("gemini-4-argon-max") or A.model_ok(""))
+        self.assertEqual(A.MODEL, os.environ.get("LCARS_AGY_MODEL") or "gemini-4-neon", "neon, unless overridden")
+        self.assertEqual(A.MODELS[0], "gemini-4-neon")
+        self.assertNotIn("gemini-4-argon", A.MODELS, "agy lists no argon since 12-01")
+        self.assertEqual(A.slug("gemini-4-neon", "high"), "gemini-4-neon-high")
+        self.assertEqual(A.slug("gemini-4-neon", "low"), "gemini-4-neon-low")
+        self.assertEqual(A.slug(None, "medium"), A.MODEL + "-medium", "no model: the default")
+        self.assertEqual(A.slug("gemini-4-neon", "max"), "gemini-4-neon-high", "an effort agy lacks: high")
+        self.assertEqual(A.slug("gemini-4-carbon-medium", "high"), "gemini-4-carbon-medium", "a whole slug as it is")
+        self.assertEqual(A.slug("gemini-4-hydrogen-xhigh", "low"), "gemini-4-hydrogen-xhigh", "a whole xhigh slug too")
+
+    def test_xhigh_where_agy_has_it(self):
+        self.assertEqual(A.slug("gemini-4-neon", "xhigh"), "gemini-4-neon-xhigh")
+        self.assertEqual(A.slug("gemini-4-hydrogen", "xhigh"), "gemini-4-hydrogen-xhigh")
+        for m in ("gemini-4-carbon", "claude-opus-5-5", "claude-sonnet-5-5"):
+            self.assertEqual(A.slug(m, "xhigh"), m + "-high", f"{m} has no -xhigh slug")
+
+    def test_model_ok(self):
+        for m in (*A.MODELS, "claude-opus-5-5-low", "gemini-4-carbon-high", "gemini-4-neon-xhigh",
+                  "gemini-4-hydrogen-xhigh"):
+            self.assertTrue(A.model_ok(m), m)
+        for m in ("opus", "gemini-4-neon-max", "gemini-4-carbon-xhigh", "claude-opus-5-5-xhigh",
+                  "gemini-4-argon", "gemini-3.8-flash-low", "gemini-4-neon-xhigh-low", ""):
+            self.assertFalse(A.model_ok(m), m)
 
     def test_argv_new_and_resumed(self):
-        new = A.argv("gemini-4-argon-high", None, ["/r", "/m"], "/s.json")
-        self.assertEqual(new, ["--model", "gemini-4-argon-high", "--settings", "/s.json", "--add-dir", "/r",
+        new = A.argv("gemini-4-neon-high", None, ["/r", "/m"], "/s.json")
+        self.assertEqual(new, ["--model", "gemini-4-neon-high", "--settings", "/s.json", "--add-dir", "/r",
                                "--add-dir", "/m", "--remote-control"])
-        res = A.argv("gemini-4-argon-high", SID, [], "/s.json")
+        res = A.argv("gemini-4-neon-high", SID, [], "/s.json")
         self.assertEqual(res[-2:], ["--conversation", SID])
         for claude_only in ("--resume", "--session-id", "--append-system-prompt-file", "--tools",
                             "--permission-mode", "--dangerously-skip-permissions"):
@@ -209,10 +226,10 @@ class Transcript(Scratch):
         self.assertEqual(A.last_message(os.path.join(self.tmp, "none")), "")
 
     def test_model_used_is_the_hooks(self):
-        self.assertEqual(E.model_used({"harness": "agy", "session": SID, "model_seen": "gemini-4-argon-high"}),
-                         "gemini-4-argon-high")
+        self.assertEqual(E.model_used({"harness": "agy", "session": SID, "model_seen": "gemini-4-neon-high"}),
+                         "gemini-4-neon-high")
         f = E.model_fields("zed", {"harness": "agy"})
-        self.assertEqual((f["harness"], f["model"], f["effort"]), ("agy", "gemini-4-argon", "high"))
+        self.assertEqual((f["harness"], f["model"], f["effort"]), ("agy", "gemini-4-neon", "high"))
         self.assertEqual(E.model_fields("zed", {})["harness"], "claude")
 
 
@@ -225,10 +242,10 @@ class Hook(Scratch):
         return run_verb(E.cmd_agy_hook, "zed", event, stdin=json.dumps(payload))
 
     def test_session_start_records_the_conversation(self):
-        code, o = self.hook("SessionStart", {"conversationId": SID, "modelName": "gemini-4-argon-high"})
+        code, o = self.hook("SessionStart", {"conversationId": SID, "modelName": "gemini-4-neon-high"})
         self.assertEqual((code, json.loads(o)), (0, {}))
         st = E.load("zed")
-        self.assertEqual((st["session"], st["model_seen"]), (SID, "gemini-4-argon-high"))
+        self.assertEqual((st["session"], st["model_seen"]), (SID, "gemini-4-neon-high"))
         self.assertEqual(st.get("past", []), [], "a placeholder with no transcript is no conversation")
         self.conversation(SID)
         self.hook("SessionStart", {"conversationId": SID2})
@@ -307,8 +324,8 @@ class Harness(Scratch):
         E.save("zed", {"name": "zed", "harness": "agy", "session": SID})
         with mock.patch.object(E, "agent_info", return_value=None):
             self.assertEqual(run_verb(E.cmd_model, "zed", "opus")[0], 2)
-            code, o = run_verb(E.cmd_model, "zed", "gemini-3.8-flash-low")
-        self.assertEqual((code, json.loads(o)["model"]), (0, "gemini-3.8-flash-low"))
+            code, o = run_verb(E.cmd_model, "zed", "gemini-4-hydrogen-xhigh")
+        self.assertEqual((code, json.loads(o)["model"]), (0, "gemini-4-hydrogen-xhigh"))
 
     def test_clear_restarts_into_a_new_conversation(self):
         self.conversation(SID)

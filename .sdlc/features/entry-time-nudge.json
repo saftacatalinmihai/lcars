@@ -1,0 +1,12 @@
+{
+  "ac": 7,
+  "at": "2026-12-03T17:43:07+00:00",
+  "dupPct": 1.85,
+  "feature": "entry-time-nudge",
+  "loc": 121357,
+  "locPerAC": 26.4,
+  "net": 185,
+  "wouldFail": [
+    "net +185 lines > the feature budget 123"
+  ]
+}

@@ -150,6 +150,15 @@ def tap(page, sel, what):
         return False
 
 
+def seg_tap(page, v, what):
+    """A tap on a tab of the pane's switch. A phone upright draws the switch
+    as its lit tab alone, a pill: the pill is tapped first, to show the five."""
+    sel = f'#laysw [data-v="{v}"]'
+    if not page.is_visible(sel) and not tap(page, "#laysw .on", what + ": the switch's pill"):
+        return False
+    return tap(page, sel, what)
+
+
 def fits(page, size, when):
     """A page wider than a phone's screen is zoomed out to fit, and the
     bottom of the layout — every sheet's Close row — leaves the screen."""
@@ -256,15 +265,15 @@ def layouts_pass(page, size, mobile, srv, errs):
     check(segs == ["list", "tasks", "month", "plan", "media"], f"{size}: the switch has its five segments ({segs})")
     lit = ("[...document.querySelectorAll('#laysw button')].filter(b => b.getAttribute('aria-pressed') === 'true')"
            ".map(b => b.dataset.v).join()")
-    if tap(page, '#laysw [data-v="tasks"]', f"{size} the switch's Tasks"):
+    if seg_tap(page, "tasks", f"{size} the switch's Tasks"):
         check(until(page, TASKS_UP) and page.evaluate(lit) == "tasks", f"{size}: the Tasks segment turns the pane, lit")
         if mobile:
             fits(page, size, "with Tasks in the pane")
-    if tap(page, '#laysw [data-v="list"]', f"{size} the switch's List"):
+    if seg_tap(page, "list", f"{size} the switch's List"):
         check(until(page, LIST_UP) and page.evaluate(lit) == "list", f"{size}: the List segment turns it back, lit")
     for seg, box, url in (("month", "#mogrid", "calendar/"), ("plan", "#plbody", "plan/"), ("media", "#mvrows", "media")):
         home()
-        if not tap(page, f'#laysw [data-v="{seg}"]', f"{size} the switch's {seg}"):
+        if not seg_tap(page, seg, f"{size} the switch's {seg}"):
             continue
         check(until(page, OV_ON) and until(page, f"!!document.querySelector('{box}')") and
               until(page, f"location.pathname.includes('/ui/{url}')", 2000),
@@ -275,8 +284,8 @@ def layouts_pass(page, size, mobile, srv, errs):
               f"{size}: closed, the pane and its switch are the List's again")
     # a sheet over Tasks: closing it leaves the board standing
     home()
-    if tap(page, '#laysw [data-v="tasks"]', f"{size} the switch's Tasks") and until(page, TASKS_UP) and \
-            tap(page, '#laysw [data-v="month"]', f"{size} Month over Tasks"):
+    if seg_tap(page, "tasks", f"{size} the switch's Tasks") and until(page, TASKS_UP) and \
+            seg_tap(page, "month", f"{size} Month over Tasks"):
         until(page, OV_ON)
         page.keyboard.press("Escape")
         check(until(page, TASKS_UP) and until(page, "location.pathname.endsWith('/ui/tasks')", 2000),

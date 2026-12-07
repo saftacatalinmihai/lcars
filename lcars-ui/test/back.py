@@ -230,6 +230,9 @@ def layouts(browser, srv, cfg):
         page.wait_for_timeout(400)
 
     boot("/ui/")
+    # a phone upright draws the switch as its lit tab alone: the pill, then the pick
+    page.tap("#laysw .on")
+    check(page.is_visible('#laysw [data-v="tasks"]'), "a tap on the switch's pill shows its five tabs")
     page.tap('#laysw [data-v="tasks"]')
     page.wait_for_timeout(400)
     expect("tasks", False, "list", "/ui/tasks", "the switch's Tasks")

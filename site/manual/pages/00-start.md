@@ -10,14 +10,16 @@ The console is the web app this manual covers: your journal, read and written in
 
 For example: at 10:30 on Sunday you write "Dentist moved to Friday". That is one entry, of the kind Personal log, on Sunday. Filter the list to Personal log and it is there; filter to another kind and it is not.
 
-![The console on a phone: the header with Today, Voice, Chats and More; the search box; the list grouped by day; the New button at the bottom.](img/list.webp "The list on a phone. Each day has a bar with its count and a Read button.")
+![The console on a phone: the header with Today, Voice, Chats and More; the view's button, the search box and Filters; the list grouped by day; the New button at the bottom.](img/list.webp "The list on a phone. Each day has a bar with its count and a Read button.")
 
 ### Where things are
 
-- **The header**, along the top: **LCARS**{ui} (a tap clears every filter and goes back to the top), the clock, the version, and buttons. On a phone it carries up to four buttons and **More**{ui} (⋯) for the rest. **More → Header buttons** chooses which four. A phone on its side with little height (the iPhone Duo's outer display) puts the header down the left edge instead, with **New**{ui} at its foot and **Select**{ui} under **More**{ui}.
-- **The list**, under the search box: every entry, grouped by day. A tap on a row opens it.
+- **The header**, along the top: **LCARS**{ui} (a tap clears every filter and goes back to the top), the clock, the version, and buttons. On a phone it carries up to four buttons and **More**{ui} (⋯) for the rest. **More → Header buttons** chooses which four. On a phone **Select**{ui} is under **More**{ui} too. A phone on its side with little height (the iPhone Duo's outer display) puts the header down the left edge instead, with **New**{ui} at its foot.
+- **The list**, under the search box: every entry, grouped by day. A tap on a row opens it. On a phone the search box shows how many entries the list holds ("66 of 85") until you type in it; a tablet and a desk show the count on a line of its own above the list.
 - **New**{ui}, at the bottom right on a phone: a tap starts a new entry. Hold it for more ways to start one.
 - **Filters**{ui}: the **Filters**{ui} button beside the search box opens them as a drawer on a phone. On a desk they are the column on the left.
+- **The view's button**, left of the search box on a phone held upright: it names what the list shows (**List**{ui}). A tap opens the five views; see [Find and look back](#find).
+- **Back**{ui}, on the iPhone Duo's outer display held upright: it stands in the phone's own black column on the right, in its lower part, so the console loses no room to it. It is there whenever there is a step to go back to inside the console (an entry, Help, a chat, the planner), and a tap goes back one step. With the phone opened and the console in one of two windows side by side, the same column stands along that window's outer edge, left or right. The console cannot see what the phone itself draws in that column (the clock, the wifi mark), which is why Back stays out of its upper part. **New**{ui} is where it is on any phone, at the list's foot. Anywhere else, say "back" (or "go back") and "new entry".
 
 On a desk the three parts sit side by side: filters, the list, and the open entry.
 

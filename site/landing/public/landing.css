@@ -78,6 +78,12 @@ h2{font-size:26px;margin:0 0 14px;color:var(--amber);display:flex;align-items:ce
 .player{position:relative;margin:0;border-radius:14px;overflow:hidden;background:var(--panel)}
 .player img{display:block;width:100%;height:auto}
 .player video{display:block;width:100%;height:auto;background:#000}
+/* the trailer under the explainer; upright on a phone its 9:16 poster and
+   cut, held to most of the screen's height so the page goes on below it */
+.player+.player{margin-top:18px}
+@media (max-width:599px) and (orientation:portrait){
+  .trailer{max-width:calc(78svh * 9 / 16);margin-left:auto;margin-right:auto}
+}
 .player figcaption{padding:10px 14px;font-size:16px;color:var(--dim)}
 /* the whole figure is the tap (the poster has its own lines burned in, so
    ours sits under it): a big play mark in the middle of the picture */

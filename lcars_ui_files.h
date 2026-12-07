@@ -53,7 +53,7 @@ static const char *const g_ui_pages[] = {
     "readings", "media",     "graph",  "stars",    "thread",   "trend",
     "help",     "course",    "chats",  "reports",  "report",   "shares",
     "whatsnew", "plan",      "places", "share",    "queue",    "rooms",
-    "notes",    "questions", "code",   "apps",     "routines",
+    "notes",    "questions", "code",   "apps",     "routines", "times",
 };
 #define UI_PAGE_COUNT (sizeof(g_ui_pages) / sizeof(g_ui_pages[0]))
 

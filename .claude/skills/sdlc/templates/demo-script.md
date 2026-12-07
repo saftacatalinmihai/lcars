@@ -10,7 +10,8 @@
 
 ## The pictures
 
-The published page's link (`report.py publish`). No picture is committed.
+The published page's title and its path from `reports/` on (`report.py
+publish`), never the link's host (the repo is public). No picture is committed.
 
 ## Release notes
 

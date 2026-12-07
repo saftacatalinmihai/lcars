@@ -46,6 +46,20 @@ Safari's controls shown, the least the page gets; the tests use it.
   what's necessary to keep elements visible and easy to tap"; keep
   controls' relative positions; keep nothing on the fold's centre region.
   It says nothing of web content.
+- The outer display's right column (Safari's controls and the phone's
+  clock) is outside the page: "In Safari 27.1, web content does not
+  currently extend to fill the space behind these controls. Just like on
+  other platforms, Safari looks at the web page and extends its background
+  color to fill the space" (WebKit's post; `viewport-fit=cover` there is a
+  possibility WebKit is weighing, not shipped). As a home-screen app the
+  same: the captain's screenshot of 2026-12-03 is a 466x678-point screen,
+  the page 382 of it. But a page can widen itself under the column:
+  DuoWide (github.com/hyungchulc/duowide, a userscript, featured on
+  Engadget 2026-12-01) rewrites the viewport tag to the screen's width and
+  the window's height (`width=466,height=H,initial-scale=1,minimum-scale=1`),
+  and Safari then lays the page out 466 wide and draws what falls under
+  its glass strip; vw and innerWidth still count the 382 shown. `screen.width` is 466 on either display, folded or
+  open (a measurement published on DEV, 2026): no other iPhone's is.
 
 ## 2. The method
 
@@ -117,7 +131,10 @@ the second as `SHORT_MQ` (the same words), live.
   switch and the search share a row (the switch scrolls sideways if it
   must); the list's head folds away (`#listhead` when no layout owns it):
   the count is the search's placeholder (`qHint`), Select a tile of the ⋯
-  sheet (`MORE_TILES`' `#bPick`, shown only there). At 368: two day bars and
+  sheet (`MORE_TILES`' `#bPick`). Since main-page-content-first both are
+  every phone's (`phoneLay`), upright too, where the switch is one pill
+  on the search's row and Match's options are the Filters drawer's first
+  rows (ui-rules.md, "The pane's layouts": 401px of list at 382x580). At 368: two day bars and
   three entries, 5 rows. The editor's head and its bar share the one row
   (a grid on `#editpane`): with a 200px keyboard, 3.1 lines of the field
   clear (1.4 before). The ⋯ sheet's tiles five abreast, the speed dial two
@@ -551,3 +568,164 @@ API. A fold at a mouse keeps the desk.
   sizes (they sit at 14px from the top on every phone, under no inset: in
   the book they are moved into the safe area, elsewhere TODO.md).
 - **For the captain**: the flags as in section 9. Not checked on a Duo.
+
+## 12. Back in the system's column (built 2026-12-04; the split windows 2026-12-05)
+
+The captain's order: on the outer display, Back in the right column where
+the phone's clock and wifi are, taking no room from the app, on the iPhone
+Duo only. 0.437.0 put it there as the page's right safe-area inset (the
+page is not under the column: never showed); 0.438.0 gave it the page's
+own 52px strip beside the column (it took room from the app). Both rolled
+back on the captain's word. 0.439.0 widened the page under the column and
+0.439.1 read the tap by its place; the captain then confirmed that a tap
+on Back there works on his Duo's outer display (which app, Safari or the
+home-screen one, he did not say). docs/features/duo-edge-column added New
+under Back, moved the stack to the column's foot (his word of 2026-12-05)
+and drew the column in the inner display's two windows (0.441.0). On his
+Duo that day Back was right and New "glitching" (he did not say how): New
+was taken out of the column the same day, with its lift, its cancel and
+its `touchend` refusal, and Back's own handler of 0.439.1 put back. The
+only New is the list's own, at the foot. His screenshot of 2026-12-06
+(0.441.1, a new entry from the foot's New) showed what the glitch was, and
+that it was never New's: with the page widened, Safari, bringing the
+focused field into view, slides the whole page left by the column's width
+(the editor cut off, Back over the keyboard). Since then the page is not
+widened while a text field has the focus.
+
+- **The widening** (`duoCol`, at boot and on every resize): on a 466-wide
+  screen (`screen.width`, no other iPhone's) whose shown part
+  (`visualViewport.width * scale`) is 370..383 and upright, the viewport
+  tag becomes `width=466,height=<the window's>,minimum-scale=1` (section
+  1, DuoWide's way) and `html.duocol` is set; turned (594) or unfolded,
+  the page's own tag comes back. The height is the window's. While a text
+  field has the focus (`fieldFocused`, read on `focusin` and a task after
+  `focusout`) the page's own tag is back and there is no column: at its
+  own width the page has nowhere to slide, and the keyboard covers Back's
+  place. `duo.py --column` checks the tag, not the slide (Chromium does
+  not slide): on a Duo, the captain's eye.
+  Still widened, a part read as the whole 466 keeps it.
+- **The console stays 382**: `html.duocol body` has `margin-right:
+  var(--duocol)` (466 less the part shown, 84) and `contain:layout`, which
+  makes body the containing block of every fixed panel: the sheets, the
+  editor and `#ov` stop at the column with no rule of their own. The 430
+  steps of the ladder also read `(device-width:466px) and (max-width:480px)`,
+  the widened page alone (466 on the outer display, some 469 to 476 in a
+  split window; 480 is under the Duo's next width, 594), so it keeps the
+  narrow console's tightening and a 440-point phone (no 466 screen) keeps
+  its roomier header.
+- **Back's place**: `#bkcol`, moved out of body to `<html>` and fixed
+  over the column, is a flex column ending at its foot
+  (`justify-content:flex-end`, `padding-bottom:var(--duofoot)`). Its one
+  control is `.colb`: a `.pill.go` stood upright (the symbol over its
+  title, `--rpill`), 64x88 by its own width, so a column of another width
+  draws the same box. Back (`#bBackCol`) is at 368..456 of 580: where it
+  stood over New in 0.441.0, the place the captain found right, kept by
+  `--duofoot` (`124px + env(safe-area-inset-bottom)`, the one number to
+  change by hand). Nothing begins above 40% of the height: the upper part
+  is the phone's (the clock and the wifi mark end 151 points down on the
+  captain's screenshot), and the old place 164 points down is gone.
+- **Back**: drawn only when the console pushed the step below
+  (`history.state.lcars`, `paintBack()` from `writeState`, the `popstate`
+  handler and `reportView`), so it can never take the browser out of the
+  console. Its tap is `backStep()`, taken as the finger lands
+  (`pointerdown`): `.pressing` in the tap's frame, one `history.back()`, a
+  second tap before its `popstate` nothing. Hidden (`visibility`) while an
+  unrouted panel's scrim (the ⋯ sheet) or the filters drawer is up, and
+  under the clock screen (`body[data-amb="on"]`: a tap on the strip never
+  reaches it, so it would step back under a screen that stays). The
+  voice's "back" (`backSaid()`, "go back", "step back") takes the same
+  step at any size; with none, the open entry closed as "close" closes it,
+  else "nothing to go back to".
+- **The tap, by place**: the window's `pointerdown` reads the touch by
+  where it is, not by what it hit (0.439.0's click never came on the
+  captain's Duo, and DuoWide notes Safari's strip takes every touch): in
+  Back's box, drawn and visible, `backStep()` at once. The click that
+  follows a touch within a second is passed over; a click alone (a key,
+  VoiceOver) steps, in the page's first second too. Not drawn, it is
+  dead. Nothing else of the column listens: no lift, no cancel, no
+  `touchend` refused.
+- **The inner display's two windows** (the part shown 384..386 on the
+  same 466 screen, upright in shape): the same tag from the same line,
+  and then nothing assumed, since no Duo has shown it.
+  - *The measure*: the column is the layout's width
+    (`documentElement.clientWidth`) less the part shown. It counts only
+    at 64..95: a 64px control fits and the ladder's 480 holds.
+  - *The side*: `visualViewport.offsetLeft`, the shown part's left edge
+    in the layout. 0 (a point either way): the strip is on the right. The
+    column's width: the strip is on the left, and `html.duoleft` moves
+    body's margin and `#bkcol` to the left (two rules; body's containment
+    brings every fixed panel along). Anything else is no reading.
+  - *The refusal*: the look taken as the tag is written is often too
+    early, so one later look is booked (300 ms; `duoTry` holds the part
+    shown it is for, and a resize before it looks by itself). If that
+    fails too, the rounded part shown is remembered (`duoNo`) and the
+    window is no split window until that number changes: the off branch
+    takes the classes off and puts the page's own tag back whenever the
+    tag is not the page's own, which is the console as at 385 wide with
+    no Duo. No look is booked again at that size. A try whose readings
+    moved before its later look is refused the same way, so the tag is
+    never written and taken back in turns. Turning to 951 and back tries
+    once more.
+  - Where it takes, the console is drawn across the whole layout for up
+    to 300 ms before the column is set, at a load and at a turn into the
+    shape. The outer display's path does not wait and does not measure:
+    its lines are as they were.
+- **The tests**: `duo.py --column` (in `--gate`), its windows a table
+  (`WINS`): the outer one, 466x580 with the visual viewport reading 382,
+  and two split ones, 475x571 reading 385 with the shown part at the
+  layout's left edge and at its right (Safari's widened page stood in
+  for; Chromium lays the tag out 475 wide there, so the column measures
+  90, a number the page cannot have typed). In the outer window: Back's
+  box 64x88 whole in the column, not above 0.4 of the height, its foot at
+  the height less the computed `--duofoot`, the console left of it, over
+  an entry, Help and a chat thread; the column empty on a cold load and
+  during "scanning…"; five pages left by Back and by the browser's Back
+  to the same place; hidden under the ⋯ sheet, the drawer and the clock
+  screen, a tap there nothing; a double tap one step; a tap on the bare
+  column where New stood nothing, and the foot's New, tapped at its edge
+  by the column, opening a new entry with the focus in its field. In each
+  split window: the column on the strip's side and as wide as measured,
+  Back in it, every layer inside the part shown, no sideways scroll, Back
+  as the browser's, hidden under the ⋯ sheet, the foot's New working,
+  targets.py's probe and axe. The window where the tag is ignored (385x571, the 466 screen,
+  `is_mobile` off): no column, the page's own tag, the header's, list's
+  and foot's boxes of the same window with no Duo's screen, the tag
+  written twice (the try, the putting back) and not again. None at the
+  other sizes; a split window turned to 951x585 and back loses the column
+  and gets it again; "back" said from Help at a desk.
+- **For the captain: not checked on a Duo.** Back's tap on the outer
+  display is known from the phone, and its lower place found right
+  (2026-12-05). The split windows were seen in Chromium alone. What to
+  look at:
+  1. Outer display, upright: Back alone in the right column, where it
+     was; the list's New at the foot as before, the keyboard rising.
+  2. Opened, on its side, two windows, the console in the right one: is
+     there a column on the window's right with Back (once an entry is
+     open), the console beside it and not under it?
+  3. The same with the console in the left window: is the column on the
+     window's left?
+  4. In both: does a tap on Back work? Is anything of the console cut
+     off or drawn under the strip, and can the page be dragged sideways?
+  5. In both: if there is no column, is the console as it was before?
+  6. Which app this was in (Safari, the home-screen app), for the record.
+
+  Most wrong guesses about Safari end in item 5: the page measures, does
+  not believe what it reads, and leaves the window as it was. Two cannot
+  be caught by any reading, and items 3 and 4 are there for them:
+  - *The side* (the feature's design, G6). The page learns which side
+    the strip is on from one number, and "the strip is on the right" and
+    "Safari does not report that number" both read 0. If Safari does not
+    report it, the console in the left window gets its column on the
+    right, and its left edge lies under the strip.
+  - *Under the strip, or a page that pans* (G7). The page takes "wider
+    than the part shown" to mean "drawn under the strip", as on the outer
+    display. If Safari instead shows a wider page that slides, every
+    reading is the same and the console can be dragged sideways.
+
+  Either one seen, the split windows' column comes out (one term of
+  `duoCol` and the two `duoleft` rules) and the outer display's stays.
+  Also unknown: whether a touch in a split window's strip reaches the
+  page (if not, Back is drawn and dead; the browser's Back still
+  works), whether the phone draws anything in the
+  lower part of either strip (`--duofoot` raised by hand), and whether
+  the home-screen app widens as Safari does.

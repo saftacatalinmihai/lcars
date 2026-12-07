@@ -37,7 +37,7 @@ ROOT = os.path.dirname(UI)
 
 LIST = ["scroll", "scroll-up", "scroll-desktop", "rail"]
 IDLE = ["idle", "idle-desktop"]
-EDIT = ["open", "type", "morph", "morph-desktop", "split"]
+EDIT = ["open", "type", "morph", "morph-desktop", "split", "times-drag"]
 CHAT = ["chat-thread", "eng-thread"]
 ALL = "*"
 

@@ -1,10 +1,10 @@
 ## 4. Several entries at once {#many}
 
-To change many entries together, tap **Select**{ui} above the list (or press **x**), pick them, then choose an action.
+To change many entries together, tap **Select**{ui} (above the list at a desk and on a tablet; on a phone under **More**{ui}), or press **x**; pick them, then choose an action.
 
 ### Pick entries
 
-1. Tap **Select**{ui}. Each row gets a box, and the bar shows the count on top: "nothing picked", then "3 picked".
+1. Tap **Select**{ui} (on a phone: **More**{ui}, then **Select**{ui}), or say "computer, pick several". Each row gets a box, and the bar shows the count on top: "nothing picked", then "3 picked".
 2. Tap the rows you want. **All**{ui} picks every row the list shows; once all are picked it reads **None**{ui}, which unpicks them (or say "computer, pick none"). At a desk, Shift-click picks everything from the last pick to here, and Ctrl-click (⌘-click) picks a row without leaving the list.
 3. **Done**{ui}, beside the count, leaves select mode.
 

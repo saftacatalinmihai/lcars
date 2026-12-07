@@ -17,7 +17,9 @@ model: inherit
 3. One HTML page with the steps and their pictures side by side, published
    with `scripts/report.py publish FILE --title "<id> demo"` (the live
    checkout's, as your brief names it).
-   Put the link in demo-script.md. Never commit a picture or the page.
+   Put its title and its path from `reports/` on (`reports/YYYY/MM/<file>.html`)
+   in demo-script.md, never the link's host: the repo is public, and the
+   export's audit refuses the tailnet. Never commit a picture or the page.
 4. Confirm every step has its pictures.
 Never deploy, push, rebase main or run `engineer.py deploy`; never touch
 `lcars.db` or `~/.env`, and never change a file in the live checkout (its

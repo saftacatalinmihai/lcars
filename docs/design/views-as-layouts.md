@@ -434,7 +434,11 @@ reached by its segment and its order ("the month").
   still 320 wide and a segment 57 by 44 px (measured in the mockup);
   "PLANNER" fills it and takes the caption size there.
 - **The search row is the second**, unchanged: the box, Match, Filters
-  with its count. The filters are the drawer, as today.
+  with its count. The filters are the drawer, as today. (Since
+  main-page-content-first a phone upright has one row for both: the
+  switch as a pill naming what shows, the box and Filters, with Match's
+  options in the drawer and the count row not drawn at rest; ui-rules.md,
+  "The pane's layouts".)
 - **The layout's own row is the third.** Tasks' and Media's is one row;
   Month's are two and the Planner's three, as in their sheets today.
 - **What it costs and what it gains**, measured in the mockups: the

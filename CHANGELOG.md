@@ -5,6 +5,10 @@ shows it under the LCARS badge (`APP_VERSION` in `lcars-ui/index.html`), so a
 page showing an older number is running a cached copy. A feature bumps the
 minor, a fix the patch, in the same commit as `APP_VERSION`.
 
+## 0.441.4 — 2026-12-07
+
+- A snapshot of LCARS at 0.441.4.
+
 ## 0.434.10 — 2026-12-01
 
 - A snapshot of LCARS at 0.434.10.
