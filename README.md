@@ -15,6 +15,8 @@ their own.
 and [the hype video, 1:01](https://public.mihai-safta.dev/lcars-landing/hype-70da5b7d.mp4)
 ([upright](https://public.mihai-safta.dev/lcars-landing/hype-tall-7888c5ad.mp4)).
 
+![LCARS — write a log in the console, then pin it to a wall of the 3D starship](https://github.com/yasirwhite/OpenDemo/releases/download/showcase-media/lcars-demo.gif)
+
 Built by a crew of Claude Code engineers run by an AI first officer: the
 rules they work to are [CLAUDE.md](CLAUDE.md), their roles [crew/](crew/),
 their seat and deploys [scripts/engineer.py](scripts/engineer.py). How it was made:
