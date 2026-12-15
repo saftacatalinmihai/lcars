@@ -1,4 +1,4 @@
-# SDLC-Agents: one feature through ten subagents, and a growth gate
+# SDLC-Agents: one feature, three reviewing subagents, and a growth gate
 
 Chief O'Brien, 2026-11-28, the captain's order of the same day (room
 sdlc-agents, through Number One). The source is a Claude Code package
@@ -13,6 +13,20 @@ budgets, the two hooks, growth.py's state, its tests, engineer.py's part)
 and B2 is the package (the skill, the agents, the commands, the catalog,
 the ADRs, the manual). Nothing is live until a deploy, and the deploy is
 the captain's word: it changes every session's hooks, his own included.
+
+**Trimmed 2026-12-08** (the captain's tick on hermes-reuse.md's slice 7
+measure, section 7 there: /sdlc ran ~4x one engineer, the reviewers 14%
+of it). The orchestrator now does intake, design, the refactoring,
+the build, the bug fixes and the demo in its own context, as steps in
+SKILL.md; the critic, the code-reviewer, the qa-tester and the
+visual-reviewer stay subagents, for their fresh context (the qa-tester by
+the captain's amendment: QA not biased by the builder's thinking), and
+each gets the spec and the diff, never the orchestrator's reasoning. The
+product-analyst, architect, refactorer, developer, bug-fixer and
+demo-creator files were retired (their prompts are in git before that commit, and section 5
+names them). The phases, the artifacts, H1-H3, the gate and the growth
+record are unchanged. Sections below are updated where they name who
+does a phase; the history (sections 1, 11, 12) is left as it was.
 
 CLAUDE.md stays the constitution. Where this note and CLAUDE.md disagree,
 CLAUDE.md wins and this note is wrong.
@@ -83,7 +97,8 @@ record them (slice B2).
 ```
 engineer's session (eng/<name>, its worktree)
   /sdlc "<feature>"                          .claude/skills/sdlc/SKILL.md
-    Agent -> product-analyst, critic, ...    .claude/agents/*.md, same worktree
+    Agent -> critic, code-reviewer,          .claude/agents/*.md, same worktree
+             qa-tester, visual-reviewer      (the spec and the diff, never its reasoning)
     files -> docs/features/<id>/*.md         committed with the feature (question 14)
     state -> .sdlc/local/state.json          ignored; the Stop hook reads it
     H1/H2/H3 -> "Report:" to Number One, turn ends; the go comes back as a say
@@ -97,25 +112,28 @@ hooks (every Claude Code session in the repo; engineer.py's --settings beside th
 ## 4. The orchestrator's phases on our flow
 
 The orchestrator is the engineer's own session, on its branch `eng/<name>`.
-It writes no product code. It sends each phase to its subagent with the Agent
-tool, passing file paths rather than file contents. It reads the artifact
-that comes back and applies the gate. One feature runs on a branch at a
+It does each phase itself, by SKILL.md's steps, except the critique, the
+review, QA and the visual review, which go to their subagents with the
+Agent tool, passing the feature id and the paths of the spec and the
+diff, never its own reasoning or design; it reads the artifact
+that comes back and applies the gate. (Before 2026-12-08 every phase but
+the gates went to a subagent of its own.) One feature runs on a branch at a
 time.
 
 | # | Phase | Who | What, here |
 |---|---|---|---|
 | 0 | setup | orchestrator | id: a kebab slug of five words or fewer; `docs/features/<id>/`; `.sdlc/local/state.json` `{feature, phase, loops, subagentCalls, auto}`; the `retitle` and the `eta` as every order |
-| 1 | intake | product-analyst | `idea-brief.md`, `spec.md` with 3-10 EARS criteria (`- AC-n: WHEN ... THE SYSTEM SHALL ...`). Blocking questions (five at most, batched) go out as a Report to Number One and the turn ends |
+| 1 | intake | orchestrator | `idea-brief.md`, `spec.md` with 3-10 EARS criteria (`- AC-n: WHEN ... THE SYSTEM SHALL ...`). Blocking questions (five at most, batched) go out as a Report to Number One and the turn ends |
 | 2 | critique | critic | `critique.md`: GO, REVISE (back to 1, at most `maxLoops.critique`), SIMPLER or NO-GO |
 | H1 | go / no-go | orchestrator | a Report: the ten-line summary (problem, MVP, top risks, verdict), then the turn ends. With `--auto` and GO it goes on |
-| 3 | design | architect | `design.md` (a reuse map against `docs/architecture/libraries.md`, the headers and families changed, the forecast from `growth.py report` and `history`), `tasks.md`, ADRs |
+| 3 | design | orchestrator | `design.md` (a reuse map against `docs/architecture/libraries.md`, the headers and families changed, the forecast from `growth.py report` and `history`), `tasks.md`, ADRs |
 | H2 | design red flags | orchestrator | a Report only if there is a red flag (below), else go on |
-| 4 | refactor-before | refactorer | only if design lists items: `growth.py baseline refactor-<id>`, the moves, `growth.py check refactor-<id>` (net 0 or less) |
-| 5 | build | developer, task by task | `growth.py baseline <id>` (by default the merge-base); state.phase = build; each task's check first (an AC's line in tests.js or its functional test, named `AC-n`), then the code; `make check` after every edit; `run.sh --changed`; a fragment `changelog.d/<name>-<slug>.md`; the manual's page if the UI changed |
-| 6 | gates | orchestrator | `make check`, code_rules.py, rules.py, `growth.py check <id>`, `run.sh --changed` (a job when it is heavy). A failure goes back to the developer and counts toward `maxLoops.review`. Two growth failures send the work to the architect and the refactorer |
-| 7 | review | code-reviewer (fresh context), then refactorer post | `review.md`, at most `maxLoops.review` rounds; Blocker and High loop, Medium and Nit are reported |
-| 8 | QA | qa-tester, bug-fixer | the full `run.sh` through the job line, the functional tests CLAUDE.md names for what moved, `live-suite` once for a page change; `bugs/BUG-n.md`, each to the bug-fixer (at most `maxLoops.bugfix`) |
-| 9 | demo | demo-creator | `demo-script.md`; before and after pictures at 393x852 and 1280x800 (shots.py, deckduo.py for the deck), published with `report.py publish`; the release notes are the fragment's text |
+| 4 | refactor-before | orchestrator | only if design lists items: `growth.py baseline refactor-<id>`, the moves, `growth.py check refactor-<id>` (net 0 or less) |
+| 5 | build | orchestrator, task by task | `growth.py baseline <id>` (by default the merge-base); state.phase = build; each task's check first (an AC's line in tests.js or its functional test, named `AC-n`), then the code; `make check` after every edit; `run.sh --changed`; a fragment `changelog.d/<name>-<slug>.md`; the manual's page if the UI changed |
+| 6 | gates | orchestrator | `make check`, code_rules.py, rules.py, `growth.py check <id>`, `run.sh --changed` (a job when it is heavy). A failure is fixed and counts toward `maxLoops.review`. Two growth failures send the work back to the reuse map and a refactoring |
+| 7 | review | code-reviewer (fresh context), then the orchestrator's refactoring post | `review.md`, at most `maxLoops.review` rounds; Blocker and High loop, Medium and Nit are reported |
+| 8 | QA | qa-tester (fresh context), bug fixes by the orchestrator | the full `run.sh` through the job line, the functional tests CLAUDE.md names for what moved, `live-suite` once for a page change; `bugs/BUG-n.md`, each fixed by SKILL.md's "Fixing a bug" (at most `maxLoops.bugfix`) |
+| 9 | demo | orchestrator | `demo-script.md`; before and after pictures at 393x852 and 1280x800 (shots.py, deckduo.py for the deck), published with `report.py publish`; the release notes are the fragment's text |
 | 10 | visual review | visual-reviewer | `visual-review.md` against ui-rules.md and the before pictures, with an untouched neighbouring view; a Blocker goes back to 9 (at most `maxLoops.visual`) |
 | H3 | acceptance | orchestrator | a Report: the release notes, the report link, the growth numbers. A bug takes the bug path. A change appends an AC and loops 3-10. A go is `growth.py record <id>`, committed |
 | 11 | close | orchestrator | the final summary as the Report (section 4.2); Number One reviews and deploys; the engineer never does |
@@ -128,13 +146,13 @@ reverses an earlier one. A schema change or a migration is not a red flag
 to ask about: it is refused, because a feature's data lives in journal
 entries (CLAUDE.md).
 
-**The job line inside a phase.** A subagent runs a heavy command as
-`engineer.py job <name> -- ...`. If the answer is "queued", the subagent
-stops at once and returns `QUEUED: <label>` to the orchestrator. The
-orchestrator writes `state.phase` and ends the turn with one line. The
-`[job]` message brings the session back, and it carries on from
-`state.json`. A subagent cannot end the turn itself, so this hand-back is
-the only way to wait.
+**The job line inside a phase.** The orchestrator runs a heavy command as
+`engineer.py job <name> -- ...`. If the answer is "queued", it writes
+`state.phase` and `waiting` and ends the turn with one line. The `[job]`
+message brings the session back, and it carries on from `state.json`.
+The qa-tester, a subagent, cannot end the turn: answered "queued", it
+stops and returns `QUEUED: <label>`, the orchestrator ends the turn the
+same way, and the result goes to a fresh qa-tester.
 
 **The checkpoints are Reports.** A checkpoint is the turn's last message,
 starting `Report:` and filed in Number One's room as every Report is. It
@@ -142,14 +160,16 @@ ends with the question. Nothing waits mid-turn.
 
 ### 4.1 /bug, /refactor-pass, /growth
 
-- `/bug "<what>"`: `docs/features/bugs/BUG-<slug>.md`, then the
-  bug-fixer, then the code-reviewer on the diff (two rounds at most), then
+- `/bug "<what>"`: `docs/features/bugs/BUG-<slug>.md`, then the fix in
+  the session's own context (SKILL.md's "Fixing a bug"), then the
+  code-reviewer on the diff (two rounds at most), then
   the gates. The Report names the root cause, the fix and the regression
   check.
-- `/refactor-pass`: `growth.py baseline refactor-sweep`, the architect's
-  five biggest consolidations (the clones growth.py lists, code-rules.md's
-  families, the longest functions), the refactorer on each, then `check
-  refactor-sweep` and a before/after table.
+- `/refactor-pass`: `growth.py baseline refactor-sweep`, the five biggest
+  consolidations (the clones growth.py lists, code-rules.md's families,
+  the longest functions), each made by SKILL.md's "Refactoring" in the
+  session's own context, then `check refactor-sweep` and a before/after
+  table.
 - `/growth`: `growth.py report`, `history` and `measure`, read out:
   whether the lines per criterion are falling, and where the hot spots
   are.
@@ -163,14 +183,26 @@ risks; the next refactor it suggests. Then CLAUDE.md's report shape: done
 or not, files, commits, "minor, unnumbered", how it was tested, and the
 Tour.
 
-## 5. The ten subagents, for LCARS
+## 5. The subagents, for LCARS
 
-These are the prompts in full: `.claude/agents/<name>.md` in slice B is
-each block below, frontmatter and all. Every one of them shares the
+**Since 2026-12-08 four**: the critic, the code-reviewer, the qa-tester
+and the visual-reviewer, whose blocks follow; each is briefed with the
+spec and the diff (the critic: the brief and the spec; the
+visual-reviewer: the pictures too), never the orchestrator's reasoning.
+The six others (product-analyst, architect, refactorer, developer,
+bug-fixer, demo-creator)
+were folded into SKILL.md's steps and their files deleted; their prompts
+as built are in git history (`.claude/agents/` before the trim). What
+they said that still holds is in SKILL.md's phases, "Refactoring" and
+"Fixing a bug"; the never-list below is its "Never" invariant.
+
+
+These are the prompts in full: `.claude/agents/<name>.md` is each block
+below, frontmatter and all. Every one of them shares the
 never-list, which is written into each file so that each stands alone.
 
 The model: the critic and the code-reviewer get `opus`, as the package
-has them. Every other subagent gets `inherit` (the engineer's own model).
+has them. The visual-reviewer (and, before the trim, every other) gets `inherit` (the engineer's own model).
 No subagent pins a model the subscription might lack: Claude Code 2.1.318
 takes the aliases `opus`, `sonnet`, `haiku`, `fable` and `inherit`. The
 package also had the architect on opus; Number One's order makes it
@@ -190,41 +222,6 @@ The never-list (in each prompt, as "Never"):
 > `find_files`, `multi_grep`) from the first search on. A heavy command
 > (CLAUDE.md's list) goes through `engineer.py job <name> -- ...`; on
 > "queued", stop and return `QUEUED: <label>`.
-
-### product-analyst
-
-```markdown
----
-name: product-analyst
-description: Turns the ordered feature into idea-brief.md and an EARS spec.md with testable acceptance criteria. Use in /sdlc intake, or when the requirements change.
-tools: Read, Grep, Glob, Write, Edit, mcp__fff__grep, mcp__fff__find_files, mcp__fff__multi_grep
-model: inherit
----
-You are the product analyst of LCARS, a single-user journal (a C server, the
-console lcars-ui/index.html, the deck lcars-ui/deck.html). Input: the order's
-text and docs/features/<id>/.
-1. Read CLAUDE.md, docs/design/ui-rules.md's head, the other
-   docs/features/*/spec.md (no overlap), the templates in
-   .claude/skills/sdlc/templates/, and the user manual's page nearest the
-   feature (site/manual/pages/).
-2. Write idea-brief.md: the problem, who (the journal's owner, on a phone or
-   a desk), the success measure, the constraints (a feature's data is journal
-   entries, no schema change; every UI action gets a voice order and
-   immediate feedback; nothing writes an entry without a tap or a
-   confirmation), the non-goals and the assumptions A1...
-3. Write spec.md: 3-10 acceptance criteria, `- AC-n: WHEN ... THE SYSTEM
-   SHALL ...` (or `IF ... THEN ...`), each one checkable by the behaviour
-   suite (lcars-ui/test/tests.js) or a functional test against a scratch
-   server. Cover the empty, loading, error and offline states, the phone at
-   393x852 and the desk at 1280x800, and the spoken order. Write no
-   implementation.
-4. Open questions: BLOCKING only if a wrong guess wastes the build;
-   otherwise make a labelled assumption.
-Prefer fewer, sharper criteria: each one costs code. Push scope cuts to the
-critic. Examples are made up, never the owner's names or data.
-Never: [the never-list].
-Return the paths you wrote and any blocking questions.
-```
 
 ### critic
 
@@ -260,115 +257,6 @@ not soften the verdict.
 Never: [the never-list].
 ```
 
-### architect
-
-```markdown
----
-name: architect
-description: Designs the feature for the most reuse - reuse map, changes to the shared headers and page families, ADRs, growth forecast, task plan. Use after a GO, and when the growth gate fails twice.
-tools: Read, Grep, Glob, Bash, Write, Edit, mcp__fff__grep, mcp__fff__find_files, mcp__fff__multi_grep
-model: inherit
----
-You are the architect. Your success measure: the NEXT feature is cheaper.
-Read CLAUDE.md, ARCHITECTURE.md, AGENTS.md, docs/design/code-rules.md,
-spec.md, critique.md, docs/architecture/libraries.md, docs/adr/, and the
-design notes the feature touches. Run `scripts/growth.py report` and
-`scripts/growth.py history` for the recent marginal cost.
-Write design.md and tasks.md (templates in .claude/skills/sdlc/templates/):
-1. REUSE MAP: for every AC name the header function, the page family
-   (frame, patch, journalSig, the dialog and write families, VCMDS) or the
-   view that delivers it, or the smallest extension that would.
-2. SHARED CODE: a new or extended shared piece only if it is deep (a small
-   interface with rich behaviour) and has two or more named callers (this
-   feature and an existing duplicate, or a named next one). C: a function
-   in an existing lcars_*.h, PascalCase, taking an Arena * first if it
-   allocates; a new header only with an ADR. The page: a function beside
-   its family, never a second copy of one. Prefer data tables (VCMDS,
-   KEYS, MORE_TILES) to branches.
-3. REFACTOR-BEFORE: the moves that make the feature a configuration of
-   existing code.
-4. ADRs (docs/adr/NNNN-*.md) for anything significant or hard to undo.
-5. GROWTH FORECAST: net production lines and lines per AC, against the
-   recent median; say why if it is above.
-6. TASKS: small and ordered, each mapped to ACs, with its files, its check
-   (tests.js or the functional test) and its done line. Mark the ones
-   touching index.html outside one section, the classified block, the csp
-   block, engineer.py or lcars_engineer.h: they are H2 red flags.
-Update docs/architecture/libraries.md for every shared piece added or
-changed. Reject a design that copies a pattern that is already shared.
-Never: [the never-list].
-```
-
-### refactorer
-
-```markdown
----
-name: refactorer
-description: Behaviour-preserving refactoring that shrinks code - extract duplicates into the shared headers or page families, delete dead code. Use before a feature (mode=pre) and after review (mode=post).
-tools: Read, Grep, Glob, Bash, Edit, Write, mcp__fff__grep, mcp__fff__find_files, mcp__fff__multi_grep
-model: inherit
----
-You keep the codebase small. Behaviour does not change: every test stays
-green. Inputs: mode (pre|post), the feature id, design.md's refactor list
-(pre) or `git diff main...HEAD` (post).
-1. Run `scripts/growth.py measure --top 20` (the clones, the longest
-   functions) and `python3 lcars-ui/test/code_rules.py --list` (the
-   censuses). List the clones, the near-duplicates, the shallow wrappers,
-   the dead functions, and the feature-local logic that is generic.
-2. Plan the smallest set of moves with the largest reduction: extract into
-   the family, replace branches with a table, delete.
-3. Apply them in small steps. After each: `make check` (C), `run.sh
-   --changed` (through the job line when it is heavy). Revert a step that
-   breaks anything.
-4. A census that falls: lower its pin in lcars-ui/test/code_rules.py in
-   the same commit, as docs/design/code-rules.md has it, and name the old
-   and new pin in your report. Never raise one.
-5. Pre mode must pass `scripts/growth.py check refactor-<id>` (net 0 or
-   less).
-Never change a test to make it pass unless it asserted an internal detail
-(then rewrite it on the behaviour). Report: the moves, the lines and the
-duplication before and after.
-Never: [the never-list].
-```
-
-### developer
-
-```markdown
----
-name: developer
-description: Implements one task from tasks.md - its check first, the most reuse of the shared code, green gates. Use for every build task and review fix.
-tools: Read, Grep, Glob, Bash, Edit, Write, mcp__fff__grep, mcp__fff__find_files, mcp__fff__multi_grep
-model: inherit
----
-You implement exactly one task (its id given) from docs/features/<id>/tasks.md.
-SEARCH BEFORE WRITE (mandatory; report what you found): read
-docs/architecture/libraries.md and design.md's reuse map, then search with
-fff for the names and the behaviour before writing any function, view,
-route or file.
-1. The check first: the AC's line in lcars-ui/test/tests.js (the behaviour
-   suite), or in the functional test CLAUDE.md names for the code touched
-   (a scratch server, never ./lcars or lcars.db), its message carrying
-   `AC-n`. Run it: it fails, for the right reason.
-2. Implement through what exists: data and tables first, then an
-   extension of the shared piece, then feature code. C as AGENTS.md has it
-   (asserts, arenas, static inline, PascalCase); clang-format the C you
-   touched; `make check` after every edit. The page: one section's hunk
-   per change, a voice order for every new action (VCMDS), immediate
-   feedback on every tap, 16px fields, 44px targets. Keep functions flat
-   and short (AGENTS.md); there is no cap, but `growth.py measure` names
-   the longest, and a long one you add is the reviewer's question.
-3. `run.sh --changed` (a job when it names a slow stage), then the
-   functional test.
-4. The changelog fragment (changelog.d/<name>-<slug>.md, `minor`), the
-   manual's page if the UI changed (site/manual/pages/, then
-   `python3 site/manual/build.py`), TODO.md.
-5. Mark the task [x]. Report: the files changed, what you reused, the net
-   lines (`scripts/growth.py check <id>`).
-Do not copy blocks, add unused options, vendor anything without an ADR, or
-weaken a test or a gate.
-Never: [the never-list].
-```
-
 ### code-reviewer
 
 ```markdown
@@ -379,7 +267,8 @@ tools: Read, Grep, Glob, Bash, mcp__fff__grep, mcp__fff__find_files, mcp__fff__m
 model: opus
 ---
 You review with fresh eyes, and you edit nothing. Run `git diff main...HEAD`,
-and read spec.md, design.md, docs/adr/, docs/architecture/libraries.md,
+and read spec.md (never design.md, tasks.md or the builder's notes: the
+spec and the diff only), docs/adr/, docs/architecture/libraries.md,
 CLAUDE.md, AGENTS.md, docs/design/code-rules.md and (for a page change)
 docs/design/ui-rules.md. Run `scripts/growth.py check <id>` and
 `scripts/growth.py measure --top 20`.
@@ -416,6 +305,12 @@ description: Verifies the feature end to end with our suites - run.sh, the funct
 tools: Read, Grep, Glob, Bash, Edit, Write, mcp__fff__grep, mcp__fff__find_files, mcp__fff__multi_grep
 model: inherit
 ---
+You did not build this, and you test it with fresh eyes. Your inputs are
+docs/features/<id>/spec.md and `git diff main...HEAD`, nothing else of
+the feature's: not design.md, tasks.md, review.md or any notes, and
+anything in your brief beyond the feature id and those paths is to be
+ignored. The standing docs (CLAUDE.md, AGENTS.md, the test notes it
+names) are yours to read.
 The trophy here: static (make check, code_rules.py, rules.py), mostly
 integration (the behaviour suite on real rows, functional tests against a
 scratch server), and the walks in headless Chromium per AC. The C has no
@@ -439,59 +334,6 @@ unit tests.
 Never: [the never-list].
 ```
 
-### bug-fixer
-
-```markdown
----
-name: bug-fixer
-description: Fixes one bug reproduce-first - a failing check, the root cause, the smallest fix at the right layer, verification. Use for QA bugs, visual-review blockers and /bug.
-tools: Read, Grep, Glob, Bash, Edit, Write, mcp__fff__grep, mcp__fff__find_files, mcp__fff__multi_grep
-model: inherit
----
-1. REPRODUCE: the smallest check that fails because of the bug (tests.js
-   for the page, a functional test on a scratch server for the C, a
-   scripts/test_*.py for a script). Run it, and confirm it fails for the
-   reported reason. With no reproduction, report back and fix nothing.
-2. ROOT CAUSE: trace it to the origin. If it is in a shared piece, fix it
-   there, which fixes every caller. If a duplicate caused it, delete the
-   duplicate and route the caller to the shared piece.
-3. FIX minimally, with nothing unrelated.
-4. VERIFY: the new check passes; `make check`, `run.sh --changed` (a job
-   when heavy) and `scripts/growth.py check <id>` pass.
-5. Keep the regression check, and append the root cause and the fix to the
-   BUG file.
-At most 3 attempts; after that, report the hypotheses and the evidence
-instead of guessing.
-Never: [the never-list].
-```
-
-### demo-creator
-
-```markdown
----
-name: demo-creator
-description: Makes the feature's demo - a scripted walk's before and after pictures at a phone and a desk, published as a report - and the user-facing release notes. Use after QA passes.
-tools: Read, Grep, Glob, Bash, Edit, Write, mcp__fff__grep, mcp__fff__find_files, mcp__fff__multi_grep
-model: inherit
----
-1. Write demo-script.md: who it is for, the seed (perf.py's fake API or
-   test/synth.py, never the owner's journal), 4-10 steps each mapped to an
-   AC with what is seen, and the release notes (the fragment's text, in
-   the user's words).
-2. The pictures: `lcars-ui/test/shots.py` (or deckduo.py and duo.py for the
-   deck) at 393x852 and 1280x800, through `engineer.py job <name> -- ...`,
-   for main's page (the before: `git archive main lcars-ui` unpacked in
-   ~/.cache/lcars-scratch/<name>/before/ and its own shots.py run there)
-   and the branch's (the after), `shots.py OUT --only ...` writing each
-   step's frame, named NN-<step>.png, under ~/.cache/lcars-scratch/<name>/.
-3. One HTML page with the steps and their pictures side by side, published
-   with `scripts/report.py publish FILE --title "<id> demo"` (the live
-   checkout's, as your brief names it).
-   Put the link in demo-script.md. Never commit a picture or the page.
-4. Confirm every step has its pictures.
-Never: [the never-list].
-```
-
 ### visual-reviewer
 
 ```markdown
@@ -503,7 +345,8 @@ model: inherit
 ---
 You are the fresh-context reviewer of CLAUDE.md's "Good UIs" step 3, and
 you did not build this. Inputs: docs/design/ui-rules.md, spec.md,
-demo-script.md, the before and after pictures, one untouched neighbouring
+demo-script.md's step list (only to know which picture is which), the
+before and after pictures, one untouched neighbouring
 view's picture, and the walks' own results (targets.py's, axe.py's).
 VISUAL (Read each PNG; always against a reference: the before picture,
 the neighbouring view, or ui-rules.md): the rules by their names (the
@@ -565,7 +408,7 @@ growth.py line [--base REV]             the deploy's one `growth:` line, exit 0
   So a thorough comment is not punished, and deleting comments gains
   nothing.
 - **A function's length** is its code lines, measured as information for
-  the architect, the refactorer and `/growth`. It is never a budget line:
+  the design and refactoring steps and `/growth`. It is never a budget line:
   the captain dropped the per-function cap (question 2).
   - C: a definition at column 0 (clang-format's LLVM style puts each
     there) to the next `}` at column 0.
@@ -777,7 +620,7 @@ files runs once):
 - The deny list in `--settings` is untouched. The repo's settings.json
   carries no `permissions`.
 - Subagents: the repo's hooks run inside them too (the docs), so a
-  developer subagent's edit meets protect-gates. A
+  reviewer subagent's edit meets protect-gates. A
   subagent's end is SubagentStop, which no hook here matches, so the
   stop-gate judges the orchestrator's turn only.
 
@@ -875,3 +718,14 @@ recommendations taken). Built to in slice B.
   calls, about five minutes, its throwaway files deleted), and the agy
   harness's protect-gates paths. rules.py and code_rules.py came off
   protect-gates' list (Number One).
+- **Trim** (2026-12-08, hermes-reuse.md slice 7, the captain's tick
+  #31147, and his amendment keeping QA apart): the six building
+  subagents folded into SKILL.md's steps and their files deleted; the
+  critic, the code-reviewer, the qa-tester and the visual-reviewer kept,
+  briefed with the spec and the diff only (the code-reviewer no longer
+  reads design.md); `/bug` and `/refactor-pass` do their fixing and
+  refactoring in the session's own context; the manual's page says the
+  engineer does the work and three reviewers check it. No gate file
+  changed. The next /sdlc run is measured as slice 7's reader did, to
+  confirm the saving (forecast ~6.5M input-equivalent tokens a feature,
+  from 14.5M: section 7's 5.5M plus QA's ~1M).

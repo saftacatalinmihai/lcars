@@ -756,7 +756,7 @@ rooms' labels.
   for the open room's waiting rows `kind=crew_msg&done=0` (one gone from it
   is read by id: delivered or cancelled), and lands them in `st.all` as the
   sync does (`rmLand`). A row's `at::` is its time, `src::` and
-  `misrouted::` are not drawn (the latter marks the bubble); a long one is
+  `edited::` (the captain corrected it: chat.md 2.12) and `misrouted::` are not drawn (the latter marks the bubble); a long one is
   folded at 12 lines or 900 characters, only its head drawn until More; the
   newest 60 rows are drawn, Earlier adds 60.
 - **Sending** goes through the say route with the room: `thread` is the

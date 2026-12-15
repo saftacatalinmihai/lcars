@@ -40,6 +40,12 @@ class Isolation(unittest.TestCase):
             self.assertFalse(teststate.real(v), f"engineer.{k} is in the real state: {v}")
         self.assertFalse(teststate.real(E.jobs_dir()))
 
+    def test_codex_home_is_scratch(self):
+        # codex_trust edits the codex home's config.toml (Codex Remote)
+        home = os.path.realpath(E.C.CODEX_HOME)
+        self.assertNotEqual(home, teststate.REAL_CODEX)
+        self.assertFalse(os.path.realpath(E.codex_paths()[0]).startswith(teststate.REAL_CODEX + os.sep))
+
     def test_the_leak_replayed(self):
         # the guard must hold before this is run at all: it is the write
         # that leaked

@@ -38,7 +38,7 @@ cd "$(dirname "$0")"
 : "${LCARS_LANDING_HOST:?set LCARS_LANDING_HOST}"
 # the explainer's current cut (README.md, "The explainer": a new cut is a new
 # hashed name, and this line changed with it)
-EXPLAINER_CUT=https://public.mihai-safta.dev/lcars-landing/explainer-ab5ba0ae.mp4
+EXPLAINER_CUT=https://public.mihai-safta.dev/lcars-landing/explainer-1d25c177.mp4
 LCARS_LANDING_EXPLAINER_URL="${LCARS_LANDING_EXPLAINER_URL:-$EXPLAINER_CUT}"
 case "$LCARS_LANDING_HOST" in
 */* | *:* | "" | *[!A-Za-z0-9.-]*) echo "deploy: LCARS_LANDING_HOST is a bare host name, not a URL" >&2; exit 2 ;;

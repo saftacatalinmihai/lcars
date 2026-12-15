@@ -139,6 +139,9 @@ class Fake:
         else:
             f = max(0, len(ev) - 20)
             evs, nxt, first = ev[f:], len(ev), f
+        # each with its key and time, as engineer.py's events_of gives them
+        sid = q.get("past") or st["session"]
+        evs = [dict(e, k=f"{sid}:{ev.index(e)}:0", at=NOW - 600) for e in evs]
         return j({"name": parts[0], "title": st["title"], "task": st["task"], "status": st["status"],
                   "session": st["session"], "past": st["past"], "viewing": q.get("past", ""),
                   "git": {"branch": "eng/" + parts[0], "ahead": 1}, "deploy": {}, "preview": "", "model": "opus", "ctx": 167000,
@@ -326,10 +329,10 @@ def swipe_pass(b):
     # it there and wait or tap it, so the tap below is the summary's
     b.ev("() => dismissToast()")
     b.wait(250)
-    b.tap("#chrows details.chold:not([data-eng-off]):not([data-rmcrew]):not([data-rmclosed]):not([data-rmarchd]):not([data-cold]) > summary")
-    check(b.ev("() => document.querySelector('#chrows details.chold:not([data-eng-off]):not([data-rmcrew]):not([data-rmclosed]):not([data-rmarchd]):not([data-cold])').open"),
+    b.tap("#chrows details[data-fold=archived] > summary")
+    check(b.ev("() => document.querySelector('#chrows details[data-fold=archived]').open"),
           "swipe: after an Archive, the next tap (Archived's summary) opens Archived")
-    b.ev("() => { const d = document.querySelector('#chrows details.chold:not([data-eng-off]):not([data-rmcrew]):not([data-rmclosed]):not([data-rmarchd]):not([data-cold])'); d.open = true; chats.oldOpen = true; }")
+    b.ev("() => { const d = document.querySelector('#chrows details[data-fold=archived]'); d.open = true; chatFold('archived', true); }")
     arch_open = b.swiped()
     check(not arch_open, f"swipe: the archived row is not shown swiped open (open: {arch_open})")
     # Bring back from Archived by swipe (the archive's toast, over the
@@ -411,10 +414,10 @@ def swipe_pass(b):
     b.wait(400)
     check(b.ev("() => !!eng.list.find(x => x.name == 'reyes-a1').dismissed") and b.url() == "chats",
           f"swipe: dismissed from its card, the list stays (url {b.url()})")
-    b.tap("#chrows details[data-eng-off] > summary")
-    check(b.ev("() => document.querySelector('#chrows details[data-eng-off]').open"),
+    b.tap("#chrows details[data-fold=dismissed] > summary")
+    check(b.ev("() => document.querySelector('#chrows details[data-fold=dismissed]').open"),
           "swipe: after a Dismiss, the next tap (Dismissed's summary) opens Dismissed")
-    b.ev("() => { const d = document.querySelector('#chrows details[data-eng-off]'); d.open = true; eng.offOpen = true; }")
+    b.ev("() => { const d = document.querySelector('#chrows details[data-fold=dismissed]'); d.open = true; chatFold('dismissed', true); }")
     x, y = b.mid(b.row('data-eng="reyes-a1"'))
     b.drag(370, y, 300, y)
     b.tap('#chrows .chrowl.swiped .chacts [data-recall]')
@@ -983,6 +986,9 @@ def quote_pass(b):
     # a phone: nothing shows a message's row until asked
     check(not b.ev("() => [...document.querySelectorAll('.chth .chlog .chact')].some(x => x.offsetParent)"),
           "quote: no Quote/Reply rows shown at rest on a phone")
+    # a reply's words are the phone's to select once a long press has copied
+    # the piece (.chfree, the copy pass)
+    b.ev("() => { for (const x of [...document.querySelectorAll('.chth .chlog > .chm.them')].pop().querySelectorAll('.md > *')) x.classList.add('chfree'); }")
     check(b.ev(SELECT, [1, "answer 29"]), "quote: words selected in the last answer")
     b.wait(200)
     check(b.ev("() => { const r = document.querySelector('.chth .chlog > .chm.sel .chact'); return !!(r && r.offsetParent); }"),
@@ -1033,6 +1039,202 @@ def quote_pass(b):
           "jump: a tap on the quote scrolls to the message it came from")
     check(b.ev("() => document.documentElement.scrollWidth <= innerWidth"), "phone: nothing wider than the screen")
     quote_files_steps(b)
+
+
+# a thread with a reply of every kind of block; the clipboard's writes kept
+# in __cp, each with whether the browser saw a gesture, or refused (__no)
+COPY = """() => { const t = chatFind('computer-1');
+  t.msgs.push({ role: 'user', text: 'how do I build it?' },
+              { role: 'asst', parts: [{ t: 'text', s: 'Run the **build** first, then read [the page](https://example.org/a).\\n\\n- one step\\n- two steps\\n\\n```\\nmake check\\n  ./run\\n```' }] });
+  chatDraw(t); window.__cp = []; window.__no = false;
+  navigator.clipboard.writeText = s => { if (window.__no) return Promise.reject(new Error('denied'));
+    __cp.push([s, !navigator.userActivation || navigator.userActivation.isActive]); return Promise.resolve(); };
+  window.__M = () => [...document.querySelectorAll('.chth .chlog > .chm.them')].pop(); }"""
+PIECE = """s => { const e = __M().querySelector(s); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.left + 24, r.top + Math.min(r.height / 2, 14)]; }"""
+
+
+def copy_pass(b):
+    """Copy at a phone's size: the row's, a long press on a piece with a real
+    finger beside the scroll, the swipe and the tap, the chip, a refusal."""
+    b.boot()
+    b.tap(b.row('data-id="computer-1"'))
+    b.ev(COPY)
+    b.wait(300)
+    got = lambda: b.ev("() => __cp.splice(0)")
+    at = lambda s: (b.ev(PIECE, s), b.wait(250))[0]
+
+    def hold(s, ms=700, dy=0):
+        x, y = at(s)
+        return b.drag(x, y, x, y + dy, steps=1, ms=ms, mid=lambda: b.ev(f"() => __M().querySelector('{s}').classList.contains('chflash')"))
+    flashed = hold(".md p")
+    b.wait(200)
+    g = got()
+    check(flashed and len(g) == 1 and g[0][0] == "Run the build first, then read the page.", f"AC-7: a paragraph held: it flashes and is copied alone ({flashed}, {g})")
+    check(g and g[0][1], "AC-7: copied inside the finger's own gesture")
+    check(b.toast() == "copied", f"AC-7: the toast says copied ({b.toast()!r})")
+    check(not b.ev("() => __M().classList.contains('act')"), "AC-7: the hold is no tap: the row stays away")
+    check(b.ev("() => getSelection().isCollapsed"), "AC-7: and selects nothing")
+    sel = lambda s: b.ev(f"() => getComputedStyle(__M().querySelector('{s}')).userSelect")
+    check((sel(".md p"), sel(".md li")) == ("text", "none"), f"AC-7: the copied piece is selectable, the rest the page's ({sel('.md p')}, {sel('.md li')})")
+    hold("pre")
+    b.wait(200)
+    g = got()
+    check([x[0] for x in g] == ["make check\n  ./run"], f"AC-7: a code block held keeps its lines ({g})")
+    x, y = at(".md li")
+    b.drag(x, y, x, y - 90, steps=8, ms=80)
+    b.wait(300)
+    check(got() == [], "AC-7: a slow scroll copies nothing")
+    x, y = at(".md li")
+    b.drag(x, y, x + 110, y, steps=12)
+    b.wait(300)
+    check(got() == [] and b.ev(BOX) == "> one step\n\n", f"AC-7: a swipe quotes and copies nothing ({b.ev(BOX)!r})")
+    b.ev("() => { const x = document.querySelector('.chth .chbox'); x.value = ''; x.oninput(); x.blur(); }")
+    b.tap(tuple(at("pre")))
+    check(b.ev("() => __M().classList.contains('act')") and got() == [], "AC-7: a tap shows the row and copies nothing")
+    c = b.ev("""() => { const c = document.querySelector('.chth .chcpy').getBoundingClientRect(), p = __M().querySelector('pre').getBoundingClientRect();
+                 return [c.width > 0 && c.right <= p.right && c.top >= p.top, __M().querySelectorAll('.chact button').length,
+                         [...__M().querySelectorAll('.chact button')].every(x => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })]; }""")
+    check(c[0], "AC-8: a tap on a code block shows Copy at its corner")
+    check(c[2], f"AC-6: the row's {c[1]} buttons are on the screen")
+    # 44px of height under the finger: the row's buttons and the chip, and
+    # both over a block of one line that ends the reply, where they are closest
+    HIT = """() => [...__M().querySelectorAll('.chact button'), document.querySelector('.chth .chcpy')].map(x => {
+      const r = x.getBoundingClientRect(), X = r.left + r.width / 2; let n = 0;
+      for (let y = r.top - 30; y < r.bottom + 30; y += .5) if (document.elementFromPoint(X, y) === x) n += .5;
+      return n; })"""
+    hit = b.ev(HIT)
+    check(min(hit) >= 43.5, f"the row's buttons and the code's Copy are hit over 44px ({hit})")
+    b.ev("() => { const t = chatFind('computer-1'); t.msgs.push({ role: 'asst', parts: [{ t: 'text', s: 'One line:\\n\\n```\\nmake check\\n```' }] }, { role: 'user', text: 'thanks' }); chatDraw(t); }")
+    b.tap(tuple(at("pre")))
+    hit = b.ev(HIT)
+    check(min(hit) >= 43.5, f"and over a block of one line, neither taking the other's ({hit})")
+    b.ev("() => { const t = chatFind('computer-1'); t.msgs.splice(-2); chatDraw(t); chatCpyAt(null); }")
+    b.tap(tuple(at("pre")))
+    if b.ev("() => document.querySelector('.chth .chcpy').hidden"):
+        b.tap(tuple(at("pre")))
+    b.tap(".chth .chcpy")
+    check([x[0] for x in got()] == ["make check\n  ./run"], "AC-8: the chip copies the code")
+    if not b.ev("() => __M().classList.contains('act')"):
+        b.tap(tuple(at(".md li")))
+    b.tap(".chth .chlog > .chm.act .chact [data-msgcopy]")
+    want = "Run the build first, then read the page.\n\n- one step\n- two steps\n\nmake check\n  ./run"
+    g = got()
+    check([x[0] for x in g] == [want], f"AC-6: the row's Copy: the whole reply as it reads ({g})")
+    b.ev("() => { window.__no = true; }")
+    hold(".md li")
+    b.wait(300)
+    s = b.ev("() => String(getSelection()).trim()")
+    check("refused" in b.toast() and s == "one step", f"AC-9: refused: said, and the piece is selected ({b.toast()!r}, {s!r})")
+    check(b.ev("() => document.documentElement.scrollWidth <= innerWidth"), "phone: nothing wider than the screen")
+
+
+def copy_desk_pass(b):
+    b.boot()
+    b.ev("() => { chatsOpen('computer-1'); }")
+    b.ev(COPY)
+    b.wait(300)
+    x, y = b.ev(PIECE, "pre")
+    b.wait(200)
+    b.page.mouse.move(x, y)
+    b.wait(100)
+    b.page.click(".chth .chcpy")
+    check(b.ev("() => __cp.splice(0).map(x => x[0])") == ["make check\n  ./run"], "AC-8: desk: the mouse on a code block, Copy, its code")
+    b.page.mouse.move(*b.ev(PIECE, ".md p"))
+    b.wait(100)
+    check(b.ev("() => document.querySelector('.chth .chcpy').hidden"), "AC-8: desk: it goes with the mouse")
+    b.page.click(".chth .chlog > .chm.them:last-child [data-msgcopy]")
+    check(len(b.ev("() => __cp.splice(0)")) == 1, "AC-6: desk: Copy in the hover's row")
+
+
+def edit_pass(b):
+    """Edit on what he sent: the computer's, then an engineer's (its
+    transcript read again after a reload), at a phone's size and a desk."""
+    touch = b.phone
+    press = b.tap if touch else b.page.click
+    b.boot()
+    b.ev("() => { chatsOpen('computer-1'); }")
+    b.ev(COPY)
+    b.wait(300)
+
+    def edit(words):
+        """Edit on his message saying `words`, by its row."""
+        b.ev("w => { for (const x of document.querySelectorAll('.chm.act')) x.classList.remove('act'); "
+             "const m = [...document.querySelectorAll('.chth .chlog > .chm.me')].filter(x => x.textContent.includes(w)).pop(); m.id = 'edm'; m.scrollIntoView({block: 'center'}); }", words)
+        b.wait(200)
+        if touch:
+            b.tap("#edm .chbub")
+        else:
+            b.page.hover("#edm .chbub")
+        press("#edm .chact [data-msgedit]")
+        b.wait(150)
+    type_ = lambda s: b.ev("s => { const x = document.querySelector('.chth .chbox'); x.value = s; x.oninput(); }", s)
+    type_("a draft")
+    edit("how do I build it?")
+    r = b.ev("""() => { const e = document.querySelector('.chth .chediting'), c = e.querySelector('button').getBoundingClientRect(), x = document.querySelector('.chth .chbox');
+                 return [!e.hidden, x.value, document.activeElement === x, c.right <= innerWidth && c.left >= 0 && (!chatTouch() || (c.height >= 44 && c.width >= 44))]; }""")
+    check(r == [True, "how do I build it?", True, True], f"AC-2: the words in the box under Editing, focused, Cancel on the screen, 44px under a finger ({r})")
+    shot(b, "editing")
+    type_("")
+    press(".chth .chsend")
+    b.wait(400)
+    r = b.ev("() => { const t = document.querySelector('#toast').getBoundingClientRect(), e = document.querySelector('.chth .chediting').getBoundingClientRect(); return [document.querySelector('#toast').textContent, t.bottom <= e.top || t.top >= e.bottom || t.right <= e.left || t.left >= e.right]; }")
+    check(r == ["nothing to send", True], f"AC-3: an emptied edit says why, clear of the Editing line and Cancel ({r})")
+    press(".chth .chediting button")
+    check(b.ev(BOX) == "a draft", f"AC-2: Cancel gives the draft back ({b.ev(BOX)!r})")
+    if not touch:
+        edit("how do I build it?")
+        b.page.keyboard.type(" and more")
+        b.page.keyboard.press("Escape")
+        b.wait(150)
+        check(b.ev(BOX) == "a draft" and b.ev("() => document.querySelector('.chth .chediting').hidden") and b.url() == "chats/computer-1",
+              f"AC-2: Escape gives the draft back, the thread still open ({b.ev(BOX)!r}, {b.url()})")
+    edit("how do I build it?")
+    type_("how do I test it?")
+    press(".chth .chsend")
+    b.wait(900)
+    sent = [m for (_, path, m) in b.fake.log if path == "/chat"]
+    check(sent[-1:] == ["Correction: how do I test it?"], f"AC-3: one correction to the computer ({sent})")
+    check(b.ev("() => { const m = document.querySelector('#edm'); return m.querySelector('.chbub').textContent + '|' + m.querySelector('.chmark').textContent; }") == "how do I test it?|edited",
+          "AC-3: the bubble corrected, marked edited")
+    check(b.ev(BOX) == "a draft", "AC-3: the draft back after it")
+    # BUG-1: Send pressed twice: the second lands on the draft just given back
+    edit("how do I test it?")
+    type_("how do I ship it?")
+    n = len([1 for (_, path, _) in b.fake.log if path == "/chat"])
+    b.ev("() => { const s = document.querySelector('.chth .chsend'); s.click(); s.click(); }")
+    if not touch:
+        b.page.focus(".chth .chbox")
+        b.page.keyboard.press("Enter")
+    b.wait(900)
+    sent = [m for (_, path, m) in b.fake.log if path == "/chat"][n:]
+    check(sent == ["Correction: how do I ship it?"] and b.ev(BOX) == "a draft", f"BUG-1: a double press sends the correction alone, the draft stays ({sent}, {b.ev(BOX)!r})")
+    b.wait(300)
+    shot(b, "edited")
+    # an engineer's
+    b.ev("() => { chatsOpen('eng-reyes-a1'); }")
+    b.wait(1200)
+    edit("r3 order 66")
+    type_("r3 order 67, please")
+    press(".chth .chsend")
+    b.wait(2500)
+    says = [x["t"] for x in b.fake.trans["s-r3"][70:]]
+    check(len(says) == 1 and re.match(r"^Correction to my message of .*\d\d:\d\d: r3 order 67, please$", says[0]), f"AC-3: the engineer is sent which message and its new words ({says})")
+    seen = "() => [...document.querySelectorAll('.chth .chlog > .chm.me')].filter(x => x.querySelector('.chbub').textContent === 'r3 order 67, please').map(x => /edited/.test(x.textContent))"
+    check(b.ev(seen) == [True], f"AC-4: their thread's bubble is corrected ({b.ev(seen)})")
+    b.page.reload()
+    b.wait(1200)
+    b.ev("() => { chatsOpen('eng-reyes-a1'); }")
+    b.wait(1500)
+    check(b.ev(seen) == [True], f"AC-4: and after a reload ({b.ev(seen)})")
+    # an earlier conversation: read, never corrected
+    b.ev("() => { engPast(chat.eng.st.past[0].session, chat); }")
+    b.wait(1500)
+    said = len(b.fake.trans["s-r3"])
+    words = b.ev("() => [...document.querySelectorAll('.chth .chlog > .chm.me .chbub')].pop().textContent")
+    edit(words)
+    check("read-only" in b.toast() and b.ev("() => document.querySelector('.chth .chediting').hidden") and len(b.fake.trans["s-r3"]) == said,
+          f"AC-1: Edit in an earlier conversation says why not ({b.toast()!r})")
+    check(b.ev("() => document.documentElement.scrollWidth <= innerWidth"), "nothing wider than the screen")
 
 
 # His bubble holds his files since stage 7 (#10): what the swipe and the ❝
@@ -1182,7 +1384,11 @@ def blocks_pass(b):
     b.ev("() => document.activeElement.blur()")
     b.ev("""() => { const md = __R().querySelector('.md'), ps = md.querySelectorAll('p'), li = md.querySelectorAll('li')[1];
                 const t = document.createTreeWalker(li, NodeFilter.SHOW_TEXT).nextNode();
-                getSelection().setBaseAndExtent(ps[0].firstChild, 8, t, 3); }""")
+                window.__ext = () => getSelection().setBaseAndExtent(ps[0].firstChild, 8, t, 3);
+                // begun in a piece a long press copied (the copy pass), then dragged on
+                ps[0].classList.add('chfree'); getSelection().setBaseAndExtent(ps[0].firstChild, 8, ps[0].firstChild, 12); }""")
+    b.wait(250)
+    b.ev("() => __ext()")
     b.wait(250)
     b.tap(".chth .chlog > .chm.sel .chact [data-quote]")
     v = b.ev(BOX)
@@ -1789,7 +1995,7 @@ HDR = """() => { const s = document.querySelector('#chlstat'), f = s.lastElement
   return { lines: Math.round(s.getBoundingClientRect().height / lh), clipped: !f || f.getBoundingClientRect().right <= s.getBoundingClientRect().right + 1,
            list: Math.round(h('.chlistp .chhdr')), th: Math.round(h('.chth .chhdr')), text: s.textContent }; }"""
 OLDER = """() => { const d = [...document.querySelectorAll('#chrows details.chold')].find(x => /^Older/.test(x.querySelector('summary').textContent));
-  const ids = [...document.querySelectorAll('#chrows .chrow[data-id^="computer-"]')].filter(b => !b.closest('details')).map(b => b.dataset.id);
+  const ids = [...document.querySelectorAll('#chrows .chrow[data-id^="computer-"]')].filter(b => !b.closest('.chold')).map(b => b.dataset.id);
   return { sum: d ? d.querySelector('summary').textContent.trim() : '', folded: d ? [...d.querySelectorAll('.chrow')].map(b => b.dataset.id) : [], ids }; }"""
 
 
@@ -1846,6 +2052,27 @@ def polish_pass(b):
     check("computer-1" in o["ids"] and "computer-19" in o["ids"] and not {"computer-1", "computer-19"} & set(o["folded"]),
           f"polish 4: the unread kept out of the fold ({o})")
     check(len(o["ids"]) == 6, f"polish 4: the newest five and the unread one shown ({o['ids']})")
+    # 4b. a section folded by a tap on its heading: at once, its rows gone and
+    # its marks on it, through a repaint and a reload, and back
+    FOLD = """() => { const d = document.querySelector('#chrows [data-fold=computer]'), s = d.querySelector('summary'), v = e => !!e && e.getClientRects().length > 0;
+      return { open: d.open, rows: [...d.querySelectorAll('.chrow')].filter(x => x.checkVisibility()).length, dot: v(s.querySelector('.chfmark [aria-label=unread]')),
+               h: s.getBoundingClientRect().height, kept: localStorage.getItem('lcars.chats.folds') }; }"""
+    head = "#chrows [data-fold=computer] > summary"
+    press = (lambda: b.tap(head)) if b.phone else (lambda: b.page.click(head))
+    f0 = b.ev(FOLD)
+    check(f0["open"] and f0["rows"] == 6 and not f0["dot"] and f0["kept"] is None and (f0["h"] >= 44 or not b.phone), f"fold: open by default, nothing written ({f0})")
+    press()
+    f1 = b.ev(FOLD)
+    check(not f1["open"] and not f1["rows"] and f1["dot"] and f1["kept"] == '{"computer":false}', f"fold: a tap folds it, the unread dot on the heading, kept ({f1})")
+    b.ev("() => { chatSave(); chatListPaint(); }")
+    b.wait(200)
+    check(b.ev(FOLD) == f1, f"fold: a repaint changes nothing ({b.ev(FOLD)})")
+    b.boot("chats")
+    f2 = b.ev(FOLD)
+    check(not f2["open"] and f2["kept"] == f1["kept"], f"fold: a reload keeps it ({f2})")
+    press()
+    f3 = b.ev(FOLD)
+    check(f3["open"] and f3["rows"] == 6 and not f3["dot"], f"fold: a second tap opens it ({f3})")
     # 5. a long seat name: the list's line one row, cut, the headers one height
     if b.phone:
         b.fake.eng["mendez-b2"]["title"] = "Lieutenant Commander Annabelle Featherstone-Whittingham"
@@ -1862,7 +2089,7 @@ def polish_pass(b):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", choices=["chromium", "webkit"], default="chromium")
-    ap.add_argument("--only", default="", help="comma list: boot,bootdesk,swipe,thread,reports,engineer,chip,voice,talk,desk,quote,quotedesk,blocks,blocksdesk,deck,deckdesk,links,recipes,recipesdesk,plus,no1,no1desk,polish,polishdesk")
+    ap.add_argument("--only", default="", help="comma list: boot,bootdesk,swipe,thread,reports,engineer,chip,voice,talk,desk,quote,quotedesk,copy,copydesk,edit,editdesk,blocks,blocksdesk,deck,deckdesk,links,recipes,recipesdesk,plus,no1,no1desk,polish,polishdesk")
     o = ap.parse_args()
     tmp = pathlib.Path(killclean.mkdtemp(prefix="lcars-qachat-", dir=os.path.expanduser("~/.cache")))
     binary = os.environ.get("LCARS_TEST_BIN")
@@ -1874,6 +2101,8 @@ def main():
     passes = [("boot", boot_pass, True), ("bootdesk", boot_pass, False), ("swipe", swipe_pass, True), ("thread", thread_pass, True), ("reports", reports_pass, True), ("engineer", engineer_pass, True), ("chip", chip_pass, True),
               ("voice", voice_pass, True), ("talk", talk_pass, True), ("desk", desk_pass, False),
               ("quote", quote_pass, True), ("quotedesk", quote_desk_pass, False),
+              ("copy", copy_pass, True), ("copydesk", copy_desk_pass, False),
+              ("edit", edit_pass, True), ("editdesk", edit_pass, False),
               ("blocks", blocks_pass, True), ("blocksdesk", blocks_desk_pass, False), ("deck", deck_pass, True),
               ("deckdesk", deck_desk_pass, False),
               # last: its crew report would be one more in the reports pass's

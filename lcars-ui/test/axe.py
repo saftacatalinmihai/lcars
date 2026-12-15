@@ -185,10 +185,27 @@ with sync_playwright() as p:
     ev(pg, PLAN_JS, 900)
     check(pg, "the phone's planner")
     ev(pg, "closeOv()", 300)
+    # the pane's states (console-polish, AC-8), on the page it is done with
+    ev(pg, perf.PANE_DOWN, 400)
+    check(pg, "AC-8: the phone's no-link pane")
+    ev(pg, perf.PANE_NEW, 400)
+    check(pg, "AC-8: the phone's first-run pane")
 
     # the desk's views
     pg = page(b, {"width": 1280, "height": 800}, False)
+    # console-polish, AC-9 on the desk: a row lent three long tags cuts them
+    # with an ellipsis inside the row, its date still on it
+    ev(pg, "st.view[0].tags = 'a-rather-long-tag-name,another-long-tag-name,and-a-third-one'; refresh()", 400)
+    rt = pg.evaluate("""() => { const i = document.querySelector('#list .item'), m = i.querySelector('.m'), t = m.querySelector('.rtags'),
+      d = t.nextElementSibling, R = i.getBoundingClientRect(), T = t.getBoundingClientRect(), D = d.getBoundingClientRect();
+      return [T.right <= R.right, getComputedStyle(t).textOverflow, t.scrollWidth > t.clientWidth, D.width > 0 && D.right <= R.right, d.textContent]; }""")
+    ok(rt[0] and rt[1] == "ellipsis" and rt[2] and rt[3], f"AC-9: on the desk a row's tags are cut with an ellipsis inside the row, the date still on it: {rt}")
     check(pg, "the desk's list")
+    ev(pg, "delete st.view[0].tags; refresh()", 300)
+    # AC-5's last sentence, as drawn: a journal with rows keeps its deleted and
+    # newest capsules on the desk (a class of theirs once hid them here)
+    caps = pg.evaluate("() => [...document.querySelectorAll('#hstat .cap')].map(c => [c.textContent.split(' ').pop() === 'live' ? 'live' : c.textContent.replace(/[0-9]+ /, '').split(' ')[0], c.getClientRects().length > 0])")
+    ok([c[0] for c in caps] == ["live", "deleted", "newest"] and all(c[1] for c in caps), f"AC-5: the desk's header shows live, deleted and newest on a journal with rows: {caps}")
     ev(pg, "select(st.view[0].id)", 700)
     check(pg, "the desk's reader")
     pg.click("#rwmode button[data-v=edit]")
@@ -224,7 +241,10 @@ with sync_playwright() as p:
                          ("a stop of the tour", code_fake.STOP, 900),
                          ("question by data", code_fake.QUESTION, 900),
                          ("approval by data", code_fake.APPROVAL, 900),
-                         ("select mode", "closeOv(); pickMode(true); pickToggle(st.view[0].id); pickToggle(st.view[1].id)", 400)):
+                         ("select mode", "closeOv(); pickMode(true); pickToggle(st.view[0].id); pickToggle(st.view[1].id)", 400),
+                         # the pane's states (console-polish, AC-8), last: they redraw the list
+                         ("AC-8: the no-link pane", "pickMode(false); " + perf.PANE_DOWN, 400),
+                         ("AC-8: the first-run pane", perf.PANE_NEW, 400)):
         pg.keyboard.press("Escape")
         pg.wait_for_timeout(200)
         pg.keyboard.press("Escape")

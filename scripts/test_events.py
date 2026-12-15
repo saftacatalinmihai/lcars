@@ -11,7 +11,9 @@ system-reminder) does not.
 import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -227,6 +229,35 @@ class Keys(unittest.TestCase):
         self.assertIsNone(p("Edit", E.ROOT + "/mendez-c35"), "a worktree is no file")
         self.assertIsNone(p("Edit", w + "config/.env"), "a path the view refuses")
         self.assertIsNone(E.tool_line({"name": "Bash", "input": {"command": "ls"}}).get("p"))
+
+    def test_a_plan_is_passed_on_capped(self):
+        td = lambda n: [{"content": f"step {i}", "status": "completed" if i < 2 else "in_progress" if i == 2 else "pending",
+                         "activeForm": f"doing {i}"} for i in range(n)]
+        ev = E.tool_line({"name": "TodoWrite", "input": {"todos": td(4)}})
+        self.assertEqual(ev["plan"], [["c", "step 0"], ["c", "step 1"], ["i", "step 2"], ["p", "step 3"]])
+        self.assertNotIn("pn", ev)
+        ev = E.tool_line({"name": "TodoWrite", "input": {"todos": td(20)}})
+        self.assertEqual((len(ev["plan"]), ev["pn"]), (E.PLAN_MAX, 20))
+        self.assertNotIn("plan", E.tool_line({"name": "Write", "input": {"todos": td(2)}}), "only TodoWrite's")
+
+    def test_the_plan_flag_names_who_gets_todowrite(self):
+        with mock.patch.dict(os.environ, {"LCARS_ENG_PLAN": "data-x, riker-y"}):
+            self.assertTrue(E.plans("data-x"))
+            self.assertFalse(E.plans("worf-z"))
+            self.assertTrue(E.plans("riker-y"), "a space after the comma")
+            self.assertEqual(E.crew_settings("data-x")["env"]["CLAUDE_CODE_ENABLE_TASKS"], "0")
+            self.assertNotIn("CLAUDE_CODE_ENABLE_TASKS", E.crew_settings("worf-z")["env"])
+        with mock.patch.dict(os.environ, {"LCARS_ENG_PLAN": "all"}):
+            self.assertTrue(E.plans("worf-z"))
+            self.assertFalse(E.plans(E.NO1), "Number One's tools are its own")
+        # unset in the environment: ~/.env's line, as the captain writes it
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"LCARS_ENG_PLAN": ""}), \
+                mock.patch.object(E, "HOME", home):
+            self.assertFalse(E.plans("data-x"), "set nowhere")
+            with open(os.path.join(home, ".env"), "w") as f:
+                f.write("LCARS_TZ=Europe/Paris\nexport LCARS_ENG_PLAN='data-x'\n")
+            self.assertTrue(E.plans("data-x"), "from ~/.env, with no restart")
+            self.assertFalse(E.plans("worf-z"))
 
     def test_a_split_event_keeps_keys_apart(self):
         ev = {"r": "them", "t": "Done.\n\n[thread deck]\nAnd the deck.", "k": "s:9:0", "at": 1.0}

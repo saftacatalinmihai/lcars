@@ -90,6 +90,12 @@ case("run.sh itself: the full run", {"lcars-ui/test/run.sh": [], "README.md": []
      ["deck", "audit", "behaviour", "keyboard", "screens", "perf"], only=[])
 case("a new UI file nobody knows: the full run", {"lcars-ui/foo.js": None},
      ["deck", "audit", "behaviour", "keyboard", "screens", "perf"], only=[])
+# the built manual: manual.py, in every run, is its check; no slow stage
+# reads it (a rebuild once ran everything, perf whole, to a 20-minute timeout)
+case("the built manual: the quick checks, frontdoor_ui.py and uigzip.py by hand",
+     {"lcars-ui/manual/index.html": [], "lcars-ui/manual/img/a.webp": None,
+      "site/manual/pages/15-sdlc.md": [], "site/landing/public/manual/index.html": []}, [],
+     advice=["test/frontdoor_ui.py", "test/uigzip.py"])
 case("a check outside run.sh: itself, by hand", {"lcars-ui/test/qa_chat.py": []}, [], advice=["test/qa_chat.py"])
 case("the deck's crew models", {"lcars-ui/crew/male.glb": None}, ["deck"])
 case("sw.js: the quick checks, and offline.py and update.py by hand", {"lcars-ui/sw.js": []}, [],

@@ -1,0 +1,222 @@
+{
+ "_doc": "Made up (no owner data), in the shapes Hermes 0.22.6's API server answered a scratch gateway with (kill.md, test_hermes_contract.py's lines a-n): GET .../messages' active rows before a say, and after its turn compacted in place (line n): the summary hidden, the tail's copies with new ids and timestamps (a tool result pruned), then the turn's own rows (14-17).",
+ "session": {
+  "object": "hermes.session",
+  "session": {
+   "id": "api_1796728895_0a1b2c3d",
+   "source": "api_server",
+   "model": "claude-fable-5-1[1m]",
+   "title": "number-one-20261208-0900",
+   "parent_session_id": null,
+   "end_reason": null,
+   "message_count": 7
+  }
+ },
+ "before": {
+  "object": "list",
+  "session_id": "api_1796728895_0a1b2c3d",
+  "data": [
+   {
+    "id": 1,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "user",
+    "content": "[No.1] read the notes",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null,
+    "timestamp": 1796728901.25,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "display_kind": "internal_notification"
+   },
+   {
+    "id": 2,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "assistant",
+    "content": "",
+    "tool_call_id": null,
+    "tool_calls": [
+     {
+      "id": "call_r1",
+      "type": "function",
+      "function": {
+       "name": "read_file",
+       "arguments": "{\"path\": \"/srv/x/notes.md\"}"
+      }
+     }
+    ],
+    "tool_name": null,
+    "timestamp": 1796728902.25,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "display_kind": null
+   },
+   {
+    "id": 3,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "tool",
+    "content": "{\"content\": \"# Notes\\n...\"}",
+    "tool_call_id": "call_r1",
+    "tool_calls": null,
+    "tool_name": "terminal",
+    "timestamp": 1796728903.25,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "display_kind": null
+   },
+   {
+    "id": 4,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "assistant",
+    "content": "Read it.",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null,
+    "timestamp": 1796728904.25,
+    "token_count": null,
+    "finish_reason": "stop",
+    "reasoning": null,
+    "display_kind": null
+   }
+  ]
+ },
+ "after": {
+  "object": "list",
+  "session_id": "api_1796728895_0a1b2c3d",
+  "data": [
+   {
+    "id": 10,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "user",
+    "content": "",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null,
+    "timestamp": 1796729000.25,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "display_kind": "hidden"
+   },
+   {
+    "id": 11,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "assistant",
+    "content": "",
+    "tool_call_id": null,
+    "tool_calls": [
+     {
+      "id": "call_r1",
+      "type": "function",
+      "function": {
+       "name": "read_file",
+       "arguments": "{\"path\": \"/srv/x/notes.md\"}"
+      }
+     }
+    ],
+    "tool_name": null,
+    "timestamp": 1796729000.35,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "display_kind": null
+   },
+   {
+    "id": 12,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "tool",
+    "content": "[tool output pruned]",
+    "tool_call_id": "call_r1",
+    "tool_calls": null,
+    "tool_name": "terminal",
+    "timestamp": 1796729000.45,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "display_kind": null
+   },
+   {
+    "id": 13,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "assistant",
+    "content": "Read it.",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null,
+    "timestamp": 1796729000.55,
+    "token_count": null,
+    "finish_reason": "stop",
+    "reasoning": null,
+    "display_kind": null
+   },
+   {
+    "id": 14,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "user",
+    "content": "[No.1] BIG read a file",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null,
+    "timestamp": 1796729000.65,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "display_kind": "internal_notification"
+   },
+   {
+    "id": 15,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "assistant",
+    "content": "",
+    "tool_call_id": null,
+    "tool_calls": [
+     {
+      "id": "call_r2",
+      "type": "function",
+      "function": {
+       "name": "read_file",
+       "arguments": "{\"path\": \"/srv/x/big.md\"}"
+      }
+     }
+    ],
+    "tool_name": null,
+    "timestamp": 1796729001.25,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "display_kind": null
+   },
+   {
+    "id": 16,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "tool",
+    "content": "{\"content\": \"...\"}",
+    "tool_call_id": "call_r2",
+    "tool_calls": null,
+    "tool_name": "terminal",
+    "timestamp": 1796729002.25,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "display_kind": null
+   },
+   {
+    "id": 17,
+    "session_id": "api_1796728895_0a1b2c3d",
+    "role": "assistant",
+    "content": "Done with the file.",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null,
+    "timestamp": 1796729003.25,
+    "token_count": null,
+    "finish_reason": "stop",
+    "reasoning": null,
+    "display_kind": null
+   }
+  ]
+ }
+}

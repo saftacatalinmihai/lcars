@@ -7898,7 +7898,8 @@ async function answerPrompt(text) {
   alertTick(alT + 10000);
   eq(document.body.dataset.alert, "red", "unreachable for the hold: red alert");
   ok(!$("#halert").hidden, "the header has its line");
-  eq($("#halert").textContent, "offline", "saying offline");
+  eq($("#halert").textContent, "no link", "BUG-3: in the failed load's own words, \"no link\"");
+  eq($("#halert").dataset.echo, "1", "BUG-3: the link alone is marked as the outbox capsule's echo (a phone hides it)");
   ob.offline = false;
   alertTick(alT + 10500);
   eq(document.body.dataset.alert, "red", "clear again: red holds on");
@@ -7939,7 +7940,8 @@ async function answerPrompt(text) {
   eq(document.body.dataset.alert, "blue", "the link lost as well: blue holds until the hold");
   alertTick(alT + 74500);
   eq(document.body.dataset.alert, "red", "then red wins over the overdue");
-  eq($("#halert").textContent, "offline, 1 overdue", "the line naming both");
+  eq($("#halert").textContent, "no link, 1 overdue", "the line naming both");
+  ok(!$("#halert").dataset.echo, "BUG-3: a line with a second reason is no echo");
   ob.offline = false;
   alSettle(alT + 75000);
   eq(document.body.dataset.alert, "blue", "back online: blue again");
@@ -8154,10 +8156,10 @@ var sayQ = say;
   await settle(10);
   // a dead host is answered once, not split into halves sixty times
   ok(deadTries <= 3, "a dead host is given up on quickly (" + deadTries + " requests)");
-  has($("#hstat").textContent, "offline", "the header says offline");
-  has($("#list").textContent, "no link", "so does the list");
+  has($("#hstat").textContent, "No link", "the header says there is no link");
+  has($("#list").textContent, "No link", "so does the list");
   ok($("#bRetry"), "with a Retry");
-  ok($("#bOffCfg"), "and a way into Config");
+  eq($("#bOffCfg").textContent, "Settings", "and a way into the settings");
   fetch = realFetch;
   click($("#bRetry"));
   await settle(20);
@@ -8387,11 +8389,39 @@ var sayQ = say;
     var eWhy = eOn ? " (one /dump)" : " (paged)";
     ok(!st.loading, "the load is finished" + eWhy);
     var eTxt = $("#list").textContent;
-    has(eTxt, "the journal is empty", "the list says the journal is empty" + eWhy);
+    has(eTxt, "Nothing written yet", "AC-5: the list says nothing is written yet" + eWhy);
+    ok(!/no records found/.test(eTxt), "AC-5: not that a search found nothing" + eWhy);
+    ok(!/deleted|newest/.test($("#hstat").textContent), "AC-5: no deleted or newest chip (" + $("#hstat").textContent + ")" + eWhy);
     ok(!/scanning|loaded/.test(eTxt), "not scanning, nor counting what has loaded" + eWhy);
     ok(!/loading/.test($("#count").textContent), "nor the count" + eWhy);
-    ok($("#bNewFirst"), "+ New entry is offered" + eWhy);
+    eq($("#bNewFirst") && $("#bNewFirst").textContent, "Write the first entry", "AC-5: the first entry is offered" + eWhy);
   }
+  // AC-6: Statistics and Reports on it, one line each
+  openStats();
+  var eSt = $("#dlgh").parentNode;
+  has(eSt.textContent, "Nothing to count yet", "AC-6: Statistics says there is nothing to count");
+  // said where it can be read: the overlay up, as every other dialog's (openOv)
+  ok(/\bon\b/.test($("#ov").className), "AC-6: and the dialog saying so is shown (ov class \"" + $("#ov").className + "\")");
+  ok(!eSt.querySelector(".sgrid") && !/fetch them|vectors/.test(eSt.textContent), "AC-6: no chart, legend or fetch offer");
+  closeOv();
+  openReports();
+  has($("#rprows").textContent, "No reports yet", "AC-6: Reports' empty line");
+  ok(!/scripts\//.test($("#rprows").textContent), "AC-6: with no script's path in it");
+  closeOv();
+  // a search that finds nothing on it is still a search
+  $("#q").value = "zzzzz"; refresh();
+  has($("#list").textContent, "no records found", "AC-5: a search on an empty journal keeps the search's state");
+  $("#q").value = ""; refresh();
+  // a journal holding only a deleted row is not a new one
+  DB = [Object.assign({}, eDB[0], { deleted: 1 })];
+  st.all = []; st.byId = new Map();
+  await loadAll();
+  await settle(20);
+  ok(!/Nothing written yet/.test($("#list").textContent), "AC-5: a journal of one deleted row is not a new one");
+  has($("#hstat").textContent, "deleted", "AC-5: and its deleted chip stays, the way to the Trash");
+  DB = []; st.all = []; st.byId = new Map();
+  await loadAll();
+  await settle(20);
   $("#bNewFirst").onclick();
   ok(st.isNew, "and it opens a new entry");
   closeEditor();
@@ -8400,6 +8430,169 @@ var sayQ = say;
   await loadAll();
   await settle(20);
   eq(st.all.length, DB.length, "the real journal back in");
+
+  console.log("\n-- the everyday flows: a row's tags, the reader's, quick capture's foot, Clear filters (console-polish) --");
+  var efRow = rowTags({}, ["garden", "diy", "running"]);
+  ok(/class="rt1">garden</.test(efRow) && /class="rtn">\+2</.test(efRow), "AC-9: a row's first tag whole, the rest a count: " + efRow);
+  has(efRow, "tags: garden, diy, running", "AC-9: the title names them all");
+  ok(!/rtn/.test(rowTags({}, ["garden"])), "AC-9: one tag has no count");
+  eq(rowTags({}, []), "", "AC-9: no tag, no span");
+  // the reader's header, and a tap on one
+  hideToast(); closeEditor(); clearFilters();
+  var efE = st.view[0], efTags = efE.tags;
+  efE.tags = "zzgarden,zzdiy";
+  eq(entryTags(efE).length, 2, "the entry lent two tags");
+  select(efE.id);
+  var efChips = $("#rd_meta").querySelectorAll("[data-t]");
+  eq(efChips.length, 2, "AC-11: the reader's header shows the entry's tags");
+  click(efChips[0]);
+  eq(st.tags.join(), "zzgarden", "AC-11: a tap narrows the list to the tag");
+  has($("#toast").textContent, "1 entry tagged zzgarden", "AC-11: and says how many carry it");
+  // AC-13: the drawer's Clear filters, while one is on
+  ok(!$("#bFiltersClear").hidden, "AC-13: with a filter on the drawer offers Clear filters");
+  click($("#bFiltersClear"));
+  eq(st.tags.length, 0, "AC-13: it clears them");
+  ok($("#bFiltersClear").hidden, "AC-13: and is not shown with none on");
+  var efUndo = $("#toast").querySelector(".tact");
+  eq(efUndo && efUndo.textContent, "Undo", "AC-13: with Undo, as the list's own");
+  hideToast();
+  efE.tags = efTags;
+  closeEditor(); refresh();
+  // AC-14: one is "1 entry mentions", never "1 entries"
+  searchFor("zzzzz-nothing-mentions-this");
+  has($("#toast").textContent, "0 entries mention", "AC-14: none is \"0 entries mention\"");
+  var efRf = refresh;
+  refresh = function () { efRf(); st.view = st.all.filter(function (e) { return !e.deleted; }).slice(0, 1); };
+  searchFor("zzzzz-one-mentions-this");
+  refresh = efRf;
+  has($("#toast").textContent, "1 entry mentions", "AC-14: one is \"1 entry mentions\"");
+  hideToast(); $("#q").value = ""; clearFilters(); refresh();
+  // AC-12: quick capture's actions in its foot, the key hint a desk's
+  openCapture();
+  var efDlg = $("#dlgh").parentNode.innerHTML;
+  ok(efDlg.indexOf('id="qc_ok"') > efDlg.indexOf('id="qc_tags"') && efDlg.indexOf('id="qc_cancel"') > efDlg.indexOf('id="qc_kinds"'),
+     "AC-12: Cancel and Capture come after the kinds and the tags");
+  var efHint = $("#dlgh").parentNode.querySelector(".hint .kbonly");
+  has(efHint ? efHint.textContent : "", "captures", "AC-12: the key hint is marked for a device with keys");
+  // the kind is said once, by its lit chip; its slug's field opens by + kind
+  // (the journal's most used kind: the one remembered may have no chip on a real journal)
+  closeOv();
+  openCapture({ kind: kindRows().kinds.filter(Boolean)[0] });
+  var efOn = $("#qc_kinds .kc.on");
+  ok(efOn && $("#qc_kind").hidden, "AC-12: a kind with a chip is named by the chip, its field folded away");
+  eq(efOn ? efOn.textContent : "", kindName($("#qc_kind").value), "AC-12: the lit chip says the kind's name");
+  click($("#qc_kinds [data-more]"));
+  ok(!$("#qc_kind").hidden && document.activeElement === $("#qc_kind"), "AC-12: + kind opens the field with the caret in it");
+  eq($("#qc_kind").value, efOn.dataset.k, "AC-12: and picks nothing");
+  closeOv();
+  openCapture({ kind: "zz_kind_no_chip_has" });
+  ok(!$("#qc_kind").hidden, "AC-12: a kind no chip has is shown in the field");
+  closeOv();
+  // AC-14: the small ones
+  var efMM = window.matchMedia;
+  window.matchMedia = function (q) { return { matches: /hover:\s*none/.test(q) }; };
+  ok(!/pkn/.test(palDraw({ label: "kind · pick from a list", note: "K", m: { hit: [] } })), "AC-14: on a touch screen a palette row shows no key");
+  ok(!/pkn/.test(palDraw({ label: "view · the filters column", note: "1", m: { hit: [] } })), "AC-14: nor a digit key");
+  has(palDraw({ label: "tag · garden", tag: "garden", note: "2", m: { hit: [] } }), "pkn", "AC-14: and a tag's row keeps its count");
+  window.matchMedia = efMM;
+  has(palDraw({ label: "kind · pick from a list", note: "K", m: { hit: [] } }), "pkn", "AC-14: with keys the key is shown");
+  var efHeat = statHeat(statsCore());
+  ok(/x="26"[^>]*text-anchor="end">Wed</.test(efHeat), "AC-14: the heat map's weekday labels have room: " + efHeat.slice(-400, -200));
+
+  console.log("\n-- the pane's states: loading, no link, a server error; the spoken Retry (console-polish) --");
+  var psFetch = fetch, psWarn = console.warn, psWarned = [], psHeld = [];
+  var psHost = cfg.base.replace(/^https?:\/\//, "");
+  var psUp = function () { return /\bon\b/.test($("#toast").className); };
+  var psSeen = function () { return $("#list").textContent + " " + $("#hstat").textContent + " " + (psUp() ? $("#toast").textContent : ""); };
+  var psRaw = /Failed to fetch|Load failed|boom|base url|basic auth|localStorage|vectors|scripts\//;
+  var psSay = function (w) { var h = vMatch(vWords(w), 0); h.cmd.fn(h.args || {}); return h.cmd.say; };
+  console.warn = function () { psWarned.push([].join.call(arguments, " ")); };
+  hideToast(); closeEditor(); $("#q").value = "";
+  fetch = function () { return new Promise(function (res, rej) { psHeld.push(rej); }); };
+  st.all = []; st.byId = new Map();
+  var psLoad = loadAll();
+  has($("#list").textContent, "Reading the journal", "AC-1: a load with nothing held says so in the pane, in the same frame");
+  ok($("#list").querySelector(".stby"), "AC-1: under the Standby mark");
+  ok(!$("#list").querySelector("button"), "AC-1: with no button");
+  for (var psI = 0; psI < 20 && st.loading; psI++) {
+    psHeld.splice(0).forEach(function (rej) { rej(new Error("Failed to fetch")); });
+    await pump(5);
+  }
+  await psLoad;
+  var psTitle = $("#list").querySelector(".ebig");
+  eq(psTitle && psTitle.textContent, "No link", "AC-2: no answer is No link");
+  has($("#list").textContent, psHost, "AC-2: the sentence names the host");
+  eq($("#bRetry") && $("#bRetry").textContent, "Retry", "AC-2: Retry");
+  eq($("#bOffCfg") && $("#bOffCfg").textContent, "Settings", "AC-2: Settings");
+  ok(!psUp(), "AC-2: said once, with no toast (" + $("#toast").textContent + ")");
+  has($("#hstat").textContent, "No link", "AC-2: the chip reads the title's words");
+  ok(!psRaw.test(psSeen()), "AC-2: no raw words on the page: " + psSeen());
+  ok(psWarned.some(function (w) { return /Failed to fetch/.test(w); }), "AC-2: the raw cause is in console.warn");
+  // BUG-4: a journal that was not read is not called empty
+  openStats();
+  ok(!/Nothing to count yet/.test($("#dlgh").parentNode.textContent), "AC-6: Statistics does not call a journal it could not read empty");
+  closeOv();
+  // a server that answers, and fails: Retry shows the loading state first
+  fetch = function () {
+    return Promise.resolve({ ok: false, status: 500, statusText: "err",
+      text: function () { return Promise.resolve('{"error":"boom"}'); } });
+  };
+  psWarned = [];
+  click($("#bRetry"));
+  has($("#list").textContent, "Reading the journal", "AC-1: Retry shows the loading state in the same frame");
+  for (psI = 0; psI < 60 && st.loading; psI++) await pump(5);
+  psTitle = $("#list").querySelector(".ebig");
+  eq(psTitle && psTitle.textContent, "Server error", "AC-2: an answer that is an error is Server error");
+  has($("#hstat").textContent, "Server error", "AC-2: and the chip says so");
+  ok(!psUp() && !psRaw.test(psSeen()), "AC-2: no toast, no raw words: " + psSeen());
+  ok(psWarned.some(function (w) { return /500/.test(w) && /boom/.test(w); }), "AC-2: the status and the body are in console.warn");
+  // AC-7: the spoken Retry presses the one showing
+  fetch = psFetch;
+  eq(psSay("try again"), "try again", "AC-7: \"try again\" is an order");
+  await settle(20);
+  eq(st.all.length, DB.length, "AC-7: and it presses the pane's Retry: the journal is back");
+  eq(vMatch(vWords("retry"), 0).cmd.say, "try again", "AC-7: \"retry\" is the same order");
+  eq(vMatch(vWords("sign in"), 0).cmd.say, "settings", "AC-7: \"sign in\" is the settings order");
+  hideToast();
+  var psFrom = TEST.fetches.length, psUndo = 0;
+  psSay("retry");
+  ok(psUp() && /nothing to retry/i.test($("#toast").textContent), "AC-7: with no Retry showing it refuses with a hint");
+  toast("entry deleted", false, { label: "Undo", fn: function () { psUndo++; } });
+  psSay("retry");
+  eq(psUndo, 0, "AC-7: an Undo toast's action is never pressed by \"retry\"");
+  eq(TEST.fetches.slice(psFrom).filter(function (x) { return /^GET \/(entries|dump)/.test(x); }).length, 0, "AC-7: and nothing is reloaded");
+  hideToast();
+  // AC-3: with rows held, the rows stay and the failure is one toast
+  var psRows = $("#list").querySelectorAll(".item").length;
+  fetch = function () { return Promise.reject(new Error("Failed to fetch")); };
+  await loadAll();                    // no timers run: the toast's own 8 s is one
+  eq($("#list").querySelectorAll(".item").length, psRows, "AC-3: the rows stay on screen");
+  ok(psUp(), "AC-3: the failure is a toast");
+  has($("#toast").textContent, psHost, "AC-3: in the pane's sentence");
+  var psAct = $("#toast").querySelector(".tact");
+  eq(psAct && psAct.textContent, "Retry", "AC-3: with Retry on it");
+  has($("#hstat").textContent, "No link", "AC-3: the chip says No link");
+  ok(!psRaw.test(psSeen()), "AC-3: no raw words: " + psSeen());
+  fetch = psFetch;
+  psSay("retry");
+  await settle(20);
+  ok(!/No link/.test($("#hstat").textContent) && !psUp(), "AC-7: \"retry\" presses the Retry showing, and the toast comes down");
+  // a 403 is a refusal too
+  fetch = function () {
+    return Promise.resolve({ ok: false, status: 403, statusText: "Forbidden",
+      text: function () { return Promise.resolve('{"error":"Forbidden"}'); } });
+  };
+  st.all = []; st.byId = new Map();
+  await loadAll();
+  await settle(5);
+  var psAl = $("#dlgh") && $("#dlgh").parentNode.querySelector('[role="alert"]');
+  has(psAl ? psAl.textContent : "", "The server refused this user and password", "AC-4: a 403 is said in the dialog as a 401 is");
+  ok(!psUp(), "AC-4: with no toast");
+  closeOv();
+  fetch = psFetch; console.warn = psWarn;
+  await loadAll();
+  await settle(20);
+  eq(st.all.length, DB.length, "the journal back in");
 
   console.log("\n-- a first open with no login: the Connection dialog, and nothing asked of the server --");
   var aUser = cfg.user, aPass = cfg.pass, aCfg = localStorage.getItem("lcars.cfg");
@@ -8423,22 +8616,27 @@ var sayQ = say;
   eq(st.all.length, DB.length, "all of it");
   ok(!toastUp(), "and no toast is left");
 
-  console.log("-- a refused login says so, and the load after Connect takes the toast down --");
+  console.log("-- a refused login is said in the dialog, above the fields (AC-4) --");
   cfg.user = "wrong"; AUTH_ON = "deny";
   st.all = []; st.byId = new Map();
-  await loadAll();                    // no timers run: the toast's own 5 s is one
-  has($("#toast").textContent, "refused the login for wrong", "the toast says the login was refused");
-  ok(toastUp(), "a red one");
-  ok(!/cannot reach/.test($("#toast").textContent), "not that the server cannot be reached");
-  eq($("#dlgh") && $("#dlgh").textContent, "Connection", "and the dialog is open to put it right");
+  await loadAll();                    // no timers run
+  eq($("#dlgh") && $("#dlgh").textContent, "Connection", "AC-4: the dialog is open to put it right");
+  var aDlg = $("#dlgh").parentNode, aAl = aDlg.querySelector('[role="alert"]');
+  has(aAl ? aAl.textContent : "", "The server refused this user and password", "AC-4: the refusal is said in the dialog");
+  ok(!toastUp(), "AC-4: with no toast over the form (" + $("#toast").textContent + ")");
+  ["Server", "User", "Password", "Kept in this browser only"].forEach(function (w) {
+    has(aDlg.textContent, w, "AC-4: the dialog reads " + w);
+  });
+  ok(!/base url|basic auth|localStorage/.test(aDlg.textContent), "AC-4: and no developer's words");
+  has($("#list").textContent, "Login refused", "AC-4: the pane behind it says so too");
   AUTH_ON = true;
   $("#c_user").value = aUser || "admin"; $("#c_pass").value = aPass || "admin";
-  ok(toastUp(), "the toast is still up as Connect is pressed");
   $("#c_ok").onclick();
-  for (var aI = 0; aI < 200 && !st.all.length; aI++) await pump(5);    // the first page, no timers
-  ok(st.all.length && !toastUp(), "and down as soon as the server answers");
   await settle(20);
   eq(st.all.length, DB.length, "the journal in");
+  openCfg();
+  ok(!$("#dlgh").parentNode.querySelector('[role="alert"]'), "AC-4: a good load takes the refusal out of the dialog");
+  closeOv();
   AUTH_ON = false;
   cfg.user = aUser; cfg.pass = aPass;
   if (aCfg === null) localStorage.removeItem("lcars.cfg"); else localStorage.setItem("lcars.cfg", aCfg);
@@ -8609,9 +8807,12 @@ var sayQ = say;
   await bootSync();
   await settle(6);
   eq(st.all.length, DB.length, "the whole mirror stays on screen");
-  has($("#hstat").textContent, "offline", "the header says offline");
+  has($("#hstat").textContent, "No link", "AC-3: a boot from the mirror says No link in the chip");
   ok($("#hRetry"), "with a Retry");
-  has($("#toast").textContent, "showing what this device holds", "and the toast says what is shown");
+  has($("#toast").textContent, "did not answer", "AC-3: the toast is the load's own sentence");
+  has($("#toast").textContent, "Showing what this device holds", "and says what is shown");
+  eq($("#toast").querySelector(".tact") && $("#toast").querySelector(".tact").textContent, "Retry", "AC-3: with Retry on it");
+  ok(!/Failed to fetch|cannot reach/.test($("#toast").textContent + $("#hstat").textContent), "AC-3: and no raw words");
   fetch = mFetch;
   click($("#hRetry"));
   await settle(10);
@@ -11017,6 +11218,58 @@ var sayQ = say;
   ok(st.lay === "list" && fdoorView(false) === "list", "its go_to journal is the List");
   await settle(2);
 
+  console.log("-- the receptionist: a long answer said whole, in parts --");
+  (function () {
+    var keep = { state: fdoor.state, conv: fdoor.conv, orders: fdoor.orders, part: fdoor.part, heard: fdoor.heard,
+                 voiceAt: fdoor.voiceAt, listenAt: fdoor.listenAt, sent: fdoor.sent, gen: fdoor.gen, voices: fdoor.voices };
+    fdoor.voices = fdoor.voices || [];             // the bar painted up asks for none
+    var said = [], told = [];
+    fdoor.conv = { sendUserMessage: function (t) { said.push(t); }, sendContextualUpdate: function (t) { told.push(t); } };
+    fdoor.state = "listening"; fdoor.part = null; fdoor.sent = [];
+    var quiet = function () { fdoor.voiceAt = fdoor.listenAt = Date.now() - 5000; if (fdoor.part) fdoor.part.at -= 10000; fdoorQuiet(); };
+    var mk = function (text) { var o = { text: text, to: NO1, title: "Number One", state: "sent", buf: [], answers: [], unsaid: [], at: Date.now() };
+                               fdoor.orders = [o]; return o; };
+    // a story of 2,000 characters, in sentences
+    var story = "", n = 0;
+    while (story.length < 2000) story += "Sentence " + (++n) + " of the example story, where a lamp is lit on a quiet hill. ";
+    story = story.slice(0, 2000).replace(/\s+\S*$/, ".");
+    var o = mk("Tell me a story");
+    fdoorAnswered(o, story, fdoor.gen);
+    eq(o.answers[0], story, "the bar keeps the whole answer");
+    ok(told.length === 1 && told[0].indexOf(story) >= 0, "the contextual update has it whole");
+    ok(said.length === 1 && /\[ship\] Number One's answer is in, a long one, in 2 parts/.test(said[0]) && /word for word/.test(said[0]),
+       "the first part is said at the quiet moment, read word for word if asked for (" + (said[0] || "").slice(0, 90) + ")");
+    fdoorQuiet();
+    eq(said.length, 1, "the next part waits until the agent has said this one");
+    quiet();
+    eq(said.length, 2, "then the second part");
+    ok(/^\[ship\] Part 2 of 2 of Number One's answer: go on exactly as with the part before \(this is the last\): /.test(said[1]), "named as the last part");
+    var body = said.map(function (t) { return t.slice(t.indexOf(t.indexOf("all of it: ") >= 0 ? "all of it: " : "): ") + (t.indexOf("all of it: ") >= 0 ? 11 : 3)); });
+    ok(body.every(function (t) { return t.length <= FDOOR_PART; }), "each part within FDOOR_PART");
+    eq(body.join(" "), story, "every word of the 2,000 characters reaches the agent, in order, none cut");
+    ok(body[0].slice(-1) === ".", "the cut falls after a sentence");
+    eq(o.unsaid.length, 0, "nothing left unsaid");
+    // the captain speaking over the reading ends it; the rest stays on the bar
+    said = []; told = []; fdoor.part = null;
+    var o2 = mk("Read me the long one");
+    fdoorAnswered(o2, story + " " + story, fdoor.gen);
+    eq(said.length, 1, "a 4,000-character answer: its first part");
+    fdoor.heard = ++fdoor.seq;
+    quiet();
+    ok(said.length === 1 && o2.unsaid.length === 0 && told.some(function (t) { return /spoke over the reading/.test(t); }),
+       "he spoke over it: the rest not said, the agent told it may say it if asked");
+    // a short answer: one message, as before, never cut at 600
+    said = []; fdoor.part = null;
+    var mid = story.slice(0, 900).replace(/\s+\S*$/, ".");
+    var o3 = mk("How did it go?");
+    fdoorAnswered(o3, mid, fdoor.gen);
+    ok(said.length === 1 && said[0].indexOf(mid) > 0 && /^\[ship\] Number One's answer is in\. Say it/.test(said[0]),
+       "a 900-character answer in one message, whole");
+    clearTimeout(fdoor.quietT);
+    Object.assign(fdoor, keep);
+    fdoorPaint();
+  })();
+
   console.log("-- the pane's layouts: urls, steps and Back --");
   runTimers();
   var lyAt = history._i;
@@ -13203,11 +13456,87 @@ var sayQ = say;
   eq(c1kids, chat.msgs.length, "a child of the log per message");
   var c1first = $(".chth .chlog").children[0];
   ok(c1first._m === chat.msgs[0], "drawn from its message");
-  has($(".chth .chlog").innerHTML, "1 step", "an answer's tool calls fold into one chip");
-  ok($(".chth .chlog").innerHTML.indexOf("$ ") < 0, "folded, the commands are not shown");
+  // the turn's trail (chat.md 2.13): folded once answered, to one line in words
+  has($(".chth .chlog .chtools").textContent, "Ran a command", "an answer's tool calls fold into one line, summed in words");
+  ok(!$(".chth .chlog .ctool"), "folded, the commands are not shown");
   click($(".chth .chlog").querySelector("[data-tools]"));
-  has($(".chth .chlog").innerHTML, "ctool", "a tap on the chip opens it");
+  has($(".chth .chlog").innerHTML, "ctool", "a tap on the line opens it");
+  ok($(".chth .chlog .ctool .ctv") && $(".chth .chlog .ctool .ctv").textContent === "Ran", "a row per call: the verb in the past");
   ok($(".chth .chlog").children[0] === c1first, "and redraws only that message, not the log");
+
+  console.log("-- the turn's trail, the working line, the footer, Latest (chat.md 2.13) --");
+  eq(chatToolVerb({ name: "Bash", input: { command: "make check" }, state: "run" }).join("|"), "Running|make check|command|Ran", "trail: a command running, summed as Ran");
+  eq(chatToolVerb({ name: "Read", input: { file_path: "a/b.md" }, state: "ok" }).join("|"), "Read|a/b.md|file|Read", "trail: a file read");
+  eq(chatToolVerb({ name: "mcp__x__y", input: {}, state: "ok" }).slice(0, 2).join("|"), "Called|mcp__x__y", "trail: a tool it has no verb for, called by name");
+  eq(chatToolVerb({ label: "$ make check", state: "ok" }).slice(0, 2).join("|"), "Ran|make check", "trail: an engineer's $ line is a command");
+  eq(chatToolVerb({ label: "Read lcars-ui/index.html", state: "ok" }).slice(0, 2).join("|"), "Read|lcars-ui/index.html", "trail: an engineer's older line, its first word the tool");
+  eq(chatToolVerb({ label: "Grep: chatTick", n: "Grep", state: "ok" }).slice(0, 2).join("|"), "Searched for|chatTick", "trail: an engineer's line as engineer.py writes it, by its tool's name");
+  eq(chatToolVerb({ label: "make a list", state: "ok" }).slice(0, 2).join("|"), "Step|make a list", "trail: a line with no tool in it, said whole");
+  eq(chatTrailSum([{ name: "Bash", state: "ok" }, { name: "Bash", state: "ok" }, { name: "Read", state: "ok" }, { name: "Grep", state: "ok" }]),
+     "Ran 2 commands, read a file, ran a search", "trail: summed in words, by kind, in order");
+  eq(chatTrailSum([{ name: "Grep", state: "ok" }, { name: "Grep", state: "ok" }, { name: "Task", state: "ok" }]), "Ran 2 searches, delegated a task", "trail: plurals");
+  eq(chatTrailSum([{ name: "mcp__x__y", state: "ok" }]), "Called a tool", "trail: an unknown tool");
+  eq([chatDur(4200), chatDur(12900), chatDur(65000), chatDur(3725000)].join(" "), "4.2s 12s 1m 05s 1h 02m", "trail: times compact, the minutes' seconds two digits");
+  var trM = { role: "asst", live: true, turn: true, t0: Date.now() - 3000, parts: [{ t: "text", s: "Looking." },
+    { t: "tool", name: "Bash", input: { command: "lcars-cli search bike" }, state: "ok", at: Date.now() - 2500, ms: 1100 },
+    { t: "tool", name: "Bash", input: { command: "lcars-cli list --kind ride" }, state: "run", at: Date.now() - 1000 }] };
+  var trH = chatMsgHtml(trM, 0);
+  ok(/class="chtools open run"/.test(trH) && (trH.match(/class="ctool /g) || []).length === 2, "trail: while it works, open, a row per call, the head lit");
+  has(trH, "<span class=\"ctd\">1.1s</span>", "trail: a finished call's time");
+  ok(/class="ctool run".*data-tick=/.test(trH), "trail: the running call's time counts (data-tick)");
+  has(trH, "class=\"chwork cwait\"", "the working line at the answer's foot");
+  ok(/chwork[^]*<span class="ctv">Running a command<\/span>/.test(trH), "the working line says the kind of call running now, its row the target");
+  trM.parts[2].state = "ok"; trM.parts.push({ t: "text", s: "Two rides." });
+  ok(/chwork[^]*<span class="ctv">Writing<\/span>/.test(chatMsgHtml(trM, 0)), "words arriving: Writing");
+  eq((chatMsgHtml(trM, 0).match(/cwait/g) || []).length, 1, "one working mark");
+  for (var trk = 0; trk < 6; trk++) trM.parts.push({ t: "tool", name: "Read", input: { file_path: "f" + trk }, state: "ok", ms: 10 });
+  trH = chatMsgHtml(trM, 0);
+  ok((trH.match(/class="ctool /g) || []).length === CHAT_TRAIL_LIVE && /4 earlier/.test(trH), "trail: while it works the newest " + CHAT_TRAIL_LIVE + ", the rest counted");
+  trM.live = false; trM.meta = "claude-sonnet-5 · 4.2s · $0.012"; trM.end = Date.now();
+  trH = chatMsgHtml(trM, 0);
+  ok(!/class="ctool /.test(trH) && !/chwork/.test(trH) && /aria-expanded="false"/.test(trH), "trail: answered, folded to its line, no working line");
+  ok(/class="cmeta facts chfoot"><span>Worked 4.2s<\/span><span>claude-sonnet-5<\/span><span>\$0.012<\/span><span>\d\d:\d\d<\/span>/.test(trH),
+     "the footer: how long first, the model, the cost, the clock it ended at");
+  trM.toolsOpen = true;
+  eq((chatMsgHtml(trM, 0).match(/class="ctool /g) || []).length, 8, "trail: opened by hand, every row");
+  trM.toolsOpen = false; trM.live = true;
+  ok(!/class="ctool /.test(chatMsgHtml(trM, 0)), "trail: folded by hand while it works stays folded");
+  // Latest: scrolled up as the log grows, the pill with the count; a tap goes to the foot
+  var jl = $(".chth .chlog");
+  delete jl.dataset.seen;
+  chatJumpPaint(jl, 4); chatJumpPaint(jl, 6);
+  var jb = jl.nextElementSibling;
+  ok(jb && jb.classList.contains("chjump") && !jb.hidden, "Latest: shown while scrolled up");
+  has(jb.textContent, "Latest", "Latest: says where it goes");
+  has(jb.textContent, "2", "Latest: and how many came since");
+  eq(jb.getAttribute("aria-label"), "Latest, 2 new", "Latest: its name holds the count (label in name)");
+  click(jb);
+  ok(jb.classList.contains("pressing"), "Latest: pressed in the tap's frame");
+  runTimers(300);
+  ok(jb.hidden && jl.dataset.seen == null, "Latest: gone once there, its count with it");
+  [["jump to the latest", "jump to the latest"], ["scroll to the latest", "jump to the latest"], ["show the steps", "show the steps"],
+   ["show what it did", "show the steps"], ["hide the steps", "fold the steps"]].forEach(function (x) {
+    var hit = vMatch(vWords(x[0]), 0);
+    eq(hit && hit.cmd.say, x[1], "\"" + x[0] + "\" is " + x[1]);
+  });
+  var stM = chat.msgs.filter(function (x) { return x.role === "asst" && (x.parts || []).some(function (q) { return q.t === "tool"; }); }).pop();
+  // a tap on a trail open because it works folds it (the hand wins, either way)
+  var tlM = { role: "asst", live: true, turn: true, t0: Date.now(), parts: [{ t: "tool", name: "Bash", input: { command: "ls" }, state: "run", at: Date.now() }] };
+  chat.msgs.push(tlM); chatDraw();
+  var tlEl = [].slice.call($(".chth .chlog").children).filter(function (c) { return c._m === tlM; })[0];
+  ok(tlEl && tlEl.querySelector(".ctool.run"), "trail: a live one drawn open");
+  click(tlEl.querySelector("[data-tools]"));
+  ok(tlM.toolsOpen === false && !tlEl.querySelector(".ctool") && tlEl.querySelector("[data-tools]").getAttribute("aria-expanded") === "false",
+     "trail: the first tap on a live one folds it");
+  tlM.live = false; chatDraw();
+  tlM.toolsOpen = true; chatDraw();
+  ok(tlEl.querySelector(".ctool.cut") && !tlEl.querySelector("[data-tick]"), "trail: a call cut off by the answer's end: unfinished, no clock");
+  chat.msgs.splice(chat.msgs.indexOf(tlM), 1); chatDraw();
+  var stEl = function () { return [].slice.call($(".chth .chlog").children).filter(function (c) { return c._m === stM; })[0]; };
+  vMatch(vWords("fold the steps"), 0).cmd.fn();
+  ok(stM && stM.toolsOpen === false && stEl() && !stEl().querySelector(".ctool"), "said: the last answer's steps folded");
+  vMatch(vWords("show the steps"), 0).cmd.fn();
+  ok(stM.toolsOpen === true && !!stEl().querySelector(".ctool"), "said: and shown");
 
   // the model: the chip at once, a line in the thread, the next POST carries it
   var mWas = chat.model, mTo = mWas === "opus" ? "haiku" : "opus";
@@ -13739,7 +14068,197 @@ var sayQ = say;
   });
   ok(KEYMAP.get(">") && KEYMAP.get(">").when(), "> quotes in a chat");
 
+  console.log("-- one chat: copying a message, or a piece of one (docs/design/chat.md 2.11) --");
+  var cpWas = navigator.clipboard, cpGot = [], cpNo = false, cpSel = [], cpGS = window.getSelection;
+  navigator.clipboard = { writeText: function (t) { if (cpNo) return Promise.reject(new Error("denied")); cpGot.push(t); return Promise.resolve(); } };
+  window.getSelection = function () { return { isCollapsed: true, rangeCount: 0, removeAllRanges: function () {}, addRange: function (r) { cpSel.push(r); } }; };
+  var cpMd = "The **rail** holds `years`:\n\n- one\n  - its *branch*\n- two\n\nAfter the list.\n\n```\nlet a = 1;\n  a * 2;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |";
+  chat.msgs.push({ role: "user", text: "my **own** words" }, { role: "asst", parts: [{ t: "text", s: cpMd }] });
+  chatDraw();
+  var cpK = $(".chth .chlog").children, cpMe = cpK[cpK.length - 2], cpThem = cpK[cpK.length - 1], cpPlain =
+    "The rail holds years:\n\n- one\n  - its branch\n- two\n\nAfter the list.\n\nlet a = 1;\n  a * 2;\n\na | b\n1 | 2";
+  click(cpMe.querySelector("[data-msgcopy]"));
+  ok(cpMe.classList.contains("chflash"), "AC-6: Copy shows in the tap's frame");
+  await settle(2);
+  eq(cpGot.pop(), "my **own** words", "AC-6: his own message is copied as typed");
+  eq($("#toast").textContent, "copied", "AC-6: and the toast says so");
+  click(cpThem.querySelector("[data-msgcopy]")); await settle(2);
+  eq(cpGot.pop(), cpPlain, "AC-6: a reply is copied as it reads: no marks, the list's lines, code as its code");
+  // the long press: held half a second and let go on the same spot
+  var cpP = cpThem.querySelector(".md p"), cpPre = cpThem.querySelector("pre");
+  bT(cpP, "touchstart", 20, 100); runTimers();
+  ok(cpP.classList.contains("chflash"), "AC-7: at half a second the piece flashes");
+  eq(cpGot.length, 0, "AC-7: nothing is copied until it is let go");
+  var cpEnd = bT(cpP, "touchend"); await settle(2);
+  eq(cpGot.pop(), "The rail holds years:", "AC-7: let go: that paragraph alone");
+  ok(cpEnd.defaultPrevented, "AC-7: and no click follows to show the message's row");
+  ok(cpP.classList.contains("chfree"), "AC-7: the piece is the phone's to select now");
+  bT(cpP, "touchstart", 20, 100); runTimers(); ok(!bT(cpP, "touchend").defaultPrevented, "AC-7: a second hold on it is left to the phone");
+  bT(cpPre, "touchstart", 20, 100); runTimers(); bT(cpPre, "touchend"); await settle(2);
+  eq(cpGot.pop(), "let a = 1;\n  a * 2;", "AC-7: a code block keeps its lines");
+  ok(!cpP.classList.contains("chfree") && cpPre.classList.contains("chfree"), "AC-7: one piece at a time");
+  bT(cpP, "touchstart", 20, 100); bT(cpP, "touchmove", 21, 115); runTimers(); bT(cpP, "touchend");
+  bT(cpP, "touchstart", 20, 100); ok(!bT(cpP, "touchend").defaultPrevented, "AC-7: a tap is still a tap"); runTimers();
+  $(".chth .chbox").value = ""; $(".chth .chbox").oninput();
+  bT(cpP, "touchstart", 20, 100); bT(cpP, "touchmove", 50, 102); bT(cpP, "touchmove", 110, 104); runTimers(); bT(cpP, "touchend"); await settle(2);
+  eq($(".chth .chbox").value, "> The rail holds years:\n\n", "AC-7: a swipe still quotes");
+  bT(cpMe.querySelector(".chbub"), "touchstart", 20, 100); runTimers(); bT(cpMe.querySelector(".chbub"), "touchend"); await settle(2);
+  eq(cpGot.length, 0, "AC-7: a scroll, a tap, a swipe and his own bubble copy nothing");
+  $(".chth .chbox").value = ""; $(".chth .chbox").oninput();
+  // the code block's chip
+  dispatch(cpPre, "mousemove");
+  ok(!$(".chth .chcpy").hidden && !cpPre.contains($(".chth .chcpy")), "AC-8: the mouse on a code block: Copy, outside its text");
+  click($(".chth .chcpy")); await settle(2);
+  eq(cpGot.pop(), "let a = 1;\n  a * 2;", "AC-8: it copies the code");
+  dispatch(cpP, "mousemove");
+  ok($(".chth .chcpy").hidden, "AC-8: and goes with the mouse");
+  // refused
+  cpNo = true; cpSel = [];
+  click(cpThem.querySelector("[data-msgcopy]")); await settle(2);
+  has($("#toast").textContent, "refused", "AC-9: a refused clipboard is said");
+  ok(cpSel.length === 1 && cpThem.contains(cpSel[0].a) && cpThem.contains(cpSel[0].z), "AC-9: and the text left selected");
+  cpNo = false;
+  ["copy the last reply", "copy that"].forEach(function (w) {
+    var hit = vMatch(vWords(w), 0);
+    eq(hit && hit.cmd.say, "copy the last reply", "AC-10: \"" + w + "\" is its order");
+  });
+  vMatch(vWords("copy that"), 0).cmd.fn(); await settle(2);
+  eq(cpGot.pop(), cpPlain, "AC-10: \"copy that\": the last reply");
+  chat.msgs.push({ role: "asst", parts: [{ t: "text", s: "Read [the page](https://example.org/a) first." }] }); chatDraw();
+  var cpA = $(".chth .chlog").children[chat.msgs.length - 1].querySelector(".md a");
+  bT(cpA, "touchstart", 20, 100); runTimers();
+  ok(!bT(cpA, "touchend").defaultPrevented && !cpGot.length, "AC-7: a press on a link is the link's own");
+  chat.msgs.pop(); chatDraw();
+  navigator.clipboard = cpWas; window.getSelection = cpGS;
+
+  console.log("-- one chat: editing what was sent (docs/design/chat.md 2.12) --");
+  chat.msgs.push({ role: "user", text: "when is teh fair?" }, { role: "asst", parts: [{ t: "text", s: "On Friday." }] },
+                 { role: "user", text: "yes" }, { role: "asst", parts: [{ t: "text", s: "Noted." }] },
+                 { role: "user", text: "yes" }, { role: "asst", parts: [{ t: "text", s: "Again." }] });
+  chatDraw();
+  var edBox = $(".chth .chbox"), edBar = $(".chth .chediting"), edAt = chat.msgs.length - 6, edEl = function (i) { return $(".chth .chlog").children[edAt + i]; };
+  var edType = function (s) { edBox.value = s; edBox.oninput(); };
+  ok(edEl(0).querySelector("[data-msgedit]") && !edEl(1).querySelector("[data-msgedit]"), "AC-1: Edit on his message, not on a reply");
+  ok(!chatCanEdit({ role: "user", text: "x", state: "sending" }) && !chatCanEdit({ role: "user", text: "x", state: "failed" }) &&
+     !chatCanEdit({ role: "user", text: "x", state: "delivered" }) && !chatCanEdit({ role: "user", text: "x", via: { tag: "note" } }),
+     "AC-1: not on one on its way, not sent, unsettled or carried from elsewhere");
+  edType("half a draft");
+  click(edEl(0).querySelector("[data-msgedit]"));
+  eq(edBox.value, "when is teh fair?", "AC-2: its words in the box in the tap's frame");
+  ok(!edBar.hidden && document.activeElement === edBox, "AC-2: under Editing, the box focused");
+  has(edBar.textContent, "when is teh fair?", "AC-2: which message it is");
+  edType("other words"); click(edBar.querySelector("button"));
+  ok(edBar.hidden && edBox.value === "half a draft" && chat.msgs[edAt].text === "when is teh fair?", "AC-2: Cancel: the draft back, nothing changed");
+  click(edEl(0).querySelector("[data-msgedit]"));
+  ok(chatEscape() && edBar.hidden && edBox.value === "half a draft", "AC-2: Escape too");
+  var edN = chatBodies.length;
+  click(edEl(0).querySelector("[data-msgedit]"));
+  await chatSend(); ok(!edBar.hidden, "AC-3: unchanged: the edit stays open");
+  has($("#toast").textContent, "nothing changed", "AC-3: and says why");
+  edType("  "); await chatSend();
+  ok(!edBar.hidden && chatBodies.length === edN && !chat.msgs[edAt].edited, "AC-3: empty: nothing changed or sent");
+  edType("when is the fair?");
+  var edP = chatSend();
+  has(edEl(0).querySelector(".chbub").textContent, "when is the fair?", "AC-3: the bubble corrected in the same frame, the length the same");
+  has(edEl(0).querySelector(".chmark").textContent, "edited", "AC-3: marked edited");
+  ok(edBar.hidden && edBox.value === "half a draft", "AC-3: the composer back with its draft");
+  await edP; await settle(4);
+  eq(chatBodies.length, edN + 1, "AC-3: one message goes");
+  eq(chatBodies[edN].message, "Correction: when is the fair?", "AC-3: the correction, a new turn");
+  ok(lsGet("lcars.chats").list.some(function (t) { return t.msgs.some(function (m) { return m.text === "when is the fair?" && m.edited; }); }), "AC-4: kept on this device");
+  edType("");
+  click(edEl(2).querySelector("[data-msgedit]")); edType("no"); await chatSend(); await settle(4);
+  eq(chat.msgs[edAt + 2].text + "," + chat.msgs[edAt + 4].text, "no,yes", "AC-3: one of two alike changes alone");
+  vMatch(vWords("edit my last message"), 0).cmd.fn();
+  eq(edBox.value, "no", "AC-10: \"edit my last message\": the last one sent, here the correction, its prefix off");
+  edType("not now"); await chatSend(); await settle(4);
+  eq(chatBodies[chatBodies.length - 1].message, "Correction: not now", "AC-3: a correction corrected has one prefix");
+  // files waiting, a failed correction's Retry, another thread, the voice's mark
+  edType("my draft"); chat.att = [{ id: 1, name: "a.png", mime: "image/png", bytes: 9, state: "done", path: "media/chat/a.png", url: "/media/chat/a.png" }];
+  click(edEl(0).querySelector("[data-msgedit]"));
+  chatVoiced.add(edBox); edType("when was the fair?");
+  var edPost = chatPost;
+  chatPost = async function (th, q, m) { m.err = "offline"; m.fail = "cut"; };
+  await chatSend(); await settle(4);
+  chatPost = edPost;
+  ok(edBox.value === "my draft" && chat.att.length === 1, "AC-2: the draft and the files wait through a correction that failed");
+  ok(!chatVoiced.has(edBox), "a dictated edit does not mark the draft as spoken");
+  eq(chat.msgs[chat.msgs.length - 1].state, "failed", "AC-3: not sent, on its own bubble");
+  edN = chatBodies.length;
+  chatRetry(chat.msgs.length - 1); await settle(4);
+  eq(chatBodies[edN].message, "Correction: when was the fair?", "AC-3: Retry sends it again");
+  ok(!chatBodies[edN].attachments && edBox.value === "my draft" && chat.att.length === 1, "AC-2: and leaves the draft and the files where they are");
+  chat.att = [];
+  click(edEl(0).querySelector("[data-msgedit]"));
+  vMatch(vWords("cancel the edit"), 0).cmd.fn();
+  ok(edBar.hidden && edBox.value === "my draft", "AC-10: \"cancel the edit\"");
+  click(edEl(0).querySelector("[data-msgedit]")); edType("");
+  ok(!$(".chth .chsend").disabled && $(".chth .chsend").textContent === "Send", "AC-3: an emptied edit's Send can be pressed, to say why");
+  var edT = chat, edOther = chatNewThread();
+  chatPaneShow(edOther); ok(edBar.hidden && !chatFm().edit, "AC-2: another thread opened ends the edit");
+  hideToast(); vMatch(vWords("edit my last message"), 0).cmd.fn();
+  has($("#toast").textContent, "no message of yours", "AC-10: nothing sent yet: \"edit my last message\" says so");
+  hideToast(); vMatch(vWords("copy the last reply"), 0).cmd.fn();
+  has($("#toast").textContent, "no reply to copy", "AC-10: nothing answered yet: \"copy the last reply\" says so");
+  chatPaneShow(edT); chats.list = chats.list.filter(function (t) { return t !== edOther; });
+  chat.msgs.push({ role: "user", text: "just now", state: "delivered" }); chatDraw(); hideToast();
+  vMatch(vWords("edit my last message"), 0).cmd.fn();
+  ok(edBar.hidden && /cannot be edited/.test($("#toast").textContent), "AC-10: the last one not settled: said, never an older one opened");
+  chat.msgs.pop(); chatDraw(); edType("");
+  chat.msgs.push({ role: "user", text: "", files: [{ name: "a.pdf", mime: "application/pdf", state: "done", path: "media/chat/a.pdf", url: "/media/chat/a.pdf", bytes: 9 }] }); chatDraw(); hideToast();
+  vMatch(vWords("edit my last message"), 0).cmd.fn();
+  ok(edBar.hidden && /cannot be edited/.test($("#toast").textContent), "AC-10: nor when the last is files alone");
+  chat.msgs.pop(); chatDraw();
+  // a sent "/..." being edited is words: no recipe list to take Enter
+  click(edEl(0).querySelector("[data-msgedit]")); edType("/");
+  ok($(".chth .chrcpl").hidden, "AC-3: an edit that starts with / opens no recipes");
+  // said into the box by Hold to talk: the edit's words, never a quick question
+  edBox.value = "what time is it"; edN = chatBodies.length;
+  var edQt = quickTry, edAsked = 0; quickTry = function () { edAsked++; return true; };
+  talkHost.send(false); await settle(4); quickTry = edQt;
+  ok(!edAsked && chatBodies.length === edN + 1 && chatBodies[edN].message === "Correction: what time is it", "AC-3: an edit spoken by Hold to talk goes as the edit");
+  // his words that went to no session: a standing instruction
+  var edTell = instrTell; instrTell = async function () { return { said: "told" }; };
+  await instrChat(chat, "tell the counselor to be brief", { member: "counselor" }); instrTell = edTell;
+  ok(!chatCanEdit(chat.msgs[chat.msgs.length - 2]), "AC-1: not on a standing instruction, which this chat was never sent");
+  eq(chatPlain("Note:: call *first*"), "Note: call first", "AC-6: a property line keeps its gap");
+  // a transcript's: by its event's key, kept for the next reading
+  var edE = { name: "k", done: [], pending: [] }, edEv = [{ r: "me", t: "go", k: "s:1:0", at: Date.now() / 1000 }, { r: "me", t: "go", k: "s:9:0", at: Date.now() / 1000 },
+    { r: "me", t: "long ".repeat(1300).slice(0, 6000) + " …", k: "s:20:0" }];
+  engFold(edE, edEv);
+  edE.olds = [{ p: { compaction: true }, done: [1] }, { p: {}, done: [2] }, { p: { compaction: true }, done: [3] }];
+  eq(chatEditFolds({ eng: edE }, true).map(function (x) { return x.done[0]; }).join(), "2,3", "an edit is of this conversation, past its compactions, never of one before a clear");
+  eq(edE.done.map(chatCanEdit).join(), "true,true,false", "AC-1: a transcript's is editable by its key; one the poll cut is not");
+  ok(/^Correction to my message of \d\d:\d\d: $/.test(chatFixOf(edE.done[0])), "AC-3: to the crew, the correction says which message");
+  eq(chatFixOf({ text: chatFixOf(edE.done[0]) + "x", at: 1 }), chatFixOf(edE.done[0]), "AC-3: and keeps saying it when edited again");
+  chatEditKeep(edE.done[1], "stop");
+  edE.done = []; engFold(edE, edEv);
+  eq(edE.done.slice(0, 2).map(function (m) { return m.text + (m.edited ? "*" : ""); }).join(), "go,stop*", "AC-4: the transcript read again shows the edit, on that one alone");
+  ok(!!lsGet(CHAT_EDITS_KEY, {})["s:9:0"], "AC-4: kept across a reload");
+  // BUG-2: what the ship put before his words is not his
+  var edHeld = "(held since 2026-12-09 10:00 UTC, while you were off duty) ";
+  eq([edHeld + "Check it", "room:: deck\n" + edHeld + "Check it", edHeld + "room:: deck\nCheck it"].map(function (s) { return chatEditWords({ text: s }); }).join("|"),
+     "Check it|Check it|Check it", "BUG-2: a held message is edited, and corrected, by his words alone");
+  eq(chatTyped(edHeld + "Check it"), "Check it", "BUG-2: and copied by them");
+  // the log folded again while the edit was open (an earlier page read)
+  var edOld = edE.done[0], edSend = chatSend, edSaid = "";
+  edE.done = []; engFold(edE, edEv); edBox.value = "went";
+  chatSend = function (q) { edSaid = q; };
+  chatEditSend({ id: "", edit: { m: edOld, was: "" }, box: edBox, editing: edBar }, { kind: "eng", eng: edE });
+  chatSend = edSend;
+  ok(edE.done[0].text === "went" && /: went$/.test(edSaid), "AC-3: the bubble drawn now is the one corrected");
+  edSaid = ""; edE.done = []; edBox.value = "gone"; chatSend = function (q) { edSaid = q; };
+  chatEditSend({ id: "", edit: { m: edOld, was: "" }, box: edBox, editing: edBar }, { kind: "eng", eng: edE });
+  chatSend = edSend;
+  ok(!edSaid && /new conversation/.test($("#toast").textContent) && edBox.value === "gone", "AC-3: cleared meanwhile: refused, said, the words left in the box");
+  edBox.value = "";
+  lsDel(CHAT_EDITS_KEY); chatEdits = {};
+
   closeOv();
+  ["edit my last message", "copy the last reply"].forEach(function (w) {
+    hideToast(); vMatch(vWords(w), 0).cmd.fn();
+    has($("#toast").textContent, "open a chat first", "AC-10: no chat open: \"" + w + "\" says so");
+  });
   chatNew();
 
   console.log("-- the thread's mount: one (chat-rebuild.md 5.4, 1) --");
@@ -13900,14 +14419,14 @@ var sayQ = say;
     k4set(n, function () { k4calls.push(n); return ret; });
   };
   ["engEarlier", "crewLogMore", "quickAsk", "chatEngUnhush", "repUndo", "recipeTap", "codSugTap", "codRefOpen", "select",
-   "engRefOpen", "chatQuoteFrom", "chatQuote", "archTap", "engResearcher", "chatLightTap", "engInboxOpen",
+   "engRefOpen", "chatQuoteFrom", "chatQuote", "chatMsgCopy", "chatEditStart", "archTap", "engResearcher", "chatLightTap", "engInboxOpen",
    "chatRetry", "chatMountDraw", "chatDraw", "closeOv", "chatLeaveAt"].forEach(function (n) { k4spy(n); });
   k4keep.chatMsgTap = chatMsgTap;
   chatMsgTap = function (tg, me) { var ab = tg.closest("a,button"); if (ab && me.contains(ab)) return false; k4calls.push("chatMsgTap"); return true; };
   var k4rows = [["data-earlier", "", "engEarlier"], ["data-repmore", "", "crewLogMore"], ["data-quickask", "", "quickAsk"],
     ["data-unhush", "", "chatEngUnhush"], ["data-rundo", "0@5", "repUndo"], ["data-rcp", "r1", "recipeTap"],
     ["data-sugact", "s1", "codSugTap"], ["data-cref", "c1", "codRefOpen"], ["data-entry", "7", "select"],
-    ["data-via", "ask:7", "engRefOpen"], ["data-quote", "", "chatQuoteFrom"], ["data-reply", "", "chatQuote"],
+    ["data-via", "ask:7", "engRefOpen"], ["data-quote", "", "chatQuoteFrom"], ["data-reply", "", "chatQuote"], ["data-msgcopy", "", "chatMsgCopy"], ["data-msgedit", "", "chatEditStart"],
     ["data-patch", "p1", "archTap"], ["data-rsid", "r1", "engResearcher"], ["data-lb", "0", "chatLightTap"],
     ["data-shipx", "0", "chatMountDraw"], ["data-tools", "0", "chatMountDraw"],
     ["data-inopen", "3", "engInboxOpen"], ["data-retry", "0", "chatRetry"]];
@@ -14122,8 +14641,7 @@ var sayQ = say;
   click($(".chth .chsheet").querySelector('[data-act="arch"]')); runTimers(); await settle(1);
   ok(tNew.archived && !$("#dlg").classList.contains("th-open"), "Archive takes it off the list, back to the list");
   ok(!$("#chrows").querySelector('.chrow[data-id="' + tNew.id + '"]') ||
-     // the last fold: the rooms' (6b) come above it with the key
-     [].slice.call($("#chrows").querySelectorAll(".chold")).pop().innerHTML.indexOf(tNew.id) >= 0, "into Archived");
+     $("#chrows [data-fold=archived]").innerHTML.indexOf(tNew.id) >= 0, "into Archived");
   chatArchive(tNew.id, false);
   ok(!tNew.archived, "and Bring back undoes it");
 
@@ -14131,6 +14649,79 @@ var sayQ = say;
   $("#chfind").value = "a second thread"; $("#chfind").oninput();
   eq($("#chrows").querySelectorAll(".chrow").length, 1, "search finds a thread by what was said in it");
   $("#chfind").value = ""; $("#chfind").oninput();
+
+  console.log("-- the list's sections fold --");
+  var cfWas = chats.folds, cfKey = lsGet("lcars.deck.engkey", ""), cfList = eng.list;
+  var cfEng = function (o) { return Object.assign({ name: "fold-a1b", title: "Ensign Fold", status: "idle", dismissed: false, last_activity: 1 }, o); };
+  var cfDet = function (k) { return $('#chrows details[data-fold="' + k + '"]'); };
+  // a tap on a heading, as the browser lands it: open flipped, then the toggle event
+  var cfTap = function (k) { var d = cfDet(k); d.toggleAttribute("open"); d.open = d.hasAttribute("open"); d.ontoggle(); };
+  var cfSay = async function (s) { var h = vMatch(vWords(s), 0); await h.cmd.fn(h.arg); await settle(1); };
+  var cfMark = function (k) { var m = cfDet(k).querySelector("summary .chfmark"); return m ? m.innerHTML : ""; };
+  chats.folds = {}; localStorage.removeItem("lcars.chats.folds");
+  lsSet("lcars.deck.engkey", "k"); eng.list = [cfEng()];
+  chatListPaint();
+  ok(["crew", "computer", "rooms"].every(function (k) { return cfDet(k) && cfDet(k).hasAttribute("open") && cfDet(k).querySelector("summary.chsec"); }),
+     "each section is a fold under its heading, open by default");
+  ok([].every.call($("#chrows").querySelectorAll(".chsec"), function (h) { return h.tagName === "SUMMARY"; }), "no heading is left fixed");
+  ok(!$("#chrows .chdoors").closest("details") && ![].some.call($("#chrows").querySelectorAll("[data-oqv]"), function (b) { return b.closest("details"); }),
+     "the doors and Open questions are in no fold");
+  [].forEach.call($("#chrows").querySelectorAll("details"), function (d) { d.open = d.hasAttribute("open"); d.ontoggle(); });
+  eq(localStorage.getItem("lcars.chats.folds"), null, "a paint's own toggle events write nothing");
+  cfTap("crew");
+  eq(JSON.stringify(lsGet("lcars.chats.folds", null)), '{"crew":false}', "a tap folds it, kept under the one key");
+  chatListPaint();
+  ok(!cfDet("crew").hasAttribute("open") && cfDet("computer").hasAttribute("open"), "a repaint keeps it folded, the others open");
+  eq(JSON.stringify(chatsRead().folds), '{"crew":false}', "a reload reads it back");
+  // a paint's toggle events land after the next paint: the replaced copy's must not undo an order
+  chatFold("crew", true); chatListPaint();
+  var cfOld = cfDet("crew"); cfOld.open = true;
+  chatListPaint(); chatFold("crew", false); cfOld.ontoggle();
+  ok(!cfDet("crew").hasAttribute("open") && chats.folds.crew === false, "a replaced copy's late toggle event moves nothing");
+  eq(cfDet("crew").querySelector("summary .bln").textContent, "1", "the folded heading has its count");
+  eq(cfMark("crew"), "", "and no mark with nothing waiting");
+  // the marks: the Computer's rows, then the crew's
+  var cfT = chats.list.filter(function (t) { return chatK(t).computer && !t.archived; })[0], cfU = [cfT.unread, cfT.mark];
+  cfTap("computer"); cfT.unread = 2; chatListPaint();
+  has(cfMark("computer"), 'aria-label="unread"', "an unread row under a folded heading: the dot on it");
+  cfT.unread = cfU[0]; cfT.mark = cfU[1];
+  eq(chatMarks([{ x: { busy: true } }, { x: { dot: true } }, { x: { ask: true } }]), convBadge({ ask: true }) + CHAT_DOTS + CHAT_DOT,
+     "a question, one at work and an unread each show: none hides another");
+  has(chatMarks([{ x: { isNew: true } }]), "unread", "a report not read counts");
+  eq(chatMarks([{ x: {} }]), "", "quiet rows: no mark");
+  // a search's hits are never behind a fold, and the folds come back after it
+  $("#chfind").value = "a second thread"; $("#chfind").oninput();
+  ok(!cfDet("computer") && $("#chrows .chrow"), "a search shows its hits under plain headings");
+  eng.list = [cfEng({ dismissed: true })];
+  $("#chfind").value = "ensign fold"; $("#chfind").oninput();
+  ok($('#chrows .chrow[data-eng="fold-a1b"]') && !$('#chrows .chrow[data-eng="fold-a1b"]').closest("details"), "a hit among the dismissed too");
+  eng.list = [cfEng()];
+  $("#chfind").value = ""; $("#chfind").oninput();
+  ok(cfDet("computer") && !cfDet("computer").hasAttribute("open"), "the search cleared: folded as it was");
+  // the orders
+  [["fold the crew section", "fold the {*} section"], ["collapse the crew section", "fold the {*} section"], ["unfold the crew section", "unfold the {*} section"],
+   ["expand the computer section", "unfold the {*} section"], ["fold all sections", "fold all sections"], ["unfold all the sections", "unfold all sections"],
+   ["fold the filters", "hide the filters"], ["fold the list", "hide the list"]].forEach(function (x) {
+    var hit = vMatch(vWords(x[0]), 0);
+    eq(hit && hit.cmd.say, x[1], "\"" + x[0] + "\" is " + x[1]);
+  });
+  await cfSay("unfold the crew section");
+  ok(cfDet("crew").hasAttribute("open") && lsGet("lcars.chats.folds", {}).crew === true, "said: unfolded, and kept");
+  $("#chfind").value = "zz nothing"; $("#chfind").oninput();
+  await cfSay("fold the crew section");
+  ok($("#chfind").value === "" && !cfDet("crew").hasAttribute("open"), "said during a search: the search let go, the section folded");
+  await cfSay("unfold all sections");
+  ok([].every.call($("#chrows").querySelectorAll("details.chfold"), function (d) { return d.hasAttribute("open"); }), "\"unfold all sections\"");
+  await cfSay("fold all sections");
+  ok(![].some.call($("#chrows").querySelectorAll("details.chfold"), function (d) { return d.hasAttribute("open"); }), "\"fold all sections\"");
+  var cfKept = localStorage.getItem("lcars.chats.folds");
+  await cfSay("fold the holodeck section");
+  has($("#toast").textContent, "no section called holodeck", "a section there is none of: said");
+  eq(localStorage.getItem("lcars.chats.folds"), cfKept, "and nothing moved");
+  await openRooms(); await settle(1);
+  ok(cfDet("rooms").hasAttribute("open") && !cfDet("crew").hasAttribute("open"), "\"rooms\" unfolds Rooms alone");
+  chats.folds = cfWas; lsSet("lcars.chats.folds", cfWas); lsSet("lcars.deck.engkey", cfKey); eng.list = cfList;
+  chatListPaint();
 
   console.log("-- a row's swipe: a tap on its action is the action (docs/qa/chat.md 1-4, 9, 10, 12) --");
   var swRowl = function (id) { var b = $("#chrows").querySelector('.chrow[data-id="' + id + '"]'); return b && b.parentNode; };
@@ -14482,6 +15073,22 @@ var sayQ = say;
   bkSaid();
   bkSaid();
   eq(bkBacks, 1, "AC-5: with a console step below, one history.back(), a second \"back\" before its popstate none");
+  // the column's Chat (the captain's order of 2026-12-12): Back's place
+  // while there is no step below, never both; a tap is the chats, and Back,
+  // then under the same finger, passes while Chat is still pressed
+  $("#bBackCol").classList.remove("pressing");
+  paintBack();
+  ok(!$("#bBackCol").hidden && $("#bChatCol").hidden, "the column: a step below, Back and no Chat");
+  history.state = null;
+  paintBack();
+  ok($("#bBackCol").hidden && !$("#bChatCol").hidden, "the column: no step below, Chat and no Back");
+  colChat();
+  ok($("#bChatCol").classList.contains("pressing") && st.route && st.route.v === "chats", "the column: Chat pressed in the tap's frame, the chats open");
+  history.state = { lcars: "page" };
+  ok(backStep() === true && bkBacks === 1, "the column: Back under the finger that opened the chats takes no step");
+  $("#bChatCol").classList.remove("pressing");
+  closeOv();
+  await settle(2);
   history.back = bkBack;
   history.state = history._st[history._i].s;
   if ($("#bBackCol")) $("#bBackCol").classList.remove("pressing");
@@ -17623,10 +18230,10 @@ var sayQ = say;
   has(obEditRow.content, "written offline", "the row on screen has it");
   eq(dbFind(obEditRow.id).content, obOrig, "the server does not, yet");
   ok(!$("#hq").hidden, "the header says so");
-  has($("#hq").textContent, "offline", "in a word");
-  // rule:dots: "offline" and "1 waiting" each a span, no middle dot
+  has($("#hq").textContent, "no link", "BUG-3: in the failed load's own words");
+  // rule:dots: "no link" and "1 waiting" each a span, no middle dot
   eq(Array.prototype.map.call($("#hq").querySelectorAll("span"), function (x) { return x.textContent; }).join("|"),
-     "offline|" + (ob.ops.size + ob.media.length) + " waiting", "its facts apart");
+     "no link|" + (ob.ops.size + ob.media.length) + " waiting", "its facts apart");
   ok($("#hq").textContent.indexOf("·") < 0, "not dotted");
   var askedBefore = obAsked;
   $("#content").value = obOrig + "\nwritten offline, twice";
@@ -17764,7 +18371,7 @@ var sayQ = say;
   eq(engFind(crewEngs, "the number one").name, "number-one", "Number One by both words");
   eq(engFind(crewEngs, "fishing").name, "gone-e3f", "a dismissed engineer is still found by name");
   lsSet("lcars.deck.engkey", "k");
-  eng.list = crewEngs; eng.deploy = {}; eng.at = Date.now(); eng.offOpen = false;
+  eng.list = crewEngs; eng.deploy = {}; eng.at = Date.now();
   eng.seat = { holder: "kim-c32", queue: ["obrien-c33", "crew:yeoman"], waiting: ["reyes-c20"] };
   chatsList(); await settle(2);
   var engRowsShown = Array.prototype.map.call($("#chrows").querySelectorAll(".chrow[data-eng]"), function (b) { return b.dataset.eng; });
@@ -17969,8 +18576,10 @@ var sayQ = say;
   eq(curRel().split("?")[0], "queue", "at ./queue");
   ok(qGets > 0 && qKey === "k", "read from GET /engineer/queue, with the key");
   var qHtml = $("#qtl").innerHTML;
-  ok(qHtml.indexOf(">Crew<") >= 0 && qHtml.indexOf(">Crew<") < qHtml.indexOf(">Queued<") &&
-     qHtml.indexOf(">Queued<") < qHtml.indexOf(">Shipped "), "one timeline: the crew's cards, queued, shipped");
+  eq([].map.call($("#qtl").querySelectorAll(".qband"), function (b) { return b.className.replace("qband ", ""); }).join(),
+     "qb-wait,qb-jobs,qb-crew,qb-ship", "one timeline: the line first (queued, jobs), then the crew's cards, then shipped");
+  ok($("#qtl").innerHTML.indexOf('<section class="qband qb-wait"') === 0, "Queued is the view's first band");
+  ok(!$("#qtl").querySelector("[data-oqv]"), "no Open questions row in the Crew view: it is the Chats list's");
   ok(!$("#qtl").querySelector(".qb-work"), "the Working band gone: the seat is on its holder's card");
   var qCards = $("#qtl").querySelectorAll(".qb-crew .qcard");
   eq([].map.call(qCards, function (c) { return c.dataset.qeng; }).join(), "number-one,kim-c32,reyes-c20,obrien-c33,gone-e3f",
@@ -18011,7 +18620,8 @@ var sayQ = say;
   has($("#qtl").querySelector(".qday").innerHTML, "today", "under a heading per day");
   // each item's time: start, end, how long in words, one bar; the legend once
   eq($("#qtl").querySelectorAll(".qlegend").length, 1, "one legend, at the top of the timeline");
-  ok($("#qtl").innerHTML.indexOf("qlegend") < $("#qtl").innerHTML.indexOf(">Crew<"), "above the bands");
+  ok($("#qtl").innerHTML.indexOf("qlegend") > $("#qtl").innerHTML.indexOf("qb-crew") &&
+     $("#qtl").innerHTML.indexOf("qlegend") < $("#qtl").innerHTML.indexOf("qb-ship"), "under the crew's cards, above Shipped");
   var qLeg = $("#qtl").querySelector(".qlegend").textContent;
   ok(/thinking/.test(qLeg) && /writing code/.test(qLeg) && /testing/.test(qLeg) && /deploying/.test(qLeg) && /reading/.test(qLeg),
      "naming every kind the bars show");
@@ -18245,6 +18855,9 @@ var sayQ = say;
 
   // the job line (docs/design/job-queue.md): a Jobs block under the seat
   ok(/no job running or waiting/.test($("#qtl").querySelector(".qb-jobs").textContent), "with no jobs, the Jobs block says so");
+  ok(!$("#qtl").querySelector(".qb-jobs .qitem") && $("#qtl").querySelector(".qb-jobs .chsec .qnil"),
+     "an empty Jobs band is its heading alone, the none on it: one slim line above the crew");
+  ok($("#qtl").querySelector("#qjobs.qb-jobs"), "the Jobs band keeps its id, for show the jobs");
   var qjGone = [];
   engQueue1.seat.jobs = {
     running: { id: "reyes-c20-20261021-140200", name: "reyes-c20", title: "Chief Ana Reyes", label: "lcars-ui/test/run.sh", t: nowS - 400, since: nowS - 180, elapsed: 180 },
@@ -18396,7 +19009,7 @@ var sayQ = say;
   eq(curRel().split("?")[0], "chats/eng-reyes-c20", "at ./chats/eng-<name>");
   ok(engPosts.some(function (u) { return u.indexOf("GET /engineer/reyes-c20?off=-1") === 0; }), "their transcript is read from its tail");
   eq($(".chth .chlog").children.length, 2, "the captain's words a bubble, the rest one answer");
-  has($(".chth .chlog").innerHTML, "1 step", "its tool lines folded into a chip");
+  has($(".chth .chlog .chtools").textContent, "Read a file", "its tool lines folded into one line, summed in words");
   has($(".chth .chlog").innerHTML, "<b>the valve</b>", "its words markdown");
   ok($(".chth .chhdr .chstat").textContent.indexOf("eng/reyes-c20") < 0, "the header leaves their branch to the card (LA-3)");
   ok($(".chth .chhdr .chstat").classList.contains("facts") && $(".chth .chhdr .chstat").querySelectorAll("span").length === 2,
@@ -18479,7 +19092,7 @@ var sayQ = say;
   await engPoll(rt); await settle(1);
   ok($(".chth .chlog").children[0] === rtFirst && $(".chth .chlog").children[1] === rtAns, "a poll extends the answer in place");
   has(rtAns.innerHTML, "Built clean.", "with the new words");
-  has($(".chth .chlog").innerHTML, "working", "and says they are working");
+  ok($(".chth .chwork") && $(".chth .chwork .ctv").textContent === "Working", "and says they are working, on the working line");
   ok(!$(".chth .etab"), "nor while they work");
   has(crewCardHtml({ name: "reyes-k9", title: "Chief Ana Reyes", status: "working", eta_min: 40, task_started_at: Math.floor(Date.now() / 1000) - 12 * 60 - 5 }),
       "12 of about 40 min", "the card has it, elapsed of the estimate");
@@ -18621,17 +19234,23 @@ var sayQ = say;
   refresh(); await settle(1);
   ok(!$(".chth .chinbox"), "three waiting: still no block over the box");
   var ibOpens = $(".chth .chlog").querySelectorAll("[data-inopen]");
-  eq(Array.prototype.map.call(ibOpens, function (b) { return Number(b.dataset.inopen); }).join(","), ib1.id + "," + ib2.id + "," + ib5.id,
-     "theirs only, the delivered left out, oldest first, each with Open");
+  eq(Array.prototype.map.call(ibOpens, function (b) { return Number(b.dataset.inopen); }).join(","), ib1.id + "," + ib2.id,
+     "theirs only, the delivered and his own left out, oldest first, each with Open");
   var ibKids = $(".chth .chlog").children;
-  ok(ibKids[ibKids.length - 1] === ibEl(ib5.id), "at the end of the log");
-  eq($(".chth .chlog").innerHTML.split("check the boiler").length - 1, 1, "his waiting message drawn once");
-  ok(ibEl(ib5.id).classList.contains("me") && ibEl(ib5.id).querySelector(".chbub"), "his on the right, his bubble");
+  ok(ibKids[ibKids.length - 1] === ibEl(ib2.id), "at the end of the log");
+  // his own: the stack over the box (chat.md 2.14), out of the log
+  var ibW = $(".chth .chwait");
+  ok(!ibW.hidden && ibW.querySelector('[data-wback="' + ib5.id + '"]'), "his waiting message in the stack over the box, with Take back");
+  eq($(".chth .chlog").innerHTML.split("check the boiler").length - 1, 0, "and not in the log");
+  eq(ibW.innerHTML.split("check the boiler").length - 1, 1, "drawn once");
+  has(ibW.querySelector(".chwh").textContent, "Waiting for the seat1", "its head counts it");
+  var ibUp = ibW.previousElementSibling.classList.contains("chplan") ? ibW.previousElementSibling.previousElementSibling : null;
+  ok(ibW.nextElementSibling === $(".chth .chqcard") && ibUp && (ibUp.classList.contains("chlog") ||
+     ibUp.classList.contains("chjump")), "under the log (its Latest and the plan), over the box");
   ok(ibEl(ib1.id).querySelector(".chship") && ibEl(ib2.id).querySelector(".chship"), "Number One's and the ship's as ship notices");
   has(ibEl(ib1.id).innerHTML, "Number One", "each its sender: Number One");
   has(ibEl(ib1.id).querySelector(".chmark").textContent, "queued, ", "marked queued, in words");
   has(ibEl(ib1.id).querySelector(".chmark").textContent, "20m ago", "with when it was queued");
-  has(ibEl(ib5.id).querySelector(".chmark").textContent, "just now", "his too");
   has(ibEl(ib1.id).innerHTML, "fix the valve", "its words");
   has(ibEl(ib1.id).innerHTML, "and test it on the phone", "a short one whole");
   ok(ibEl(ib1.id).innerHTML.indexOf("[No.1]") < 0, "its tag a chip, not words");
@@ -18651,10 +19270,86 @@ var sayQ = say;
   ibHit.cmd.fn(ibHit.arg);
   eq(ibSel.join(","), ib1.id + "," + ib2.id, "by voice: the oldest, then the second");
   select = ibSelWas; closeOv = ibCoWas;
+  console.log("-- the stack over the box: his messages waiting for the seat, Take back (chat.md 2.14) --");
+  // Take back: the row read fresh, a guarded PATCH ticking it done and marked
+  // cancelled (its room's crew_msg row too), his words whole in the box, Undo
+  // putting both back; refused while they hold the seat and offline, a
+  // delivered or moved row said where it is, with Retry
+  var wbApi = api, wbLog = [], wb412 = false, wbDone = false, wbN = 0;
+  api = async function (path, opts) {
+    var mm = /^\/entries\/(\d+)/.exec(path), r = mm && st.byId.get(Number(mm[1]));
+    if (!r) return wbApi(path, opts);
+    if (!opts || !opts.method || opts.method === "GET") return Object.assign({}, r, wbDone ? { done_bool: 1 } : {});
+    wbLog.push(opts.method + " " + r.id + " " + JSON.stringify(opts.body));
+    if (wb412 || opts.body.if_modified !== r.last_modified_at_utc) { var x = new Error("modified since"); x.http = 412; throw x; }
+    var b = Object.assign({}, opts.body); delete b.if_modified;
+    Object.assign(r, b, { last_modified_at_utc: "2026-12-11 05:00:" + String(10 + (++wbN)) });
+    return Object.assign({}, r);
+  };
+  // the whole of his message is in the row; the stack shows its first line
+  ib5.content = "check the boiler\nand the pressure valve";
+  var wbMsg = ibMk(6, "reyes-c20 ← captain: check the boiler", "check the boiler", 0, 0);
+  Object.assign(wbMsg, { kind: "crew_msg", value_int: ib5.id });
+  var wbBox = $(".chth .chbox"), wbSeat = eng.seat, wbToastWas = toast, wbTold = [], wbW = function () { return $(".chth .chwait"); };
+  toast = function (m, bad, act) { wbTold.push({ m: String(m), act: act }); };
+  wbBox.value = "";
+  eng.seat = { holder: "reyes-c20", queue: [] };
+  click(wbW().querySelector("[data-wback]")); await settle(1);
+  has(wbW().textContent, "being delivered now", "theirs the seat: not taken back, said on its row");
+  eq(wbLog.length, 0, "and nothing written");
+  eng.seat = wbSeat; chatDraw(); await settle(1);
+  ok(wbW().textContent.indexOf("being delivered") < 0, "the seat moved on: the mark goes");
+  ob.offline = true;
+  click(wbW().querySelector("[data-wback]")); await settle(1);
+  has(wbW().textContent, "offline", "offline: refused, said on its row");
+  eq(wbLog.length, 0, "and nothing written");
+  ob.offline = false;
+  wb412 = true;
+  click(wbW().querySelector("[data-wback]"));
+  has(wbW().textContent, "taking back", "a tap: its row says so in the frame");
+  await settle(2);
+  has(wbW().textContent, "changed since: try again", "a 412: said on the row");
+  ok(wbW().querySelector("[data-wback]").textContent === "Retry", "with Retry");
+  eq(wbBox.value, "", "the box untouched");
+  wb412 = false;
+  wbBox.value = "a draft";
+  click(wbW().querySelector("[data-wback]")); await settle(3);
+  ok(wbLog.some(function (l) { return l.indexOf("PATCH " + ib5.id + " ") === 0 && l.indexOf('"if_modified"') > 0 && l.indexOf('"done_bool":1') > 0 &&
+                                      l.indexOf('[cancelled] reyes-c20') > 0; }), "taken back: a guarded PATCH, done and marked cancelled (" + wbLog.join("; ") + ")");
+  ok(wbMsg.done_bool === 1 && wbMsg.title.indexOf("[cancelled] ") === 0, "its room's row too");
+  eq(wbBox.value, "a draft\n\ncheck the boiler\nand the pressure valve", "his words, whole, back in the box after what was typed");
+  ok(wbW().hidden, "nothing of his waiting: no stack");
+  eq($(".chth .chlog").innerHTML.split("check the boiler").length - 1, 0, "and not back in the log, queued (his bubble went with its row)");
+  ok(ib1.done_bool === 0 && ib2.done_bool === 0, "the others' left alone");
+  var wbT = wbTold[wbTold.length - 1];
+  ok(wbT && /taken back/.test(wbT.m) && wbT.act && wbT.act.label === "Undo", "a toast says so, with Undo");
+  wbBox.value += " (changed)";
+  wbT.act.fn(); await settle(2);
+  ok(ib5.done_bool === 1 && /box has changed/.test(wbTold[wbTold.length - 1].m), "Undo with the box changed: refused, said (it would go twice)");
+  wbBox.value = "a draft\n\ncheck the boiler\nand the pressure valve";
+  wbT.act.fn(); await settle(2);
+  ok(ib5.done_bool === 0 && ib5.title === "reyes-c20 ← captain: check the boiler", "Undo: back in line, as it was");
+  ok(wbMsg.done_bool === 0 && wbMsg.title === "reyes-c20 ← captain: check the boiler", "and its room's row");
+  ok(!wbW().hidden && wbBox.value === "", "back in the stack, the box emptied");
+  // delivered between the stack's paint and the tap: said, nothing written
+  wbDone = true; wbLog = [];
+  click(wbW().querySelector("[data-wback]")); await settle(2);
+  eq(wbLog.length, 0, "delivered meanwhile: nothing written");
+  ok(ib5.done_bool === 1 && wbW().hidden, "the row read again: delivered, it leaves the stack");
+  eq(wbBox.value, "", "the box untouched");
+  wbDone = false; ib5.done_bool = 0; rt.eng.wb.clear(); refresh(); await settle(1);
+  var wbHit = vMatch(vWords("take back my message"), 0);
+  ok(wbHit && wbHit.cmd.say === "take back my message", "\"take back my message\" is an order");
+  wbHit.cmd.fn(wbHit.arg); await settle(3);
+  ok(ib5.done_bool === 1 && wbBox.value.indexOf("check the boiler") === 0, "by voice: the newest of his, taken back");
+  api = wbApi; toast = wbToastWas; wbBox.value = "";
+  Object.assign(ib5, { done_bool: 0, title: "reyes-c20 ← captain: check the boiler" });
+  st.all = st.all.filter(function (r) { return r !== wbMsg; }); st.byId.delete(wbMsg.id);
+  refresh(); await settle(1);
   // delivered: /events brings done 1 and the item goes
   ib1.done_bool = 1; refresh(); await settle(1);
   ok(!ibEl(ib1.id) && ibEl(ib2.id), "one delivered: it leaves the log");
-  eq($(".chth .chlog").querySelectorAll("[data-inopen]").length, 2, "the count follows");
+  eq($(".chth .chlog").querySelectorAll("[data-inopen]").length, 1, "the count follows");
   has(convRowHtml(engRow(crewEngs[0])), "2 waiting", "and so does the row's");
   ib2.done_bool = 1; ib5.done_bool = 1;
   rt.eng.pending = rt.eng.pending.filter(function (x) { return x.text !== "check the boiler"; });
@@ -18686,6 +19381,49 @@ var sayQ = say;
   erU = rt.eng.pending.find(function (x) { return x.text === "and the dial"; });
   eq(erU && erU.why, "the connection ended", "CO-8: a failed connection: the connection ended");
   $(".chth .chbox").value = ""; rt.eng.pending = []; engSay1 = { ok: true };
+
+  console.log("-- their plan, pinned over the stack (chat.md 2.15) --");
+  var plW = function () { return $(".chth .chplan"); };
+  var plPoll = function (next, plan, pn) {
+    engPoll1 = { session: "s1", next: next, first: 0, status: "idle",
+                 events: [Object.assign({ r: "tool", t: "TodoWrite", n: "TodoWrite", plan: plan }, pn ? { pn: pn } : {})] };
+    return engPoll(rt).then(function () { return settle(1); });
+  };
+  ok(plW().hidden, "no TodoWrite yet: no plan");
+  await plPoll(510, [["c", "read the valve"], ["i", "fit the gauge"], ["p", "run the tests"]]);
+  ok(!plW().hidden, "a TodoWrite: the plan pinned");
+  ok(plW().nextElementSibling === $(".chth .chwait"), "under the log and Latest, over the stack");
+  eq(plW().querySelector(".chplh").textContent, "Plan1/3fit the gauge", "folded: its count and the item under way");
+  ok(plW().querySelector(".chpll").hasAttribute("hidden"), "folded by default");
+  eq(plW().querySelector(".chplh").getAttribute("aria-controls"), plW().querySelector(".chpll").id, "its heading names the list it opens");
+  click(plW().querySelector(".chplh"));
+  eq(plW().querySelectorAll(".chpll li").length, 3, "a tap opens it in its frame: every item");
+  has(plW().querySelector(".chpll li.c").textContent, "✓read the valve", "a done one ticked");
+  has(plW().querySelector(".chpll li.i").textContent, "fit the gauge", "the current one marked");
+  eq(plW().querySelector(".chplh").getAttribute("aria-expanded"), "true", "and its heading says so");
+  var plHit = vMatch(vWords("hide the plan"), 0);
+  ok(plHit && plHit.cmd.say === "hide the plan", "\"hide the plan\" is an order");
+  plHit.cmd.fn(plHit.arg);
+  ok(plW().querySelector(".chpll").hasAttribute("hidden"), "folded by voice");
+  plHit = vMatch(vWords("show the plan"), 0);
+  ok(plHit && plHit.cmd.say === "show the plan", "\"show the plan\" is an order");
+  plHit.cmd.fn(plHit.arg);
+  ok(!plW().querySelector(".chpll").hasAttribute("hidden"), "opened by voice");
+  var plMany = [];
+  for (var pli = 0; pli < 15; pli++) plMany.push(["p", "step " + pli]);
+  await plPoll(520, plMany, 18);
+  eq(plW().querySelector(".chplh .bln").textContent, "0/18", "the newest wins, counted whole");
+  has(plW().querySelector(".chpll").textContent, "and 3 more", "what the poll cut, counted");
+  rt.eng.view = "s0"; chatDraw();
+  ok(plW().hidden, "a past conversation: no plan");
+  rt.eng.view = null; chatDraw();
+  ok(!plW().hidden, "back to the current one: the plan again");
+  engPoll1 = { session: "s1", next: 525, first: 0, status: "idle", events: [{ r: "me", t: "now the boiler" }] };
+  await engPoll(rt); await settle(1);
+  ok(plW().hidden, "an order of his after it: that plan is over");
+  await plPoll(530, [["c", "read the valve"], ["c", "fit the gauge"]]);
+  ok(plW().hidden, "every item done: the plan goes");
+  engPlanFold(false, rt);
 
   // the question on their screen
   engPoll1 = { session: "s1", next: 500, first: 0, status: "blocked", events: [],
@@ -18798,7 +19536,10 @@ var sayQ = say;
   };
   input(hqBox, "a draft of mine");
   eq(hqOne(), "1:1", "CO-4: one field and one Send, the question up");
+  // a sent message being edited gives way to the question, the draft still the one kept
+  chatFm().edit = { m: { role: "user", text: "sent" }, was: "a draft of mine" }; chatFm().editing.hidden = false; hqBox.value = "sent, edited";
   click(hqc.querySelector('[data-k="other"]')); await settle(1);
+  ok(!chatFm().edit && chatFm().editing.hidden, "chat-edit-copy AC-2: a question taking the composer ends the edit");
   eq(hqBox.value + "|" + hqBox.placeholder + "|" + chatFm().send.textContent, "|Your answer for Chief Ana Reyes|Answer",
      "CO-4: Answer… arms the box: the draft set aside, its placeholder, Send reads Answer");
   eq(document.activeElement, hqBox, "CO-4: and focuses it");
@@ -19306,6 +20047,8 @@ var sayQ = say;
   eq(thrSays.length, qkSays, "answered here: nothing sent to Number One");
   var qkRow = $(".chth .chlog").querySelector(".chm.quick");
   ok(qkRow && qkRow.querySelector(".chqpill").textContent === "COMPUTER", "a COMPUTER row, not a bubble of his");
+  ok(qkRow.previousElementSibling.querySelector("[data-msgcopy]") && !qkRow.previousElementSibling.querySelector("[data-msgedit]"),
+     "chat-edit-copy AC-1: his words the page answered itself: Copy, no Edit");
   has(qkRow.textContent, "has the seat", "with the answer");
   var qkKids = Array.prototype.slice.call($(".chth .chlog").children), qkMe = qkKids[qkKids.indexOf(qkRow) - 1];
   ok(qkMe && qkMe.classList.contains("me") && qkMe.innerHTML.indexOf("chmic") >= 0, "under the captain's spoken words");
@@ -21804,10 +22547,15 @@ var sayQ = say;
     eq(oqCount(), n0, "and gone with the rows");
   })();
 
-  console.log("\n-- open questions: Later snoozes one (lcars.oqSnooze) --");
+  console.log("\n-- open questions: Later snoozes one, on its row --");
   await (async function () {
     closeOv(); hideToast();
-    lsSet(OQ_SNOOZE_KEY, {});
+    // the journal's own snoozed questions woken first (in the fake API's
+    // memory): the checks below count the Later row from none, and wake
+    // every one in it (the deploy's suite of 2026-12-13: the captain's
+    // journal held one, "2 later", its time on the folded row)
+    oqLaterList().forEach(function (e) { oqWake(e.id); });
+    await settle(2); hideToast();
     var n0 = oqCount(), b0 = engAnswerCount(), k1 = no1Asks();
     var qS = await plant({ kind: "task_no1", title: "Rename the deck's lounge?", done_bool: 0, content: "Q1: Rename it?\nOptions: A) yes B) no" });
     var qT = await plant({ kind: "task_crew", title: "Rotate the backup key?", done_bool: 0, content: "ops asks" });
@@ -21816,87 +22564,147 @@ var sayQ = say;
     eq(no1Asks(), k1 + 1, "Number One's counted on its own");
     openQuestions(); await settle(2);
     var cS = function () { return [].filter.call($("#oqrows").querySelectorAll('[data-oqid="' + qS.id + '"]'), function (c) { return !c.closest(".oqlrow"); })[0]; };
+    var rowOf = function () { return dbFind(qS.id); };
     ok(cS(), "its card is in the list");
     // the choices, and a choice
     click($("#oqrows").querySelector('[data-oqlater="' + qS.id + '"]'));
     var pick = [].filter.call($("#oqrows").querySelectorAll("[data-oqsnz]"), function (b) { return b.dataset.oqsnz.indexOf(qS.id + ":") === 0; });
     eq(pick.length, 3, "an hour, three hours, tomorrow morning");
+    var fld = $("#oqrows").querySelector('[data-oqdt="' + qS.id + '"]');
+    ok(fld && fld.getAttribute("type") === "datetime-local" && $("#oqrows").querySelector('[data-oqsnzat="' + qS.id + '"]'), "AC-1: a date and time field and Snooze beside them");
     ok($("#oqrows").querySelector('[data-oqlater="' + qS.id + '"].on'), "Later pressed while they show");
     var t0 = Date.now();
     click($("#oqrows").querySelector('[data-oqsnz="' + qS.id + ':3h"]'));
-    ok(!cS(), "the card leaves the list at once");
-    var z = lsGet(OQ_SNOOZE_KEY, {})[qS.id];
-    ok(z && Math.abs(z.u - t0 - 3 * 3600e3) < 5000 && z.m === String(qS.last_modified_at_utc), "kept on the device: when it is back, the row's stamp");
-    eq(oqCount(), n0 + 1, "out of the count");
+    ok(!cS(), "AC-1: the card leaves the list at once");
+    eq(oqCount(), n0 + 1, "AC-1: out of the count");
     eq(no1Asks(), k1, "and Number One's");
     eq(engAnswerCount(), b0 + 1, "and what waits on the captain");
     has($("#bChat").textContent, String(chatUnreadTotal() + engAnswerCount()), "the Chats button follows");
     has($("#oqstat").textContent, "1 later", "the header says one is later");
     has($("#toast").textContent, "later, until", "a toast says until when");
     var undo = $("#toast").querySelector(".tact");
-    ok(undo && undo.textContent === "Undo", "with Undo");
-    click(undo); await settle(1);
-    ok(cS() && oqCount() === n0 + 2 && !(qS.id in lsGet(OQ_SNOOZE_KEY, {})), "Undo puts it back, counted");
-    // tomorrow morning: 9:00 on the device's clock, the next day
+    ok(undo && undo.textContent === "Undo", "AC-1: with Undo");
+    await settle(2);
+    var r0 = rowOf();
+    ok(Math.abs(utcMs(r0.start_date) - t0 - 3 * 3600e3) < 5000 && r0.end_date === r0.start_date, "AC-4: on the row: start_date and end_date the time it is back");
+    eq(r0.value_int, r0.content_length + 1, "AC-4: value_int its text's length then, plus one");
+    ok(oqSnoozed(qS) && !cS(), "AC-4: its own write does not wake it");
+    ok(!watchRunning(qS), "never read as a running stopwatch");
+    ok(!(calSchedIndex().get(dayKey(qS.start_date)) || []).some(function (e) { return e.id === qS.id; }), "nor on the calendar's schedule");
+    click(undo); await settle(2);
+    ok(cS() && oqCount() === n0 + 2 && !rowOf().start_date && !rowOf().value_int, "AC-4: Undo puts it back, counted, the row cleared");
+    // tomorrow morning: 9:00 the next day
     var am = new Date(oqLaterAt("am", new Date(2026, 9, 22, 23, 30).getTime()));
     ok(am.getDate() === 23 && am.getHours() === 9 && am.getMinutes() === 0, "tomorrow morning is 9:00 the next day");
-    // the Later row: folded, then a line, then the card itself, still snoozed
-    oqSnooze(qS.id, "1h"); await settle(1);
+    // any time: the words, a day alone at 9:00
+    var mon = new Date(oqWhen("until next Monday", new Date(2026, 11, 9, 14, 0).getTime()));
+    ok(mon.getDay() === 1 && mon.getDate() === 14 && mon.getHours() === 9 && mon.getMinutes() === 0, "AC-2: “until next Monday” is Monday 9:00");
+    var jan = new Date(oqWhen("15 January at 10", new Date(2026, 11, 9, 14, 0).getTime()));
+    ok(jan.getFullYear() === 2027 && jan.getMonth() === 0 && jan.getDate() === 15 && jan.getHours() === 10, "AC-2: “15 January at 10”, the next one");
+    var two = new Date(oqWhen("for two weeks", new Date(2026, 11, 9, 14, 0).getTime()));
+    ok(two.getDate() === 23 && two.getHours() === 9, "AC-2: “for two weeks” is that day at 9:00");
+    ok(isNaN(oqWhen("whenever the moon is blue")), "AC-3: words that are no date read as none");
+    // the field: a time ahead snoozes, a past one is refused where it was asked
+    oqLater(qS.id);
+    fld = $("#oqrows").querySelector('[data-oqdt="' + qS.id + '"]');
+    fld.value = "2001-01-01T09:00";
+    click($("#oqrows").querySelector('[data-oqsnzat="' + qS.id + '"]')); await settle(1);
+    ok(cS() && !rowOf().start_date, "AC-3: a past time snoozes nothing and writes nothing");
+    has($("#oqrows").querySelector(".oqerr").textContent, "has passed", "AC-3: and says so under the field");
+    has($("#toast").textContent, "has passed", "AC-3: and in the toast");
+    var ahead = new Date(Date.now() + 9 * 864e5);
+    fld = $("#oqrows").querySelector('[data-oqdt="' + qS.id + '"]');
+    fld.value = ahead.getFullYear() + "-" + pad2(ahead.getMonth() + 1) + "-" + pad2(ahead.getDate()) + "T10:30";
+    click($("#oqrows").querySelector('[data-oqsnzat="' + qS.id + '"]')); await settle(2);
+    ok(!cS() && oqSnoozed(qS), "AC-1: a time ahead from the field snoozes it");
     var lrow = $("#oqrows").querySelector(".oqlrow");
-    ok(lrow && /Later/.test(lrow.textContent) && /next back/.test(lrow.textContent), "a Later row at the bottom, saying when");
+    has(lrow.textContent, "next back " + oqUntil(oqBackAt(qS)), "AC-7: the folded Later row says when, in the same form");
+    ok(/^[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d\d:\d\d$/.test(oqUntil(oqBackAt(qS))), "AC-7: as “Mon 15 Dec, 09:00”");
     ok(lrow === $("#oqrows").lastElementChild || lrow === $("#oqrows").children[$("#oqrows").children.length - 1], "at the bottom");
     ok(!lrow.querySelector("[data-oqpeek]"), "folded");
     click(lrow.querySelector("[data-oqlrow]"));
     var pk = $("#oqrows").querySelector('[data-oqpeek="' + qS.id + '"]');
     ok(pk, "a tap unfolds it to a line per snoozed question");
+    has(pk.textContent, "back " + oqUntil(oqBackAt(qS)), "AC-7: each unfolded line says when it is back");
     click(pk);
     ok($("#oqrows").querySelector('.oqlrow [data-oqid="' + qS.id + '"] [data-oqc]'), "a tap on one opens its card there, to answer");
     eq(oqCount(), n0 + 1, "still snoozed while it is open");
-    click($("#oqrows").querySelector('[data-oqwake="' + qS.id + '"]'));
-    ok(cS() && oqCount() === n0 + 2, "Now brings it back");
+    click($("#oqrows").querySelector('[data-oqwake="' + qS.id + '"]')); await settle(2);
+    ok(cS() && oqCount() === n0 + 2 && !rowOf().start_date, "AC-4: Now brings it back, the row cleared");
     // back on time: the timer, with the page left open
-    oqSnooze(qS.id, "1h"); await settle(1);
+    oqSnooze(qS.id, "1h"); await settle(2);
     eq(oqCount(), n0 + 1, "snoozed again");
     var realNow = Date.now;
     Date.now = function () { return realNow() + 3601e3; };
     runTimers(3601e3);
-    ok(cS(), "back in the list when its hour has passed, by the timer");
+    ok(cS(), "AC-6: back in the list when its hour has passed, by the timer");
     eq(oqCount(), n0 + 2, "counted again");
-    ok(!(qS.id in lsGet(OQ_SNOOZE_KEY, {})), "its mark dropped");
     Date.now = realNow;
-    // and after a reload: only the mark and the clock, no timer
-    var m = {}; m[qS.id] = { u: Date.now() - 1000, m: String(qS.last_modified_at_utc) };
-    lsSet(OQ_SNOOZE_KEY, m);
-    ok(!oqSnoozed(qS) && oqCount() === n0 + 2, "a mark passed while the page was shut is no snooze");
-    // back on a change: the row written after the snooze
-    oqSnooze(qS.id, "am"); await settle(1);
-    eq(oqCount(), n0 + 1, "snoozed till tomorrow");
-    var r = dbFind(qS.id);
-    r.content += "\nadded: the captain's own line"; r.last_modified_at_utc = "2099-03-03 00:00:00";
+    // another device's snooze: only the row, as a sync brings it
+    var r = rowOf(), soon = new Date(Date.now() + 864e5);
+    r.start_date = r.end_date = fmtUtc(soon); r.value_int = r.content_length + 1; r.last_modified_at_utc = "2099-02-02 00:00:00";
     await refetchInto(qS); refresh(); await settle(1);
-    ok(cS(), "back as soon as the entry changes");
+    ok(!cS() && oqCount() === n0 + 1 && no1Asks() === k1, "AC-5: a row snoozed elsewhere is out of the list and the counts");
+    // a new title or tags alone: the text is the same, still snoozed
+    r = rowOf();
+    r.title = "Rename the deck's lounge, again?"; r.tags = ["oqtag"]; r.last_modified_at_utc = "2099-02-03 00:00:00";
+    await refetchInto(qS); refresh(); await settle(1);
+    ok(!cS() && oqSnoozed(qS) && oqCount() === n0 + 1, "AC-6: a new title or tags alone do not wake it");
+    // back on a change: the row written after the snooze
+    r = rowOf();
+    r.content += "\nadded: the captain's own line"; r.content_length += 30; r.last_modified_at_utc = "2099-03-03 00:00:00";
+    await refetchInto(qS); refresh(); await settle(1);
+    ok(cS(), "AC-6: back as soon as the entry changes");
     eq(oqCount(), n0 + 2, "and counted");
-    ok(!(qS.id in lsGet(OQ_SNOOZE_KEY, {})), "the mark dropped with it");
+    // a refused write: the card back where it was, the toast with Retry
+    var route1 = route;
+    route = function (m, p, q, b) { return m === "PATCH" ? { code: 500, data: { error: "the disk is full" } } : route1(m, p, q, b); };
+    hideToast();
+    oqSnooze(qS.id, "1h");
+    ok(!cS(), "refused or not, the card leaves at once");
+    await settle(3);
+    ok(cS() && !oqSnoozed(qS), "a refused write puts the card back, not snoozed");
+    has($("#toast").textContent, "not snoozed", "and says so");
+    ok($("#toast").querySelector(".tact") && $("#toast").querySelector(".tact").textContent === "Retry", "with Retry");
+    route = route1;
+    eq(reading(Object.assign({}, qS, { value_int: 7 })), null, "a question's mark is never a reading");
     // the chats list's row with only snoozed ones: there, unbadged
-    oqList().forEach(function (e) { oqSnooze(e.id, "1h"); });
+    var all = oqList();
+    all.forEach(function (e) { oqSnooze(e.id, "1h"); });
+    await settle(2);
     eq(oqCount(), 0, "every one snoozed: none counted");
-    ok(/later, the next back/.test(oqRowHtml()) && !/chbadge/.test(oqRowHtml()), "the Chats row stays, saying when, no badge");
+    ok(/later, the next back/.test(convRowHtml(oqRow())) && !/chbadge/.test(convRowHtml(oqRow())), "the Chats row stays, saying when, no badge");
     has($("#oqrows").textContent, "nothing waiting on you now", "the list says the rest is in Later");
+    all.forEach(function (e) { oqWake(e.id); });
+    await settle(2);
     // the orders and the palette
     eq(vMatch(vWords("snooze this question"), 0).cmd.say, "snooze this question", "“snooze this question” is an order");
     eq(vMatch(vWords("later"), 0).cmd.say, "snooze this question", "and “later”");
     eq(vMatch(vWords("snooze this question for three hours"), 0).cmd.say, "snooze this question for {*}", "with a time");
+    eq(vMatch(vWords("snooze this question until next monday"), 0).cmd.say, "snooze this question for {*}", "AC-2: and with a date");
     eq(vMatch(vWords("show the snoozed questions"), 0).cmd.say, "the snoozed questions", "and the Later row's");
-    lsSet(OQ_SNOOZE_KEY, {}); oqWoke();
-    oqSnoozeSaid("three hours");
-    ok(Object.keys(lsGet(OQ_SNOOZE_KEY, {})).length === 1, "said, the top one snoozed");
-    var zz = lsGet(OQ_SNOOZE_KEY, {}), zid = Object.keys(zz)[0];
-    ok(zz[zid].u - Date.now() > 2.9 * 3600e3, "for three hours");
+    oqSnoozeSaid("three hours"); await settle(2);
+    var zid = oqLaterList()[0];
+    ok(zid && oqBackAt(zid) - Date.now() > 2.9 * 3600e3, "said, the top one snoozed for three hours");
+    oqWake(zid.id); await settle(2);
+    oqSnoozeSaid("next monday"); await settle(2);
+    zid = oqLaterList()[0];
+    ok(zid && new Date(oqBackAt(zid)).getDay() === 1 && new Date(oqBackAt(zid)).getHours() === 9, "AC-2: said, until Monday 9:00");
+    oqWake(zid.id); await settle(2);
+    hideToast();
+    oqSnoozeSaid("whenever the moon is blue"); await settle(1);
+    ok(!oqLaterList().length && /not a date/.test($("#toast").textContent), "AC-3: words that read as no date refused, said");
+    oqSnoozeSaid("three hours"); await settle(2);
     oqLaterSaid();
     ok(oq.laterOpen && $("#oqrows").querySelector("[data-oqpeek]"), "“the snoozed questions” unfolds the Later row");
-    ok(paletteRows().some(function (p) { return /snooze the top one/.test(p.label); }), "a palette row");
+    oqLaterList().forEach(function (e) { oqWake(e.id); }); await settle(2);
+    ok(paletteRows().some(function (p) { return /snooze the top one for/.test(p.label); }), "a palette row");
+    var pr = paletteRows().filter(function (p) { return /snooze the top one until a date/.test(p.label); })[0];
+    ok(pr, "AC-2: and one for a date");
+    pr.run();
+    ok($("#oqrows").querySelector("[data-oqdt]"), "AC-2: it opens the date field");
     closeOv();
-    lsSet(OQ_SNOOZE_KEY, {}); oq.laterOpen = false; oq.peek.clear();
+    oq.laterOpen = false; oq.peek.clear(); oq.pick = 0; oq.err.clear();
     unplant(qS); unplant(qT);
     eq(oqCount(), n0, "gone with the rows");
   })();
@@ -24456,9 +25264,10 @@ var sayQ = say;
     var rmMine = ["deck", "main", "obrien-x", "kim-x"];
     eq(rows.filter(function (id) { return rmMine.indexOf(id) >= 0; }).join(","), rmMine.join(","),
        "the list: the project room first, then Number One's, then each engineer's");
-    ok(!!rmRowB("deck") && !rmRowB("deck").closest("details"), "the project room a row of the Rooms section");
-    ok(!!rmRowB("main", "details[data-rmcrew]") && !!rmRowB("kim-x", "details[data-rmcrew]"), "the crew's own rooms in its Crew rooms fold (6b: no rows of their own)");
-    ok(!!rmRowB("old", "details[data-rmclosed]"), "a closed room behind Closed");
+    ok(!!rmRowB("deck") && !rmRowB("deck").closest(".chold"), "the project room a row of the Rooms section");
+    ok(!!rmRowB("main", "details[data-fold=rmcrew]") && !!rmRowB("kim-x", "details[data-fold=rmcrew]"), "the crew's own rooms in its Crew rooms fold (6b: no rows of their own)");
+    ok(!!rmRowB("old", "details[data-fold=rmclosed]"), "a closed room behind Closed");
+    eq(+$("#chrows [data-sec=rooms] .bln").textContent, rmRooms().filter(function (x) { return !x.closed && !x.archived; }).length, "the heading counts the project and the crew rooms");
     has(rmRowB("deck").textContent, "Number One: Never mind", "a row: who spoke last and their first line (its tag off)");
     ok(!rmRowB("deck").querySelector("[aria-label=unread]"), "a room first met is taken as read");
     // 6b: the rooms are the chats' (the url follows)
@@ -24469,7 +25278,7 @@ var sayQ = say;
     await rmPoll(); await settle(2);
     ok(!!rmRowB("deck").querySelector("[aria-label=unread]"), "a row past the one seen: the unread dot");
     eq(rmUnreadCount(), 1, "one room unread");
-    has($("#chrows [data-rmsec]").textContent, "1 new", "the section's heading counts it");
+    has($("#chrows [data-sec=rooms]").textContent, "1 new", "the section's heading counts it");
     // a room
     click(rmRowB("deck")); await settle(3);
     eq(pageOf(stateRel()), "chats/room-deck", "a room: chats/room-<id> (6b: a thread of the chats)");
@@ -24554,6 +25363,67 @@ var sayQ = say;
     await rmPinSend("obrien-x", "", rmPinTexts[3]);
     eq(rmPinSaid(), 'obrien-x {"message":"Pin four: in O\'Brien\'s room"}', "misaddressing pin: an engineer's room: theirs, no room named");
     rmSays.length = 0;
+    // his message corrected in a room (chat.md 2.12): its row, and whom it went to
+    await openRooms("deck"); await settle(1);
+    rm.to.set("deck", "kim-x");
+    var edR = rmMs()[0], edId = edR._m.id, edDb = function () { return DB.find(function (r) { return r.id === edId; }); }, edWas = { title: edDb().title, content: edDb().content };
+    ok(!!edR.querySelector("[data-msgedit]") && !rmMs()[5].querySelector("[data-msgedit]"), "AC-1: a room's: Edit on his row, not on a cancelled one");
+    edDb().content += "\nAttached file: /r/media/chat/2026/10/a-1.png (a.png, image/png, 3 KB)";
+    click(edR.querySelector("[data-msgedit]"));
+    chatEl("box").value = "How are the stools?"; chatEl("box").oninput();
+    var edPr = chatSend();
+    has(rmMs()[0].querySelector(".chbub").textContent, "How are the stools?", "AC-3: a room's bubble corrected in the same frame");
+    await edPr; await settle(4);
+    ok(/^room:: deck\nedited:: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\nHow are the stools\?\nAttached file: /.test(edDb().content), "AC-4: the row corrected, its header and files kept: " + edDb().content);
+    eq(edDb().title, "captain → no1 #deck: How are the stools?", "AC-4: and its title");
+    ok(!rm.edit.size && /edited/.test(rmMs()[0].textContent) && rmMs()[0].textContent.indexOf("edited::") < 0, "AC-4: drawn edited from the row itself");
+    ok(/^number-one \{"message":"Correction to my message of [^"]*\d\d:\d\d: How are the stools\?","thread":"deck"\}$/.test(rmPinSaid()), "AC-3: sent to whom the first went, not the To chip's pick: " + rmPinSaid());
+    var edPatch = patch;
+    patch = function () { return Promise.reject(new Error("no answer")); };
+    await rmEdit(edId, "How are the lamps?");
+    has(rmMs()[0].textContent, "not corrected on your other devices: no answer", "AC-4: a failed write is said on the bubble");
+    patch = edPatch;
+    click(rmMs()[0].querySelector("[data-rmedit]")); await settle(4);
+    has(edDb().content, "How are the lamps?", "AC-4: Retry writes it");
+    ok(edDb().content.split("edited::").length === 2, "AC-4: one edited line however often");
+    // queued offline: kept for the flush, no failure said
+    var edFetch = fetch;
+    rmStop();        // its poll, cut off mid-way, leaves a rejection nobody takes (TODO.md)
+    fetch = function () { return Promise.reject(new Error("Failed to fetch")); };
+    await rmEdit(edId, "How are the rails?"); await settle(2);
+    eq([ob.ops.has(edId), rmMs()[0].textContent.indexOf("not corrected") < 0, rmMs()[0].textContent.indexOf("How are the rails?") >= 0, (edDb().content.indexOf("rails") < 0)].join(), "true,true,true,true",
+       "AC-4: offline it waits in the outbox (the server has not got it), no failure said, shown edited: " + rmMs()[0].textContent.slice(0, 160));
+    fetch = edFetch; ob.ops.delete(edId); ob.offline = false; await refetchInto(st.byId.get(edId)); rm.gen++;
+    // two at once: the newer words are the row's, whichever write is later
+    var edSlow = []; patch = function (id, f) { edSlow.push(f); return Promise.resolve({}); };
+    rmEdit(edId, "older"); rmEdit(edId, "newer"); patch = edPatch;
+    ok(edSlow[0](edDb()) === null && /newer/.test(edSlow[1](edDb()).content), "AC-4: an edit overtaken by a newer one writes nothing");
+    await settle(2); rm.edit.clear();
+    // a long report, folded in the room: Copy has all of it
+    var cpLong = await put("crew_msg", "obrien-x → #deck: Report: done", "room:: deck\nReport: **done**\n\n" +
+      Array.from({ length: 40 }, function (_, i) { return "- step " + (i + 1); }).join("\n"), 1), cpCb = navigator.clipboard, cpAll = "";
+    await rmPoll(); await settle(2);
+    var cpEl = rmMs().filter(function (x) { return x._m.id === cpLong; })[0];
+    navigator.clipboard = { writeText: function (t) { cpAll = t; return Promise.resolve(); } };
+    click(cpEl.querySelector("[data-msgcopy]")); await settle(2); navigator.clipboard = cpCb;
+    ok(cpEl.querySelector("[data-rmfold]") && cpEl.querySelector(".chbub").textContent.indexOf("step 40") < 0, "a long report is folded");
+    ok(/^Report: done\n\n- step 1\n/.test(cpAll) && /\n- step 40$/.test(cpAll), "AC-6: a folded reply is copied whole: " + cpAll.slice(-40));
+    DB.splice(DB.findIndex(function (r) { return r.id === cpLong; }), 1); st.all = st.all.filter(function (r) { return r.id !== cpLong; }); st.byId.delete(cpLong); rm.gen++;
+    // one still waiting for the seat: the order itself
+    var edOpen = engInboxOpen, edSlip = 0, edSays = rmSays.length;
+    engInboxOpen = function (id) { edSlip = id; };
+    var edW = await put("crew_msg", "captain → obrien-x #deck: Paint it", "to:: obrien-x\nPaint it", 0);
+    DB.find(function (r) { return r.id === edW; }).value_int = 777;
+    await rmPoll(); await settle(2);
+    var edWm = rmMs().filter(function (x) { return x._m.id === edW; })[0];
+    click(edWm.querySelector("[data-msgedit]"));
+    ok(edSlip === 777 && chatEl("editing").hidden && rmSays.length === edSays, "AC-5: Edit on a waiting one opens the waiting order, no correction");
+    ok(!chatCanEdit({ role: "user", text: "x", id: -1, waiting: true }), "AC-5: waiting with no order to open: no Edit");
+    engInboxOpen = edOpen;
+    DB.splice(DB.findIndex(function (r) { return r.id === edW; }), 1); st.all = st.all.filter(function (r) { return r.id !== edW; }); st.byId.delete(edW);
+    Object.assign(edDb(), edWas); await refetchInto(st.byId.get(edId)); rm.gen++;
+    rm.pend = rm.pend.filter(function (p) { return !/^Correction/.test(p.text); });
+    rm.to.delete("deck"); rmSays.length = 0; chatDraw();
     // a room that is gone (rmFind null: a stale link, a thread held from
     // before) refuses in words, never throws, and leaves no bubble sending
     var goneT = rmThread("gone-room"), goneN = rm.pend.length, goneErr = "";
@@ -24644,7 +25514,7 @@ var sayQ = say;
     // rooms polish 2: a crew room says it is a room, in words, in its header and its row
     eq(chatEl("title").textContent + "|" + chatEl("box").placeholder, "Number One's room|Message No.1", "his room: its header says so; the box whom it wakes");
     ok(chatEl("stat").textContent.indexOf("Number One's room") < 0, "the status line does not say it twice");
-    has(rmRowB("obrien-x", "details[data-rmcrew]").textContent, "Chief O'Brien's room", "an engineer's room's row: their room, in words");
+    has(rmRowB("obrien-x", "details[data-fold=rmcrew]").textContent, "Chief O'Brien's room", "an engineer's room's row: their room, in words");
     hideToast(); click(chatEl("to")); await settle(1);
     ok(chatEl("scrim").hidden && /goes to Number One/.test($("#toast").textContent), "a crew room's To: whom it goes to, said, no choices");
     // the seeded row by its text, not "the first bubble"
@@ -24722,7 +25592,7 @@ var sayQ = say;
     await rmMore();
     click(rmAct("close")); await settle(3);
     eq(JSON.stringify(rmOps[rmOps.length - 1]), '{"op":"close","id":"deck"}', "Close");
-    ok(!rmOn() && !!rmRowB("deck", "details[data-rmclosed]"), "back to the list, the room under Closed");
+    ok(!rmOn() && !!rmRowB("deck", "details[data-fold=rmclosed]"), "back to the list, the room under Closed");
     await VCMDS.find(function (c) { return c.say === "reopen the {*} room"; }).fn({ n: null, text: "the bridge", parts: [] }); await settle(2);
     eq(JSON.stringify(rmOps[rmOps.length - 1]), '{"op":"new","id":"deck"}', "Reopen is new on a closed id");
     // the acts in the tap's frame, and a refusal undone with its words (5.6, point 2)
@@ -24735,9 +25605,9 @@ var sayQ = say;
     has(($("#toast") || { textContent: "" }).textContent, "not renamed: ", "and said");
     await rmMore();
     click(rmAct("close"));
-    ok(!rmOn() && !!rmRowB("deck", "details[data-rmclosed]"), "Close: under Closed in the tap's frame");
+    ok(!rmOn() && !!rmRowB("deck", "details[data-fold=rmclosed]"), "Close: under Closed in the tap's frame");
     await settle(3);
-    ok(!rmRowB("deck", "details[data-rmclosed]") && !!rmRowB("deck"), "a refused Close: back on the list");
+    ok(!rmRowB("deck", "details[data-fold=rmclosed]") && !!rmRowB("deck"), "a refused Close: back on the list");
     has(($("#toast") || { textContent: "" }).textContent, "not closed: ", "and said");
     rmOpFail = "";
     rmRename("obrien-x", "Elsewhere"); await settle(1);
@@ -24751,13 +25621,13 @@ var sayQ = say;
     var rmFetches = TEST.fetches.length;
     // a row's Archive (6b, decision 4: the swipe's, as every chat row's; no long press)
     click($('#chrows [data-arch="room-obrien-x"]'));
-    ok([].every.call($("#chrows").querySelectorAll('[data-id="room-obrien-x"]'), function (b) { return !!b.closest("details[data-rmarchd]"); }),
+    ok([].every.call($("#chrows").querySelectorAll('[data-id="room-obrien-x"]'), function (b) { return !!b.closest("details[data-fold=rmarch]"); }),
        "Archive: the row leaves the list at once");
-    ok(!!$("#chrows details[data-rmarchd]"), "an Archived fold");
+    ok(!!$("#chrows details[data-fold=rmarch]"), "an Archived fold");
     await settle(4);
     eq(rmArchIds(), "obrien-x", "the mark in the journal: a settings entry titled rooms");
-    has($("#chrows details[data-rmarchd] summary").textContent, "Archived (1)", "the fold's count");
-    ok(!!$('#chrows details[data-rmarchd] [data-back="room-obrien-x"]'), "its row with Restore");
+    has($("#chrows details[data-fold=rmarch] summary").textContent, "Archived (1)", "the fold's count");
+    ok(!!$('#chrows details[data-fold=rmarch] [data-back="room-obrien-x"]'), "its row with Restore");
     ok(TEST.fetches.slice(rmFetches).every(function (f) { return f.indexOf("/engineer") < 0; }), "no route of the crew's: Archive is the captain's view");
     // a project room from its ⋯, and a closed one stays closed under Archived
     await openRooms("deck"); await settle(1);
@@ -24776,23 +25646,23 @@ var sayQ = say;
     // a new message into an archived room: still archived, its dot on the row and the fold
     await put("crew_msg", "obrien-x → #obrien-x: While you were away", "room:: obrien-x\nWhile you were away", 1);
     await rmPoll(); await settle(2);
-    ok(!!rmRowB("obrien-x", "details[data-rmarchd]"), "a message into an archived room keeps it archived");
-    ok(!!$("#chrows details[data-rmarchd] summary [aria-label=unread]"), "the fold's summary has the dot");
-    ok(!!rmRowB("obrien-x", "details[data-rmarchd]").querySelector("[aria-label=unread]"), "and its row");
+    ok(!!rmRowB("obrien-x", "details[data-fold=rmarch]"), "a message into an archived room keeps it archived");
+    ok(!!$("#chrows details[data-fold=rmarch] summary [aria-label=unread]"), "the fold's summary has the dot");
+    ok(!!rmRowB("obrien-x", "details[data-fold=rmarch]").querySelector("[aria-label=unread]"), "and its row");
     ok(rmRooms().find(function (x) { return x.id === "obrien-x"; }).unread && rmUnreadCount() === rmRooms().filter(function (x) {
       return x.unread && !x.closed && !x.archived; }).length, "the Chats row's count leaves the archived out");
     // Restore: back on the list at once, then out of the entry
     click($('#chrows [data-back="room-obrien-x"]'));
-    ok(!rmRowB("obrien-x", "details[data-rmarchd]"), "Restore: the row back at once");
+    ok(!rmRowB("obrien-x", "details[data-fold=rmarch]"), "Restore: the row back at once");
     await settle(4);
     eq(rmArchIds(), "deck", "out of the entry");
     // a failed save: back where it was, and a toast
     var rmFetchOk = fetch;
     fetch = function (url, o) { if (String(url).indexOf("/entries") >= 0 && o && (o.method === "PUT" || o.method === "POST")) return rmJson({ error: "the journal refused it" }, 500); return rmFetchOk.apply(this, arguments); };
     click($('#chrows [data-arch="room-main"]'));
-    ok(!!rmRowB("main", "details[data-rmarchd]"), "archived at once, before the save");
+    ok(!!rmRowB("main", "details[data-fold=rmarch]"), "archived at once, before the save");
     await settle(4);
-    ok(!rmRowB("main", "details[data-rmarchd]"), "the save failed: back on the list");
+    ok(!rmRowB("main", "details[data-fold=rmarch]"), "the save failed: back on the list");
     has(($("#toast") || { textContent: "" }).textContent, "not archived", "and said");
     fetch = rmFetchOk;
     // another device's Archive: read back from the journal on the next open
@@ -24801,7 +25671,7 @@ var sayQ = say;
     rm.archSeen = null; closeOv(); await settle(1);
     await openRooms(); await settle(4);
     ok($("#ov").classList.contains("on"), "opened again after a close: on screen (closeOv leaves the markup)");
-    ok(!!rmRowB("kim-x", "details[data-rmarchd]"), "the mark read back from the journal (another device's)");
+    ok(!!rmRowB("kim-x", "details[data-fold=rmarch]"), "the mark read back from the journal (another device's)");
     // the voice orders
     [["archive the bridge room", "archive the {*} room"], ["restore the bridge room", "restore the {*} room"],
      ["unarchive the bridge room", "restore the {*} room"], ["archived rooms", "archived rooms"]].forEach(function (c) {
@@ -24814,10 +25684,11 @@ var sayQ = say;
     va = vMatch(vWords("archive the bridge room"), 0);
     await va.cmd.fn(va.arg); await settle(4);
     eq(rmArchIds(), "kim-x,deck", "said: archived");
-    rm.archOpen = false; closeOv(); await settle(1);
+    chatFold("rmarch", false); chatFold("rooms", false); closeOv(); await settle(1);
     va = vMatch(vWords("archived rooms"), 0);
     await va.cmd.fn(va.arg); await settle(3);
-    ok(!!$("#chrows details[data-rmarchd][open]"), "\"archived rooms\": the list with the fold open");
+    ok(!!$("#chrows details[data-fold=rooms][open]"), "\"archived rooms\" with Rooms folded: the section unfolded");
+    ok(!!$("#chrows details[data-fold=rmarch][open]"), "\"archived rooms\": the list with the fold open");
     var rmRest = rmArchRow(); await api("/entries/" + rmRest.id, { method: "PUT", body: { content: JSON.stringify({ v: 1, archived: [] }) } });
     rm.archSeen = null; rm.archRead = false; await rmPoll(); await settle(2);
     // the voice orders
@@ -24888,10 +25759,10 @@ var sayQ = say;
     // url is the chats', chats/room-<id>)
     closeOv(); await settle(1);
     chatsList(); await settle(2);
-    ok(!!$("#chrows [data-rmsec]") && !$("#dlg [data-rooms]"), "door: the Chats list's Rooms section, the pill gone");
+    ok(!!$("#chrows [data-sec=rooms]") && !$("#dlg [data-rooms]"), "door: the Chats list's Rooms section, the pill gone");
     closeOv(); await settle(1);
     ROUTES.rooms.open([]); await settle(2);
-    ok(rmShown() && !rmOn() && !!$("#chrows [data-rmsec]") && pageOf(stateRel()) === "chats", "door: a cold /ui/rooms, the list at its Rooms");
+    ok(rmShown() && !rmOn() && !!$("#chrows [data-sec=rooms]") && pageOf(stateRel()) === "chats", "door: a cold /ui/rooms, the list at its Rooms");
     closeOv(); await settle(1);
     ROUTES.rooms.open(["deck"]); await settle(2);
     eq(rmOn() + "|" + stateRel(), "deck|chats/room-deck", "door: a cold /ui/rooms/deck, that room");
@@ -24909,7 +25780,7 @@ var sayQ = say;
     closeOv(); await settle(1);
     var rmPal = paletteRows().find(function (r) { return /^view · rooms/.test(r.label); });
     rmPal.run(); await settle(2);
-    ok(rmShown() && !rmOn() && !!$("#chrows [data-rmsec]"), "door: the palette's view · rooms, the list");
+    ok(rmShown() && !rmOn() && !!$("#chrows [data-sec=rooms]"), "door: the palette's view · rooms, the list");
     closeOv(); await settle(1);
     var rmVo = vMatch(vWords("open the bridge room"), 0);
     await rmVo.cmd.fn(rmVo.arg); await settle(2);
@@ -24918,7 +25789,7 @@ var sayQ = say;
     chatsOpen(chatComputer().id); await settle(1);
     $("#dlg").classList.add("solo");
     CHAT_MORE.rooms.do(chatComputer()); await settle(2);
-    ok($("#dlg").classList.contains("solo") && !$("#dlg").classList.contains("th-open") && !!$("#chrows [data-rmsec]"),
+    ok($("#dlg").classList.contains("solo") && !$("#dlg").classList.contains("th-open") && !!$("#chrows [data-sec=rooms]"),
        "door: the deck's talk sheet's ⋯ Rooms, solo: the list one pane, at its Rooms");
     click(rmRowB("deck")); await settle(2);
     ok($("#dlg").classList.contains("solo") && rmOn() === "deck", "and a room from it, one pane");
@@ -24972,8 +25843,8 @@ var sayQ = say;
     await rmPoll(); await settle(2);
     eq(rmUnreadCount(), rmU0 + 1, "a crew room's unseen message is counted");
     chatsList(); await settle(2);
-    has($("#chrows [data-rmsec]").textContent, (rmU0 + 1) + " new", "in the Rooms section's heading");
-    ok(!!$("#chrows details[data-rmcrew] summary [aria-label=unread]") && !!rmRowB("obrien-x", "details[data-rmcrew]").querySelector("[aria-label=unread]"),
+    has($("#chrows [data-sec=rooms]").textContent, (rmU0 + 1) + " new", "in the Rooms section's heading");
+    ok(!!$("#chrows details[data-fold=rmcrew] summary [aria-label=unread]") && !!rmRowB("obrien-x", "details[data-fold=rmcrew]").querySelector("[aria-label=unread]"),
        "on the Crew rooms fold, and its row");
     eq(rmBadge(), rmB0, "and the Chats header's count is as it was");
     // the doors: the chats' row, the palette
@@ -25282,6 +26153,17 @@ var sayQ = say;
     ok($("#ov").classList.contains("on") && !$("#plsheet").hidden, "a tap on a block opens its sheet, the planner still up");
     eq(planSel, pA.id, "the sheet is the block's");
     ok(bar(pA).classList.contains("sel"), "and the block is lit as chosen");
+    // the room to scroll a block up from under the sheet is a chart's only:
+    // paged to a period with nothing in it, the sheet still up, the empty
+    // state is not padded into a region that scrolls with nothing a key can
+    // reach (axe's scrollable-region-focusable, duo.py's column walk)
+    ok($("#plbody").classList.contains("plpad"), "a chart under the sheet: its body padded");
+    var plAt0 = planAt;
+    planAt = "2099-01-01"; planPaint(); await settle(1);
+    ok(!$("#plsheet").hidden && !$("#plbody").querySelector(".plb") && !$("#plbody").classList.contains("plpad"),
+       "an empty period under the sheet: no padding");
+    planAt = plAt0; planPaint(); await settle(1);
+    ok($("#plbody").classList.contains("plpad") && bar(pA).classList.contains("sel"), "paged back: padded, the block still chosen");
     eq($("#plst").value, "zplan alpha course", "its title in the sheet");
     eq($("#pls0").value, calShiftDays(td, 3), "Start is its first day");
     eq($("#pls1").value, calShiftDays(td, 20), "End its last");
@@ -25570,8 +26452,13 @@ var sayQ = say;
     eq(planStart(), per, "and Today puts today a sixth in again");
     voiceHeard("computer planner next"); await settle(2);
     ok(planStart() > per, "“planner next” pages too");
+    // a step back from where "next" landed, by the page's own months: a view
+    // starting on the 29th to the 31st lands on a shorter month's last day,
+    // and comes back a day or more early (29 Nov -> 28 Feb -> 28 Nov, the
+    // suite's run of 2026-12-14), which is the planner's rule, not a fault
+    var plNext = planStart();
     voiceHeard("computer planner previous"); await settle(2);
-    eq(planStart(), per, "and “planner previous” back");
+    eq(planStart(), planMonthsOn(plNext, -PLAN_ZOOMS[planZoom].step), "and “planner previous” back");
 
     // the read-out of a move: beside the block in its own row, over the row above only with no room
     var rws = function (own, above, below) { return function (dy) { return dy === 0 ? own : dy < 0 ? above : below; }; };
@@ -25870,7 +26757,7 @@ var sayQ = say;
      ["openDefine", function () { openDefine("zzrate"); }, ["vdNo", "vdOk"]],
      ["openCfg", function () { openCfg(); }, ["c_cancel", "c_ok"]],
      ["openCourse", function () { openCourse(); }, ["crsListClose"]],
-     ["openCapture", function () { openCapture(); }, []]].forEach(function (m) {
+     ["openCapture", function () { openCapture(); }, ["qc_full", "qc_cancel", "qc_ok"]]].forEach(function (m) {
       m[1]();
       runTimers();
       var d = $("#dlg"), last = d.children[d.children.length - 1];
@@ -25949,6 +26836,57 @@ var sayQ = say;
       closeRow(); runTimers();
       ok(!st.sel && document.body.dataset.pane === "list" && !!$("#list").querySelector('.item[data-id="' + tbId + '"]'),
          "the tablet: Close gives the full list again");
+      // the tablet upright (iphone-duo.md 13): the list a rail beside an open
+      // entry by the orientation, a tap or an order the override either way
+      // up, nothing stored; a row picked, the entry closed or a turn resets
+      eq(LAD_Q.upright, LAD_Q.tablet + " and (orientation:portrait)", "the fold: upright is the tablet's query and the orientation");
+      var tfSay = function (w) { var h = vMatch(vWords(w), 0); h.cmd.fn(h.arg); return h.cmd.say; };
+      var tfLs = JSON.stringify(localStorage);
+      vNote("");
+      eq(tfSay("hide the list"), "hide the list", "the fold: the order is heard");
+      ok(!tabFolded() && !document.body.dataset.tlist && /open entry/.test(vx.note), "the fold: with no entry open, a plain answer and nothing folded (" + vx.note + ")");
+      TEST.upright = true;
+      openRow(tbId); runTimers();
+      ok(tabFolded() && !document.body.dataset.tlist, "the fold: upright, an entry opened, the list is the rail with nothing set");
+      click($("#listrail"));
+      ok(!tabFolded() && document.body.dataset.tlist === "on", "the fold: a tap on the rail unfolds it, the entry still open");
+      ok(st.sel && st.sel.id === tbId && document.body.dataset.pane === "edit", "the fold: the entry stays open beside it");
+      select(tbId); runTimers();
+      ok(!tabFolded(), "the fold: a save's re-select of the open entry leaves the list unfolded");
+      click($('#list .item[data-id="' + tbId + '"]')); runTimers();
+      ok(tabFolded() && !document.body.dataset.tlist, "the fold: a row picked, its own included, folds the list again");
+      toggleCol("list");
+      ok(!tabFolded(), "the fold: 2 unfolds it");
+      click($("#bListHide"));
+      ok(tabFolded() && document.body.dataset.tlist === "off", "the fold: the list's fold button folds it by hand");
+      tfSay("show the list");
+      ok(!tabFolded(), "the fold: \"show the list\" unfolds it");
+      tfSay("fold the list");
+      ok(tabFolded(), "the fold: \"fold the list\" folds it");
+      tfSay("unfold the list");
+      ok(!tabFolded() && document.body.dataset.tlist === "on", "the fold: \"unfold the list\" unfolds it");
+      // turned on its side: the split, whatever was tapped upright
+      delete TEST.upright;
+      TEST.mqFns.forEach(function (fn) { fn(); });
+      ok(!tabFolded() && !document.body.dataset.tlist, "the fold: turned on its side, the split and the tap forgotten");
+      tfSay("hide the list");
+      ok(tabFolded() && document.body.dataset.tlist === "off", "the fold: on its side the order folds it too");
+      click($("#listrail"));
+      ok(!tabFolded(), "the fold: and the rail's tap gives the split back");
+      tfSay("hide the list");
+      TEST.upright = true;
+      TEST.mqFns.forEach(function (fn) { fn(); });
+      ok(tabFolded() && !document.body.dataset.tlist, "the fold: turned upright again, the rail by the orientation alone");
+      click($("#listrail"));
+      closeRow(); runTimers();
+      ok(!tabFolded() && !document.body.dataset.tlist && document.body.dataset.pane === "list", "the fold: the entry closed, the full list and nothing kept");
+      eq(JSON.stringify(localStorage), tfLs, "the fold: no preference stored");
+      delete TEST.upright;
+      // a phone: the list is the page, and the order says so
+      TEST.mobile = true; delete TEST.tablet;
+      vNote(""); tfSay("hide the list");
+      ok(/nothing to fold/.test(vx.note) && !document.body.dataset.tlist, "the fold: on a phone a plain answer (" + vx.note + ")");
+      TEST.mobile = false; TEST.tablet = true;
     }
     delete TEST.tablet;
     // a crossing flips the phone's and the desk's queries together: each

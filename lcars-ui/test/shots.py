@@ -221,8 +221,7 @@ def note_thread(status):
     body = (f"status: {status}\nentry: #1302\nrole: yeoman\n\n"
             f"### Captain · {t0} · note NOTEHASH\nlog my run this morning, 5 km\n")
     if status == "answered":
-        body += (f"\n### Yeoman · {t1}\nLogged: a 5 km run this morning, 07:40, as #1304. "
-                 "That makes three runs this week.\n\n"
+        body += (f"\n### Yeoman · {t1}\nLogged 5 km at 07:40 · #1304\n\n"
                  "```crew-changes\n" + '{"op": "create", "id": 1304, "kind": "gym", "title": "Run, 5 km"}' + "\n```\n")
     return xrow(1303, "crew_note", "Yeoman · #1302 Log for today", body, ago_h=0.3, value_int=1302,
                 done_bool=1 if status == "answered" else 0)
@@ -255,6 +254,10 @@ if (HERE / "shots_trip.local.json").exists() and not os.environ.get("LCARS_SHOTS
 TRIP_PLAN = {"v": 1, "depart": _dep, "points": _trip["points"],
              "legs": [{"mode": "car_fast"}] * (len(_trip["points"]) - 1)}
 TRIP = [xrow(1305, "trip", _trip["title"], json.dumps(TRIP_PLAN), ago_h=0.2)]
+# the same trip after the explainer's navigator is asked for a two-hour
+# lunch in Amalfi (its scene 7): the itinerary's times as the reply says them
+TRIP_LUNCH = [xrow(1305, "trip", _trip["title"], json.dumps(
+    {**TRIP_PLAN, "points": [{**p, "stay": 120} if p["name"] == "Amalfi" else p for p in TRIP_PLAN["points"]]}), ago_h=0.2)]
 
 
 def meta(r):  # the content=0 sweep: no "content" key at all
@@ -517,6 +520,19 @@ def open_voice(page):
         " vPaint(); }")
 
 
+# the explainer's dictation (scene 4): a task said into a new entry's field,
+# short enough to read on a phone's player, the read-out bar under it
+def open_voice_task(page):
+    page.evaluate("() => newEntry()")
+    page.wait_for_timeout(300)
+    page.fill("#content", "Renew my passport on the tenth")
+    page.evaluate(
+        "() => { $('#content').focus();"
+        " vx.on = true; vx.live = true; vx.dict = true;"
+        " vx.heard = 'renew my passport on the tenth';"
+        " vPaint(); }")
+
+
 def open_voice_video(page):
     # video dictation: the camera's preview is a canvas stream here, since
     # headless Chromium has no camera; what is worth seeing is where it sits
@@ -619,6 +635,24 @@ def open_month_drag(page):
       const i = cells.indexOf(chip.closest('.mcd'));
       cells[Math.min(cells.length - 1, i + 9)].classList.add('drop');
     }""")
+
+
+# the drag's end (the explainer's scene 4): the chip open_month_drag lifts,
+# set down on the day it lit. The stub applies no write, so the move is
+# calMove's own restamp put on the row in memory, and the month drawn again,
+# as the refetch after a saved move leaves it
+def open_month_moved(page):
+    page.click("#bMonth")
+    page.wait_for_timeout(250)
+    page.evaluate("""() => {
+      const chip = document.querySelector('#mogrid .mce');
+      const cells = [...document.querySelectorAll('#mogrid .mcd[data-drop]')];
+      const i = cells.indexOf(chip.closest('.mcd'));
+      const e = st.byId.get(+chip.dataset.id), field = calMoveField();
+      Object.assign(e, calSpanBody(e, field, calRestamp(e, cells[Math.min(cells.length - 1, i + 9)].dataset.drop, null, field)));
+      calOpen(calScale, calAt);
+    }""")
+    page.wait_for_timeout(300)
 
 
 def open_trend(page):
@@ -788,23 +822,35 @@ def open_note(page):
     note_prep(page, True)
 
 
+# the made-up trip's legs by road, as BRouter answered them once
+# (shots_trip_route.json): the explainer's navigator shot drew its wave
+# across the sea (Barclay's review of the fourth cut, 3)
+ROUTE_LEGS = json.loads((HERE / "shots_trip_route.json").read_text(encoding="utf-8"))["legs"]
+
+
 def brouter_stub(route):
-    """BRouter's answer for one leg (crsBrouter), made up: brouter.de is a
-    volunteer's server and answers an HTML error page when busy, which the
-    leg shows as a JSON parse error - not a picture for the explainer. A
-    line from stop to stop with a gentle sideways wave (a coast road, more
-    or less), its length by the great circle and its time at 45 km/h."""
+    """BRouter's answer for one leg (crsBrouter), stood in for: brouter.de is
+    a volunteer's server and answers an HTML error page when busy, which the
+    leg shows as a JSON parse error - not a picture for the explainer. The
+    made-up trip's legs are its saved road route; any other (a box's own
+    trip) a line from stop to stop with a gentle sideways wave, its length by
+    the great circle and its time at 45 km/h."""
     q = urllib.parse.parse_qs(urllib.parse.urlparse(route.request.url).query)
-    (lon0, lat0), (lon1, lat1) = [map(float, p.split(",")) for p in q["lonlats"][0].split("|")]
-    n, co = 48, []
-    for i in range(n + 1):
-        u = i / n
-        w = 0.012 * math.sin(u * math.pi * 3) * math.sin(u * math.pi)
-        co.append([lon0 + (lon1 - lon0) * u - (lat1 - lat0) * w, lat0 + (lat1 - lat0) * u + (lon1 - lon0) * w, 0])
-    m = sum(6371000 * math.hypot(math.radians(b[0] - a[0]) * math.cos(math.radians(a[1])), math.radians(b[1] - a[1]))
-            for a, b in zip(co, co[1:]))
+    saved = ROUTE_LEGS.get(q["lonlats"][0])
+    if saved:
+        co, m, secs = saved["co"], saved["len"], saved["time"]
+    else:
+        (lon0, lat0), (lon1, lat1) = [map(float, p.split(",")) for p in q["lonlats"][0].split("|")]
+        n, co = 48, []
+        for i in range(n + 1):
+            u = i / n
+            w = 0.012 * math.sin(u * math.pi * 3) * math.sin(u * math.pi)
+            co.append([lon0 + (lon1 - lon0) * u - (lat1 - lat0) * w, lat0 + (lat1 - lat0) * u + (lon1 - lon0) * w, 0])
+        m = sum(6371000 * math.hypot(math.radians(b[0] - a[0]) * math.cos(math.radians(a[1])), math.radians(b[1] - a[1]))
+                for a, b in zip(co, co[1:]))
+        secs = m / 12.5
     body = {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"type": "LineString", "coordinates": co},
-                                                       "properties": {"track-length": str(round(m)), "total-time": str(round(m / 12.5))}}]}
+                                                       "properties": {"track-length": str(round(m)), "total-time": str(round(secs))}}]}
     route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
 
@@ -870,6 +916,7 @@ def main():
         shoot(p, 1440, 900, "desktop-cal-week.png", open_week)
         shoot(p, 1440, 900, "desktop-cal-day.png", open_hours)
         shoot(p, 1440, 900, "desktop-cal-drag.png", open_month_drag)
+        shoot(p, 1440, 900, "desktop-cal-moved.png", open_month_moved)
         shoot(p, 1440, 900, "desktop-trend.png", open_trend)
         shoot(p, 1440, 900, "desktop-trend-alt.png", open_trend_alt)
         shoot(p, 1440, 900, "desktop-stack.png", open_stack)
@@ -894,6 +941,7 @@ def main():
         shoot(p, 1440, 900, "desktop-note-sent.png", open_note_sent, extra=NOTE_SENT)
         shoot(p, 1440, 900, "desktop-note.png", open_note, extra=NOTE_ANSWERED)
         shoot(p, 1440, 900, "desktop-course.png", open_course, extra=TRIP)
+        shoot(p, 1440, 900, "desktop-course-lunch.png", open_course, extra=TRIP_LUNCH)
         shoot(p, 1440, 900, "desktop-confirm-delete.png", open_delete_confirm)
         CLASH_ID = 1200
         shoot(p, 1440, 900, "desktop-confirm-conflict.png", open_conflict)
@@ -904,6 +952,7 @@ def main():
         shoot(p, 390, 844, "phone-confirm.png", open_delete_confirm)
         shoot(p, 390, 844, "phone-voice.png", open_voice)
         shoot(p, 390, 844, "phone-voice-video.png", open_voice_video)
+        shoot(p, 390, 844, "phone-voice-task.png", open_voice_task)
         shoot(p, 390, 844, "phone-tasks.png", open_tasks_phone)
         shoot(p, 390, 844, "phone-fresh.png", seed=SEEN)
         shoot(p, 390, 844, "phone-pull.png", open_pull)

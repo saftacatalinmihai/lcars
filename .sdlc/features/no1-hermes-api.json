@@ -1,0 +1,10 @@
+{
+  "ac": 10,
+  "at": "2026-12-08T14:43:11+00:00",
+  "dupPct": 1.84,
+  "feature": "no1-hermes-api",
+  "loc": 121448,
+  "locPerAC": -7.2,
+  "net": -72,
+  "wouldFail": []
+}

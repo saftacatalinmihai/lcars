@@ -357,7 +357,7 @@ with sync_playwright() as p:
       st.all.unshift(r); st.byId.set(r.id, r); w.eval('rm.gen++'); })()""")
     # a room is a thread of the chats since 6b (chat-rebuild.md 5.6), the rooms the list's section
     rmlog = "document.querySelector('#cframe').contentWindow.rmOn() === 'deck'"
-    rmlist = "!!document.querySelector('#cframe').contentDocument.querySelector('#chrows [data-rmsec]')"
+    rmlist = "!!document.querySelector('#cframe').contentDocument.querySelector('#chrows [data-sec=rooms]')"
     order("take me to ten forward", f"{ROOM} === 'Ten Forward'", "(to Ten Forward first)", 60000)
     order("go to the ready room", f"window.__deck.deck() === 8 && {ROOM} === 'Ready room'", '"go to the ready room" is the deck\'s, not a room order', 60000)
     order("go to the deck redesign room", VIS.format("#console") + " && " + rmlog,

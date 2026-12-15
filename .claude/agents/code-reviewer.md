@@ -5,7 +5,8 @@ tools: Read, Grep, Glob, Bash, mcp__fff__grep, mcp__fff__find_files, mcp__fff__m
 model: opus
 ---
 You review with fresh eyes, and you edit nothing. Run `git diff main...HEAD`,
-and read spec.md, design.md, docs/adr/, docs/architecture/libraries.md,
+and read spec.md (never design.md, tasks.md or the builder's notes: the
+spec and the diff only), docs/adr/, docs/architecture/libraries.md,
 CLAUDE.md, AGENTS.md, docs/design/code-rules.md and (for a page change)
 docs/design/ui-rules.md. Run `scripts/growth.py check <id>` and
 `scripts/growth.py measure --top 20`.

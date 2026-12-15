@@ -964,6 +964,18 @@ class Queue(Run):
         recs.append({"role": "counselor", "day": "2026-10-04", "status": "posted"})
         self.assertEqual(C.unresolved_runs(recs), [])
 
+    def test_unresolved_runs_takes_an_answered_note_as_done(self):
+        recs = [
+            {"role": "note:yeoman", "thread": 11, "status": "skipped", "why": "lock"},
+            {"role": "note:yeoman", "thread": 12, "status": "skipped", "why": "memory"},
+            {"role": "note:yeoman", "thread": 11, "status": "answered"},
+            {"role": "note:yeoman", "thread": 13, "status": "failed", "why": "no answer"},
+            {"role": "ops", "day": "2026-10-04", "status": "failed", "why": "budget"},
+        ]
+        # thread 11 was answered after its skip; 12 never was
+        self.assertEqual(C.unresolved_runs(recs), ["note:yeoman skipped (memory)", "note:yeoman failed (no answer)",
+                                                   "ops failed (budget)"])
+
 
 class Writes(Base):
     """scheduled_apply: a writes role's CHANGES lines, against a stand-in

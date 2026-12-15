@@ -362,8 +362,12 @@ static void MetricsEmitReading(JSONBuf *b, bool stamps, const char *kind,
 // latest reading - its value, or with `stamps` its time. Run twice rather
 // than holding every kind's result: the text format wants each metric's
 // samples together, and one buffer growing in place is all the arena holds.
-static bool MetricsReadings(sqlite3_stmt *rs, JSONBuf *b, bool stamps) {
-  assert(rs != NULL);
+// The logins' reminders under the task kind `task` (task_no1, task_crew...)
+// are never readings: the page keeps an open question's snooze in its
+// value_int (docs/design/questions.md, "Later").
+static bool MetricsReadings(sqlite3_stmt *rs, JSONBuf *b, bool stamps,
+                            const char *task) {
+  assert(rs != NULL && task != NULL);
   sqlite3_reset(rs);
   char kind[METRICS_KIND_MAX];
   bool have_kind = false;
@@ -375,7 +379,7 @@ static bool MetricsReadings(sqlite3_stmt *rs, JSONBuf *b, bool stamps) {
       k = "";
     }
     size_t len = strlen(k);
-    if (len >= sizeof(kind)) {
+    if (len >= sizeof(kind) || KindIsLoginTask(task, k, len)) {
       continue;
     }
     if (!have_kind || strcmp(kind, k) != 0) {
@@ -741,11 +745,13 @@ static int HandleMetrics(int client_fd, Arena *arena, const char *method) {
   jsonbuf_append(&out, "# HELP lcars_reading The latest reading of each kind "
                        "(value_float, else value_int).\n"
                        "# TYPE lcars_reading gauge\n");
-  bool ok = MetricsReadings(rs, &out, false);
+  char task[KIND_MAX];
+  (void)KindFor(db, "task", task, sizeof(task)); // the default when unset
+  bool ok = MetricsReadings(rs, &out, false, task);
   jsonbuf_append(&out, "# HELP lcars_reading_timestamp_seconds When the "
                        "latest reading of each kind was measured.\n"
                        "# TYPE lcars_reading_timestamp_seconds gauge\n");
-  ok = ok && MetricsReadings(rs, &out, true);
+  ok = ok && MetricsReadings(rs, &out, true, task);
   jsonbuf_append(&out, "# HELP lcars_entries_total Live (not deleted) "
                        "entries of each kind.\n"
                        "# TYPE lcars_entries_total gauge\n");

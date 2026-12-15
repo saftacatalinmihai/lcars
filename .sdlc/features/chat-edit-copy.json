@@ -1,0 +1,13 @@
+{
+  "ac": 10,
+  "at": "2026-12-10T01:40:26+00:00",
+  "dupPct": 1.83,
+  "feature": "chat-edit-copy",
+  "loc": 121902,
+  "locPerAC": 20.3,
+  "net": 203,
+  "wouldFail": [
+    "net +203 lines > the feature budget 123",
+    "20.3 lines per criterion > 1.25x the recent median 6.7: extend or extract a shared piece first"
+  ]
+}

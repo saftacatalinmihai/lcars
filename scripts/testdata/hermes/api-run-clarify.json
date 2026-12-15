@@ -1,0 +1,23 @@
+{
+ "object": "hermes.run",
+ "status": "running",
+ "execution_generation": 3,
+ "pending_controls": [
+  {
+   "kind": "clarify",
+   "prompt_id": "e3840a1b2c3d4e5f",
+   "execution_generation": 3,
+   "question": "Which branch takes the fix?\nReply \"skip\" to skip this question.",
+   "choices": [
+    "main (Recommended)",
+    "a new branch"
+   ],
+   "multi_select": false
+  }
+ ],
+ "session_id": "api_1796728895_0a1b2c3d",
+ "admission_id": "adm_9f8e7d6c5b4a",
+ "output": "",
+ "usage": {},
+ "_doc": "Made up (no owner data), in the shapes Hermes 0.22.6's API server answered a scratch gateway with (kill.md, test_hermes_contract.py's lines a-n): GET /v1/runs/{run_id} while a clarify waits: one control open (Hermes opens a batch's questions one at a time)."
+}

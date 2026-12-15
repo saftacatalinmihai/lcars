@@ -1,0 +1,35 @@
+{
+ "_doc": "Made up (no owner data), in the shapes Hermes 0.22.6's API server answered a scratch gateway with (kill.md, test_hermes_contract.py's lines a-n): POST /api/sessions' 201, a title taken (400 invalid_title), and a session another surface made.",
+ "created": {
+  "object": "hermes.session",
+  "session": {
+   "id": "api_1796728895_0a1b2c3d",
+   "source": "api_server",
+   "model": "claude-fable-5-1[1m]",
+   "title": "number-one-20261208-0900",
+   "parent_session_id": null,
+   "end_reason": null,
+   "message_count": 7
+  }
+ },
+ "taken": {
+  "error": {
+   "message": "title 'number-one-20261208-0900' is already in use",
+   "type": "invalid_request_error",
+   "param": null,
+   "code": "invalid_title"
+  }
+ },
+ "other": {
+  "object": "hermes.session",
+  "session": {
+   "id": "20261208_090000_a1b2c3",
+   "source": "tui",
+   "model": "claude-fable-5-1[1m]",
+   "title": "number-one-20261208-0900",
+   "parent_session_id": null,
+   "end_reason": null,
+   "message_count": 7
+  }
+ }
+}

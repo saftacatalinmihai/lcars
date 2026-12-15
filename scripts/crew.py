@@ -869,20 +869,24 @@ def ship_checks(lcars_home=None, now=None):
 def unresolved_runs(recent):
     """Recent run-log entries that still need attention: `queued` and `skipped`
     clear once a later run of the same role and day posts (or finds nothing to
-    do), and repeated `queued` lines for one role collapse to the latest."""
+    do), and repeated `queued` lines for one role collapse to the latest. A
+    note's turn ends `answered`, and has a thread for its day: an answer in one
+    thread says nothing of a note skipped in another."""
+    def key_of(r):
+        return r.get("role"), r.get("day") or "", r.get("thread")
     done, latest_queued = {}, {}
     for i, r in enumerate(recent):
-        key = (r.get("role"), r.get("day") or "")
-        if r.get("status") in ("posted", "nothing"):
+        key = key_of(r)
+        if r.get("status") in ("posted", "nothing", "answered"):
             done[key] = i
         elif r.get("status") == "queued":
             latest_queued[key] = i
     out = []
     for i, r in enumerate(recent):
         st = r.get("status")
-        if st in ("posted", "dry-run", "no-post", "nothing"):
+        if st in ("posted", "dry-run", "no-post", "nothing", "answered"):
             continue
-        key = (r.get("role"), r.get("day") or "")
+        key = key_of(r)
         if st in ("queued", "skipped") and done.get(key, -1) > i:
             continue
         if st == "queued" and latest_queued.get(key) != i:
@@ -1046,7 +1050,10 @@ def run_housekeeping(fm, dry):
     """The box's housekeeping (scripts/housekeeping.py): the known, old
     scratch deleted (none with --dry-run), the numbers measured after, one
     entry a run; past a threshold, a notice for Number One ("no1"), sent by
-    finish once the entry it names is posted."""
+    finish once the entry it names is posted. The notice is the alarms and
+    nothing else: what the early reap took or could not take (`relieve`)
+    is in the entry's body (2026-12-12: "no big idle scratch to take" in a
+    notice was a false alarm for Number One to check)."""
     import housekeeping as H
     r = H.run(dry)
     body = H.report(r)
@@ -1054,9 +1061,7 @@ def run_housekeeping(fm, dry):
         return H.title(r), body, None
     extra = {"value_int": r["m"]["mem"].get("available_mb")}
     if r["alarms"]:
-        early = r.get("early")
-        extra["no1"] = "[housekeeping] The box is past a threshold: " + "; ".join(r["alarms"]) + "." \
-            + (f" First, {early['text']}." if early else "")
+        extra["no1"] = "[housekeeping] The box is past a threshold: " + "; ".join(r["alarms"]) + "."
     return H.title(r), body, None, extra
 
 

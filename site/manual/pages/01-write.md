@@ -21,7 +21,7 @@ The entry saves 3 seconds after you stop typing, once it has words. The chip bes
 
 Hold **New**{ui} on a phone for its menu: **Dictate**{ui}, **Video dictation**{ui}, **Photo**{ui}, **Video**{ui}, **Voice memo**{ui}, **Task**{ui}, **File**{ui} and **From template**{ui}.
 
-- **Quick capture**{ui} (press **q**, or say "computer, capture"): one line straight into the journal, no editor and no title. Pick the kind under it and press **Capture**{ui}. Under the kinds are your most used tags: tap one to light it, and it goes with the line. **+ tag**{ui} opens a box for any other tag; type it, or take one it suggests, and press Enter. Type `/log pages 42` to record a number instead.
+- **Quick capture**{ui} (press **q**, or say "computer, capture"): one line straight into the journal, no editor and no title. Pick the kind under it (the lit chip is the kind it will get; **+ kind**{ui} opens a box to type another) and press **Capture**{ui}. Under the kinds are your most used tags: tap one to light it, and it goes with the line. **+ tag**{ui} opens a box for any other tag; type it, or take one it suggests, and press Enter. Type `/log pages 42` to record a number instead.
 - **From a template** (press **N**): an entry that starts from one of your saved shapes. A template is an entry of the template kind (`template` unless you changed it in Config). Say "computer, new from template expense" to open one by its name, and "computer, write a new template" for a blank one with the syntax filled in. See [Templates with inputs](#templates) below.
 - **A task** (**Task**{ui} in New's menu, or "computer, new task"): an entry that starts as a `TODO` line. See [Tasks and the calendar](#tasks).
 

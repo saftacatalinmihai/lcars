@@ -38,3 +38,14 @@ if not os.environ.get("LCARS_ENG_STATE") or real(os.environ["LCARS_ENG_STATE"]):
     STATE = killclean.mkdtemp("guard-test-")
     atexit.register(shutil.rmtree, STATE, True)
     os.environ["LCARS_ENG_STATE"] = STATE
+
+# Nor the captain's codex home: since Codex Remote (crew-harnesses.md)
+# engineer.py edits its config.toml (codex_trust) and starts its daemon. A
+# test reads codex's home from LCARS_CODEX_HOME (harness_codex, at import):
+# a scratch one unless the test set its own, never the real ~/.codex.
+REAL_CODEX = os.path.realpath(os.path.join(os.environ.get("HOME") or os.path.expanduser("~"), ".codex"))
+_codex = os.environ.get("LCARS_CODEX_HOME") or os.environ.get("CODEX_HOME") or REAL_CODEX
+if os.path.realpath(_codex) == REAL_CODEX or os.path.realpath(_codex).startswith(REAL_CODEX + os.sep):
+    CODEX = killclean.mkdtemp("guard-codex-")
+    atexit.register(shutil.rmtree, CODEX, True)
+    os.environ["LCARS_CODEX_HOME"] = CODEX

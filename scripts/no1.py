@@ -15,7 +15,7 @@
     no1.py crew key <name> <1-9|enter|esc|up|down|tab>
     no1.py crew clear <name>                    a fresh conversation, before a new unrelated task
     no1.py crew refresh <name>                  their handover, a clear, the handover typed back to them
-    no1.py crew start <name> "<Rank Name>" ["<who they are>"] [--harness agy]   agy: Antigravity, for media reviews
+    no1.py crew start <name> "<Rank Name>" ["<who they are>"] [--harness agy|codex]   agy: Antigravity, for media reviews; codex: OpenAI's Codex CLI
     no1.py crew diff <name>                     their commits, stat and diff against the live branch
     no1.py crew deploy <name> [--room <id>]     its [deploy finished]/[deploy failed] to that room
     no1.py crew deploy-status
@@ -231,7 +231,7 @@ def crew(a):
             if harness not in E.HARNESSES:
                 die("a harness is " + " or ".join(E.HARNESSES))
         if len(rest) < 2:
-            die('crew start <name> "<Rank Name>" ["<who they are>"] [--harness claude|agy]')
+            die('crew start <name> "<Rank Name>" ["<who they are>"] [--harness claude|agy|codex]')
         code, j = engineer("list")
         if code != 0:
             return code, j

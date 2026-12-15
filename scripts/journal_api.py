@@ -3,7 +3,7 @@ write his entries: report.py (a report's entry) and release-import.py (a
 version's, at each deploy and in the import). Moved here from report.py so
 both read the login and the server one way.
 
-    env_file_value(key)    key's value in ~/.env, never sourced
+    env_file_value(key, path=None)  key's value in ~/.env (or `path`), never sourced
     journal_login()        (url, user, password)
     api(method, path, body=None, timeout=60) -> (status, parsed answer)
 
@@ -19,11 +19,12 @@ import urllib.error
 import urllib.request
 
 
-def env_file_value(key):
+def env_file_value(key, path=None):
     """key's value in ~/.env (KEY=value lines, never sourced), or "": an
-    engineer's shell, or Number One's, does not source it."""
+    engineer's shell, or Number One's, does not source it. `path`: another
+    file of the kind (Hermes's profile .env: harness_hermes.api_key)."""
     try:
-        with open(os.path.join(os.path.expanduser("~"), ".env")) as f:
+        with open(path or os.path.join(os.path.expanduser("~"), ".env")) as f:
             for ln in f:
                 k, eq, v = ln.strip().removeprefix("export ").partition("=")
                 if eq and k.strip() == key:

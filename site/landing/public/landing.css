@@ -91,6 +91,11 @@ h2{font-size:26px;margin:0 0 14px;color:var(--amber);display:flex;align-items:ce
 .play-i{position:absolute;left:50%;top:calc(50% - 22px);display:grid;place-items:center;width:72px;height:72px;margin:-36px 0 0 -36px;border-radius:50%;background:var(--orange);color:#000;font-size:28px;padding-left:5px;box-shadow:0 2px 18px rgba(0,0,0,.6);transition:transform .08s}
 .play:hover .play-i,.play:focus-visible .play-i{background:var(--amber)}
 .play:active .play-i{transform:scale(.88)}
+/* outside the figure: the play link covers all of it, and the tap replaces
+   all of it with the video */
+.yt{margin:0;font-size:16px}
+.yt a{display:inline-block;padding:10px 14px}
+@media (max-width:599px) and (orientation:portrait){.yt{text-align:center}}
 
 .row{display:grid;gap:14px;margin:0 0 30px}
 .row h3{font-size:22px;margin:0 0 6px;color:var(--orange)}

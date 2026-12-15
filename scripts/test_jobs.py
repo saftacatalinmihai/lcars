@@ -1286,6 +1286,37 @@ class Watchdog(RunnerBase):
         self.assertIn("ada has held the seat silent since", self.no1()[0])
         self.assertIn("with bob waiting, and the 30-minute rule has not relieved them", self.no1()[0])
 
+    def turn(self, ago):
+        with S.changing(E.STATE) as s:
+            s["holder"] = {"name": "ada", "since": int(time.time()) - ago, "by": "no1"}
+        st = E.load("ada")
+        st["turn_at"] = int(time.time()) - ago
+        E.save("ada", st)
+
+    def test_a_turn_past_the_hour_is_said_once_and_left(self):
+        self.turn(61 * M)
+        f = E.watch()
+        self.assertRegex(self.no1()[0], r"^\[watchdog\] - ada's turn has run since \d\d:\d\d UTC, 61 minutes: "
+                                        r"past the hour \(a warning; nothing done\)$")
+        self.assertEqual((self.moves, E.load("ada")["turn_at"] > 0), ([], True))  # nothing stopped or moved
+        self.assertEqual([x["new"] for x in E.watch()], [False])  # once a turn
+        self.assertEqual(len(self.no1()), 1)
+        self.turn(65 * M)  # another turn (another clock) past the hour: said again
+        E.watch()
+        self.assertEqual(len(self.no1()), 2)
+        self.assertTrue(f[0]["new"])
+
+    def test_a_turn_within_the_hour_or_ended_is_left(self):
+        self.turn(59 * M)
+        self.assertEqual(E.watch(), [])
+        st = E.load("ada")
+        st.pop("turn_at")  # the turn ended: its clock taken off
+        E.save("ada", st)
+        with S.changing(E.STATE) as s:
+            s["holder"]["since"] = int(time.time()) - 3 * 3600
+        self.assertEqual(E.watch(), [])
+        self.assertEqual(self.no1(), [])
+
     def test_a_dry_run_does_and_says_nothing(self):
         self.running(inline=True)
         with mock.patch.object(E, "job_settled", return_value={"outcome": "died"}):

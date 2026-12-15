@@ -1,0 +1,84 @@
+{
+ "_doc": "Made up (no owner data), in the shapes Hermes 0.22.6's API server answered a scratch gateway with (kill.md, test_hermes_contract.py's lines a-n): POST /v1/runs' 202 and a replay, its 409 on a session the API did not make, its 409 on an Idempotency-Key said again with another body (key_conflict, as api_server_runs.py's _replay_or_conflict words it), GET /v1/runs/{run_id} queued, running, unknown (a crash's), cancelled and completed, and resolve-unknown's answer.",
+ "accepted": {
+  "run_id": "run_bf9901a2b3c4",
+  "status": "started",
+  "replayed": false
+ },
+ "replayed": {
+  "run_id": "run_bf9901a2b3c4",
+  "status": "completed",
+  "replayed": true
+ },
+ "conflict": {
+  "error": {
+   "message": "permission_denied",
+   "type": "invalid_request_error",
+   "param": null,
+   "code": "permission_denied"
+  }
+ },
+ "key_conflict": {
+  "error": {
+   "message": "Idempotency-Key was already used with a different request payload",
+   "type": "invalid_request_error",
+   "param": null,
+   "code": "idempotency_key_conflict"
+  }
+ },
+ "queued": {
+  "object": "hermes.run",
+  "status": "queued",
+  "execution_generation": null,
+  "pending_controls": [],
+  "session_id": "api_1796728895_0a1b2c3d",
+  "admission_id": "adm_9f8e7d6c5b4a",
+  "output": "",
+  "usage": {}
+ },
+ "running": {
+  "object": "hermes.run",
+  "status": "running",
+  "execution_generation": 6,
+  "pending_controls": [],
+  "session_id": "api_1796728895_0a1b2c3d",
+  "admission_id": "adm_9f8e7d6c5b4a",
+  "output": "",
+  "usage": {}
+ },
+ "unknown": {
+  "object": "hermes.run",
+  "status": "unknown",
+  "execution_generation": 4,
+  "pending_controls": [],
+  "session_id": "api_1796728895_0a1b2c3d",
+  "admission_id": "adm_55d0a1b2c3d4",
+  "output": "",
+  "usage": {}
+ },
+ "cancelled": {
+  "object": "hermes.run",
+  "status": "cancelled",
+  "execution_generation": 4,
+  "pending_controls": [],
+  "session_id": "api_1796728895_0a1b2c3d",
+  "admission_id": "adm_9f8e7d6c5b4a",
+  "output": "",
+  "usage": {}
+ },
+ "completed": {
+  "object": "hermes.run",
+  "status": "completed",
+  "execution_generation": 5,
+  "pending_controls": [],
+  "session_id": "api_1796728895_0a1b2c3d",
+  "admission_id": "adm_9f8e7d6c5b4a",
+  "output": "The build is clean.",
+  "usage": {}
+ },
+ "resolved": {
+  "run_id": "run_7c6d5e4f3a2b",
+  "status": "cancelled",
+  "execution_generation": 4
+ }
+}

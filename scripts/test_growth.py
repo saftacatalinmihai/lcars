@@ -398,7 +398,7 @@ class Engineer(unittest.TestCase):
         s = E.crew_settings("ada")
         self.assertEqual(s["env"], {"LCARS_ENG_NAME": "ada"})
         self.assertEqual(s["hooks"]["Stop"][0]["hooks"][0]["timeout"], 120)
-        self.assertEqual(s["permissions"]["deny"], E.secret_reads(), "the deny list untouched")
+        self.assertEqual(s["permissions"]["deny"], [*E.secret_reads(), *E.journal_denies("ada")], "the deny list: the secrets and the journal scripts")
         self.assertEqual(s["hooks"]["Notification"][0]["hooks"][0]["timeout"], 10)
 
     def test_a_blocked_turn_keeps_the_seat_and_its_end_passes_it(self):

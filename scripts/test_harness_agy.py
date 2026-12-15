@@ -168,6 +168,19 @@ class Gate(Scratch):
         self.assertEqual(self.gate("read_file", Path=os.path.join(E.HOME, ".env"))["decision"], "deny")
         self.assertIn("refused", self.gate("read_file", Path=os.path.join(E.HOME, ".env"))["reason"])
 
+    def test_journal_scripts_refused(self):
+        # an agy engineer has no way to the captain's entries either (no
+        # crew_settings there): every run of the three scripts refused
+        for cmd in ("python3 scripts/steward.py get 1", "python ~/lcars/scripts/no1.py journal list",
+                    f"{E.LIVE}/scripts/crew_tool.py post", "./scripts/steward.py get 1",
+                    f"/usr/bin/python3 {E.wt('zed')}/scripts/no1.py journal"):
+            r = self.gate("run_command", CommandLine=cmd)
+            self.assertEqual(r["decision"], "deny", cmd)
+            self.assertIn("ask Number One", r["reason"])
+        for cmd in ("python3 scripts/test_no1.py", "python3 scripts/test_steward.py"):
+            self.assertEqual(self.gate("run_command", CommandLine=cmd), {"decision": "allow"}, cmd)
+        self.assertEqual(self.gate("view_file", AbsolutePath=f"{E.wt('zed')}/scripts/steward.py"), {"decision": "allow"})
+
     def test_ordinary_calls_allowed(self):
         with mock.patch.object(E, "seated", return_value=True):
             for cmd in ("echo hi", "git status", "make check", "ffprobe short.mp4"):

@@ -151,7 +151,7 @@ def page_checks(srv, eid):
             check(True, "the page comes up with no network, the entry on screen")
             page.wait_for_function("!document.querySelector('#hq').hidden", timeout=15000)
             # innerText follows the pill's text-transform (Antonio, upper case)
-            check("offline" in page.inner_text("#hq").lower(), "the header says offline")
+            check("no link" in page.inner_text("#hq").lower(), "the header says no link")
             check(not page.evaluate("document.querySelector('#ov').classList.contains('on')"),
                   "and no password is asked for")
 

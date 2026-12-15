@@ -302,16 +302,16 @@ class ShortOfRoom(Box):
             json.dump({"name": name, "session": sid}, f)
         return os.path.join(d, "scratchpad", "hh", "lib.so")
 
-    def m(self, swap_pct):
-        return {"mem": {"available_mb": 4000, "swap_pct": swap_pct, "swap_used_mb": 900, "swap_total_mb": 975,
+    def m(self, swap_pct, psi=None):
+        return {"psi": psi or {}, "mem": {"available_mb": 4000, "swap_pct": swap_pct, "swap_used_mb": 900, "swap_total_mb": 975,
                         "total_mb": 8000},
                 "swap": {"cgroups": [], "processes": [], "process_mb": 0}, "load": (0, 0, 0), "cpus": 4, "disks": [],
                 "tmp": {"used_mb": 0, "total_mb": 0, "entries": [], "unknown_mb": 0}, "home": [],
                 "caches": {"cache": 0, "playwright": 0, "npm": 0, "npx": 0, "pip": 0}, "journald": {}, "worktrees": {},
                 "logs": {"count": 0, "mb": 0}}
 
-    def run_at(self, swap_pct, dry=False):
-        with mock.patch.object(H, "measure", lambda p, k: self.m(swap_pct)):
+    def run_at(self, swap_pct, dry=False, psi=None):
+        with mock.patch.object(H, "measure", lambda p, k: self.m(swap_pct, psi)):
             return H.run(dry)
 
     def test_a_big_idle_scratch_goes_and_nothing_is_left_to_alert(self):
@@ -327,15 +327,27 @@ class ShortOfRoom(Box):
         with mock.patch.object(H, "run", lambda dry: r):
             self.assertNotIn("no1", C.run_housekeeping({}, False)[3])
 
-    def test_the_notice_says_what_it_took_when_still_over(self):
+    def test_swap_high_with_no_pressure_alarms_nobody(self):
+        # 2026-12-12's box: 90% of swap parked, 4GB available, PSI 0.00
+        self.pad("geordi-c1", self.SIDS[0], kb=4)
+        r = self.run_at(90, psi={"some": {"avg300": 0.0}, "full": {"avg60": 0.0}})
+        self.assertEqual(r["alarms"], [])
+        self.assertIn("swap 900MB of 975MB (90%)", H.report(r))
+        import crew as C
+        with mock.patch.object(H, "run", lambda dry: r):
+            self.assertNotIn("no1", C.run_housekeeping({}, False)[3])
+
+    def test_the_notice_is_the_alarms_alone(self):
         self.pad("geordi-c1", self.SIDS[0])
-        r = self.run_at(90)
+        r = self.run_at(90, psi={"some": {"avg300": 25.0}, "full": {"avg60": 1.0}})
         self.assertEqual(len(r["alarms"]), 1)
         import crew as C
         with mock.patch.object(H, "run", lambda dry: r):
             no1 = C.run_housekeeping({}, False)[3]["no1"]
-        self.assertIn("swap 90% used", no1)
-        self.assertIn("First, swap 95%: took", no1)
+        self.assertIn("swap under pressure, memory stalls 25.0% (PSI some avg300", no1)
+        self.assertIn("90% used (900MB)", no1)
+        self.assertNotIn("took", no1)
+        self.assertIn("swap 95%: took", H.report(r))
 
     def test_it_logs_what_it_took(self):
         self.pad("geordi-c1", self.SIDS[0])
@@ -356,6 +368,9 @@ class ShortOfRoom(Box):
         r = self.run_at(90)
         self.assertTrue(os.path.exists(f))
         self.assertEqual(r["early"]["text"], "swap 95%: no big idle scratch to take")
+        self.assertIn("**Short of room:** swap 95%: no big idle scratch to take", H.report(r))
+        # the body's line, never a notice: no pressure, no alarm
+        self.assertEqual(r["alarms"], [])
 
     def test_one_written_lately_is_kept(self):
         f = self.pad("geordi-c1", self.SIDS[0], age=3600)
@@ -438,8 +453,81 @@ class Measure(Box):
         a = H.alarms(low)
         self.assertEqual(len(a), 3)
         self.assertIn("tmpfs and shared memory 650MB", a[1])
+        self.assertIn("swap under pressure, 1500MB available, under 2048MB", a[1])
         busy = dict(low, load=(3.5, 1, 1))   # memory low under load is the work's
-        self.assertEqual(len(H.alarms(busy)), 2)
+        a = H.alarms(busy)                   # but short with swap high, whatever the load
+        self.assertEqual(len(a), 2)
+        self.assertIn("swap under pressure", a[0])
+        parked = json.loads(json.dumps(base))  # swap full and nothing waits on it
+        parked["mem"].update(swap_pct=95, swap_used_mb=950)
+        parked["psi"] = {"some": {"avg300": H.PSI_SOME300_PCT}, "full": {"avg60": H.PSI_FULL60_PCT}}
+        parked["swap_io"] = {"pages": 1000, "secs": 21600, "per_s": 0.1}
+        self.assertEqual(H.alarms(parked), [])
+        churn = dict(parked, swap_io={"pages": 2_000_000, "secs": 21600, "per_s": 92.6})
+        self.assertIn("swap traffic 92.6 pages/s over 360 min", H.alarms(churn)[0])
+        full = dict(parked, psi={"some": {"avg300": 2.0}, "full": {"avg60": 6.0}})
+        self.assertIn("6.0% (PSI full avg60", H.alarms(full)[0])
+
+
+class SwapPressure(Box):
+    """PSI and swap traffic read from a /proc of the test's own."""
+
+    def setUp(self):
+        super().setUp()
+        self.proc = os.path.join(self.tmp, "proc")
+        os.makedirs(os.path.join(self.proc, "pressure"))
+        p = mock.patch.object(H, "PROC", self.proc)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def feed(self, some300=0.0, full60=0.0, pin=100, pout=200):
+        with open(os.path.join(self.proc, "pressure", "memory"), "w") as f:
+            f.write(f"some avg10=0.03 avg60=0.04 avg300={some300:.2f} total=3446555846\n"
+                    f"full avg10=0.01 avg60={full60:.2f} avg300=0.00 total=2887328452\n")
+        with open(os.path.join(self.proc, "vmstat"), "w") as f:
+            f.write(f"nr_free_pages 1\npswpin {pin}\npswpout {pout}\npgfault 9\n")
+        with open(os.path.join(self.proc, "meminfo"), "w") as f:
+            f.write("MemTotal: 8000000 kB\nMemAvailable: 4500000 kB\nSwapTotal: 998400 kB\n"
+                    "SwapFree: 60000 kB\nShmem: 1000 kB\n")
+
+    def test_psi_from_the_file(self):
+        self.feed(some300=12.5, full60=0.5)
+        self.assertEqual(H.psi()["some"]["avg300"], 12.5)
+        self.assertEqual(H.psi()["full"]["avg60"], 0.5)
+        self.assertEqual(H.swap_pages(), 300)
+        m = {"mem": {"available_mb": 4000, "swap_pct": 90, "swap_used_mb": 900}, "psi": H.psi()}
+        self.assertIn("memory stalls 12.5%", H.swap_pressure(m))
+        os.remove(os.path.join(self.proc, "pressure", "memory"))
+        self.assertEqual(H.psi(), {})   # a kernel with no PSI: judged on the rest
+
+    def test_no_baseline_then_a_rate(self):
+        self.feed(pin=1000, pout=1000)
+        self.assertIsNone(H.swap_traffic(H.swap_pages(), dry=False, now=1000.0))
+        self.feed(pin=1000 + 700_000, pout=1000 + 700_000)
+        io_ = H.swap_traffic(H.swap_pages(), dry=False, now=1000.0 + 21600)
+        self.assertEqual(io_["pages"], 1_400_000)
+        self.assertEqual(io_["per_s"], 64.8)
+        m = {"mem": {"available_mb": 4000, "swap_pct": 90}, "psi": {}, "swap_io": io_}
+        self.assertIn("swap traffic 64.8 pages/s", H.swap_pressure(m))
+
+    def test_a_reboot_and_a_dry_run(self):
+        self.feed(pin=5000, pout=5000)
+        H.swap_traffic(H.swap_pages(), dry=False, now=1000.0)
+        self.feed(pin=10, pout=10)   # counters since boot fell: no baseline
+        self.assertIsNone(H.swap_traffic(H.swap_pages(), dry=False, now=2000.0))
+        self.feed(pin=1_000_000, pout=0)
+        self.assertEqual(H.swap_traffic(H.swap_pages(), dry=True, now=3000.0)["pages"], 1_000_000 - 20)
+        with open(H.paths()["state"]) as f:   # the dry run moved nothing
+            self.assertEqual(json.load(f)["swap_io"], {"pages": 20, "at": 2000.0})
+
+    def test_a_whole_run_reads_and_keeps_it(self):
+        self.feed(some300=30.0)
+        r = H.run(dry=False)
+        self.assertIsNone(r["m"]["swap_io"])   # the first run: PSI alone
+        self.assertTrue(any(a.startswith("swap under pressure, memory stalls 30.0%") for a in r["alarms"]))
+        self.assertIn("pressure: PSI some avg300 30.00%", H.report(r))
+        self.feed(some300=0.0, pin=400, pout=200)
+        self.assertEqual(H.run(dry=False)["m"]["swap_io"]["pages"], 300)
 
 
 class Crew(Box):

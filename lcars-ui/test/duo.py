@@ -25,7 +25,8 @@
 #       iPhone on its side (PHONE_SIDE, 852x393: the short phone since C2)
 #       and upright (PHONE, 390x844: the list's floor),
 #       then the turn walk and the column walk: run.sh's screens stage runs
-#       it. At the tablet's sizes the editor with the keyboard up keeps 6
+#       it, the column walk apart (--gate --no-column, and --column once
+#       keyboard.py is done). At the tablet's sizes the editor with the keyboard up keeps 6
 #       lines clear.
 #   duo.py --column [--shots DIR]      (the column's Back, iphone-duo.md 12)
 #       the outer display upright (perf.DUO_OUT, the Duo's 466-point screen
@@ -41,10 +42,13 @@
 #       the page's own tag back, the console as with no Duo's screen.
 #   duo.py --turn [--json FILE] [--shots DIR]
 #       the open phone turned: a live page resized 669x867 -> 951x585 ->
-#       669x867 with the editor open, then the filters drawer, then the ⋯
+#       669x867 with the editor open (iphone-duo.md 13: upright the list a
+#       44px rail and the entry the rest, on its side the split; the rail's
+#       and the fold button's taps either way up, forgotten by the next
+#       turn, a row picked and Close), then the filters drawer, then the ⋯
 #       sheet, then the pane's switch on Tasks; and unfolded, 382x580 ->
 #       669x867 -> 382x580, with the editor open (the phone's layer becomes
-#       the tablet's split, and back); after each step, nothing stuck (the
+#       the tablet's entry beside the list's rail, and back); after each step, nothing stuck (the
 #       editor's pane, the drawer's scrim, the sheet's tiles and place, the
 #       switch on screen).
 #   duo.py --segments [--json FILE] [--shots DIR]     (slice D, iphone-duo.md 9)
@@ -413,13 +417,16 @@ STATE = r"""() => {
   const box = q => { const e = document.querySelector(q); if (!e) return null; const r = e.getBoundingClientRect();
     const cs = getComputedStyle(e); return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom),
       w: Math.round(r.width), on: r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && r.right > 0 && r.left < innerWidth }; };
-  const top = (x, y) => { const h = document.elementFromPoint(x, y); return h ? (h.closest('#list,#editpane,#side,#scrim,#dlg,header') || h).id || h.tagName : null; };
+  const top = (x, y) => { const h = document.elementFromPoint(x, y); return h ? (h.closest('#listrail,#list,#editpane,#side,#scrim,#dlg,header') || h).id || h.tagName : null; };
   // the scrim is the phone's alone: display:none on the desk keeps its opacity
   const sc = getComputedStyle(document.querySelector('#scrim')), scOn = sc.display !== 'none';
   const tiles = document.querySelectorAll('#ov.on #dlg.more .shtile').length;
   const shown = q => { const e = document.querySelector(q); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   return { w: innerWidth, pane: document.body.dataset.pane, closeX: shown('#bClose'), back: shown('#bBack'), drawer: document.body.dataset.drawer, mobile: phoneLay(),
-    list: box('#list'), editpane: box('#editpane'), side: box('#side'), scrim: { op: scOn ? +sc.opacity : 0, pe: scOn ? sc.pointerEvents : 'none' },
+    list: box('#list'), editpane: box('#editpane'), rail: box('#listrail'), hide: box('#bListHide'), tlist: document.body.dataset.tlist || '',
+    lnew: box('#lnew'), dots: box('#bEdMore'), newHit: (() => { const b = document.querySelector('#lnew'), r = b.getBoundingClientRect(); return r.width > 0 && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })(),
+    sel: st.sel ? st.sel.id : 0, listTop: document.querySelector('#list').scrollTop,
+    railMid: (() => { const r = document.querySelector('#listrail').getBoundingClientRect(); return r.width > 0 ? top(r.left + r.width / 2, r.top + r.height / 2) : null; })(), side: box('#side'), scrim: { op: scOn ? +sc.opacity : 0, pe: scOn ? sc.pointerEvents : 'none' },
     ov: document.querySelector('#ov').classList.contains('on'), dlg: box('#ov.on #dlg'), tiles,
     tilesNow: moreShown().length,
     sw: [...document.querySelectorAll('#laysw button')].map(b => { const r = b.getBoundingClientRect();
@@ -582,19 +589,80 @@ def turn_walk(p):
         trip.setdefault(step, []).append(dict(s, at=label))
         shot(pg, "turn", f"{step} {label}")
         return s
-    # 1. the editor open, turned: the tablet's split at both widths (rule:layouts,
-    # ui-rules.md "The pane's layouts": ✕ and no ‹, the list beside it)
+    # 1. the editor open, turned (iphone-duo.md 13): upright the list is a
+    # rail and the entry has the rest; on its side the tablet's split (rule:layouts,
+    # ui-rules.md "The pane's layouts": ✕ and no ‹, the list beside it). The
+    # turn is the switch, both ways, whatever was tapped before it.
     pg.evaluate(RESET)
     pg.evaluate(SCREENS[2][1])
     pg.wait_for_timeout(600)
+    pg.evaluate("document.querySelector('#list').scrollTop = 300")
+    top0 = pg.evaluate("document.querySelector('#list').scrollTop")
+    def rail(s, label, vp=IN):
+        r, e = s["rail"], s["editpane"]
+        ok(s["pane"] == "edit" and e["on"] and r["on"] and not s["list"]["on"] and not s["hide"]["on"]
+           and r["l"] == 0 and r["w"] >= 44 and r["b"] - r["t"] >= 44 and e["l"] >= r["r"] - 1 and e["r"] >= vp["width"] - 1
+           and s["railMid"] == "listrail" and s["closeX"] and not s["back"],
+           f"turn, the editor at {label}: the list a 44px rail, the entry the rest of the width, ✕ not ‹ "
+           f"(rail {r}, editor {e}, list {s['list']}, tlist {s['tlist']!r})")
+        # New at the lower right, in the entry's foot bar: the fold must not
+        # take the only New with the list (nor put it on the left)
+        n, d = s["lnew"], s["dots"]
+        ok(n["on"] and s["newHit"] and n["w"] > 100 and n["b"] - n["t"] >= 44 and vp["width"] - 16 <= n["r"] <= vp["width"]
+           and vp["height"] - 16 - (n["b"] - n["t"]) <= n["t"] and n["b"] <= vp["height"] and d["on"] and d["r"] <= n["l"],
+           f"turn, the editor at {label}: New whole at the lower right, the foot bar's ⋯ left of it, the top thing there (New {n}, hit {s['newHit']}, ⋯ {d})")
+    def tap(q, label, step):
+        pg.tap(q)
+        pg.wait_for_timeout(400)
+        s = pg.evaluate(STATE)
+        trip.setdefault(step, []).append(dict(s, at=label))
+        shot(pg, "turn", f"{step} {label}")
+        return s
     def split(s, label):
         ok(s["pane"] == "edit" and s["editpane"]["on"] and s["list"]["on"] and s["editpane"]["l"] >= s["list"]["r"] - 1
            and s["midList"] == "list" and s["closeX"] and not s["back"],
            f"turn, the editor at {label}: beside the list, both on screen, a tap on the list the list's, ✕ not ‹ "
            f"(list {s['list']}, editor {s['editpane']}, ✕ {s['closeX']}, ‹ {s['back']})")
-    split(at(IN, "669", "editor"), "669")
-    split(at(IN_L, "951", "editor"), "951")
-    split(at(IN, "669 again", "editor"), "669 again")
+    s = at(IN, "669", "editor")
+    rail(s, "669")
+    ok(not s["tlist"], f"turn, 669: the rail by the orientation alone, nothing set ({s['tlist']!r})")
+    # the rail tapped: the split as before this slice, the entry still open,
+    # the list where it was scrolled; its fold button folds it again
+    s = tap("#listrail", "669 unfolded", "editor")
+    split(s, "669, the rail tapped")
+    ok(s["lnew"]["on"] and s["newHit"] and s["lnew"]["w"] > 100 and s["lnew"]["r"] <= s["editpane"]["l"] + 1,
+       f"turn, 669, the rail tapped: New whole at the list's foot again, left of the entry ({s['lnew']}, hit {s['newHit']}, editor {s['editpane']})")
+    ok(s["hide"]["on"] and s["hide"]["w"] >= 44 and s["hide"]["b"] - s["hide"]["t"] >= 44 and abs(s["listTop"] - top0) <= 1,
+       f"turn, 669, the rail tapped: the list's fold button 44px, the list scrolled where it was ({s['hide']}, {s['listTop']} of {top0})")
+    rail(tap("#bListHide", "669 folded by hand", "editor"), "669, folded by its button")
+    tap("#listrail", "669 unfolded again", "editor")
+    # on its side: the split, by the orientation; a fold by hand there, and
+    # the rail's tap back
+    s = at(IN_L, "951", "editor")
+    split(s, "951")
+    ok(not s["tlist"], f"turn, 951: the split by the orientation, the tap upright forgotten ({s['tlist']!r})")
+    rail(tap("#bListHide", "951 folded by hand", "editor"), "951, folded by its button", IN_L)
+    split(tap("#listrail", "951 unfolded", "editor"), "951, the rail tapped")
+    tap("#bListHide", "951 folded again", "editor")
+    # upright again, turned while folded by hand; then on its side again,
+    # which must be the split (the hand's fold forgotten), and upright
+    s = at(IN, "669 again", "editor")
+    rail(s, "669 again")
+    ok(not s["tlist"], f"turn, 669 again: the rail by the orientation, nothing kept ({s['tlist']!r})")
+    s = at(IN_L, "951 again", "editor")
+    split(s, "951 again (folded by hand before the two turns)")
+    s = at(IN, "669 a third time", "editor")
+    rail(s, "669 a third time")
+    # a row picked from the unfolded list opens it and folds the list again
+    was = s["sel"]
+    tap("#listrail", "669 to pick", "editor")
+    s = tap("#list .item:not(.sel)", "669 picked", "editor")
+    rail(s, "669, another row picked")
+    ok(s["sel"] and s["sel"] != was, f"turn, 669: the picked row's entry is the open one ({was} -> {s['sel']})")
+    # ✕: the full-width list, as before
+    s = tap("#bClose", "669 closed", "editor")
+    ok(s["pane"] == "list" and s["list"]["on"] and not s["rail"]["on"] and not s["editpane"]["on"] and not s["tlist"],
+       f"turn, 669, ✕: the full list, no rail (list {s['list']}, rail {s['rail']})")
     # 2. the filters drawer out, turned: the same drawer and scrim either way
     pg.evaluate(RESET)
     pg.wait_for_timeout(300)
@@ -625,7 +693,8 @@ def turn_walk(p):
         lit = [x for x in s["sw"] if x[1] > 0]
         ok(lit and all(x[3] and x[2] >= 44 for x in lit), f"turn, the pane's switch at {label}: on the screen, 44px with a finger ({s['sw']})")
     # 5. unfolded and folded with the editor open: the outer display's
-    # layer over the list becomes the inner display's split, and back
+    # layer over the list becomes the inner display's entry beside the
+    # list's rail (upright: 13), and back
     OUT = perf.DUO_OUT
     pg.evaluate(RESET)
     pg.wait_for_timeout(300)
@@ -639,7 +708,7 @@ def turn_walk(p):
             ok(s["pane"] == "edit" and s["mid"] == "editpane" and s["editpane"]["w"] >= OUT["width"] - 2 and s["back"] and not s["closeX"],
                f"unfold, the editor at {label}: over the list, the screen's width, ‹ not ✕ ({s['editpane']}, middle {s['mid']})")
         else:
-            split(s, "669 unfolded")
+            rail(s, "669, the phone opened")
     pg.context.close()
     b.close()
 
@@ -729,8 +798,14 @@ def settle(pg):
     written, taken: duoTry), the list's rows drawn, that painted, and no
     transition still running (a deep link's entry slides in over the list
     for 200 ms, wider than the part shown until it is there). (A fixed
-    800 ms stood for this until BUG-1: a minute of sleeping a walk.)"""
-    pg.wait_for_function("!st.loading && !duoTry && (!st.view.length || !!document.querySelector('#list .item'))")
+    800 ms stood for this until BUG-1: a minute of sleeping a walk.)
+    And the bodies all in (st.bodies 0): st.loading is down once the
+    first page is, and the backfill after it merges each row as the server
+    has it (Object.assign) - under load after a case had set the planner's
+    dates on the rows, which the planner then lost under its open sheet:
+    `--column` alone failed axe on the empty planner where `--gate` passed.
+    """
+    pg.wait_for_function("!st.loading && !st.bodies && !duoTry && (!st.view.length || !!document.querySelector('#list .item'))")
     pg.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     pg.wait_for_function("document.getAnimations().every(a => !(a instanceof CSSTransition) || a.playState !== 'running')")
 
@@ -754,11 +829,19 @@ def home(b, w):
     about:blank, another init script, size or journal) takes win() or
     app(), and closes its context."""
     pg = HOMES.get(w[0])
+    # every fifth load a fresh context: with a route set Playwright turns the
+    # http cache off, so each load sends the page's files through the driver,
+    # whose heap kept them (~13 MB a load, 160 -> 550 MB over the walk)
+    if pg and HOMES.setdefault("n:" + w[0], [0])[0] >= 5:
+        HOMES.pop(w[0]).context.close()
+        HOMES["n:" + w[0]][0] = 0
+        pg = None
     if not pg:
         pg = HOMES[w[0]] = win(b, w, rows)
         # an edited entry left behind asks before it unloads: leave
         pg.on("dialog", lambda d: d.accept())
         return pg
+    HOMES["n:" + w[0]][0] += 1
     pg.goto("about:blank")
     cdp = pg.context.new_cdp_session(pg)
     cdp.send("Storage.clearDataForOrigin", {"origin": perf.BASE, "storageTypes": "all"})
@@ -768,7 +851,7 @@ def home(b, w):
     settle(pg)
     return pg
 
-# the column's Back: its box, the content's edges (every layer's box, less
+# the column's Back: its box (Chat's, drawn in its place: `chat`), the content's edges (every layer's box, less
 # its right border), the rail's, the document's scroll width, and what a
 # finger at its middle (or the column's, with none) lands on; New's box and whether it is drawn, the
 # column's own box and its foot inset (--duofoot as the browser computed it:
@@ -779,7 +862,8 @@ COL = r"""() => {
   const r = shown ? b.getBoundingClientRect() : null;
   const rect = e => { const x = e && e.getClientRects().length ? e.getBoundingClientRect() : null;
     return x && [Math.round(x.left), Math.round(x.top), Math.round(x.width), Math.round(x.height)]; };
-  const k = document.querySelector('#bkcol');
+  const k = document.querySelector('#bkcol'), ch = document.querySelector('#bChatCol');
+  const chat = !!ch && !ch.hidden && getComputedStyle(ch).visibility !== 'hidden' ? rect(ch) : null;
   let right = 0, left = innerWidth;
   for (const q of ['#rail', '#listpane', '#edbody', '#readbody', '#stackpane', '#ov.on #dlg', '#rview']) {
     const e = document.querySelector(q);
@@ -790,13 +874,14 @@ COL = r"""() => {
     left = Math.min(left, x.left);
   }
   const rail = document.querySelector('#rail');
-  const cx = r ? r.left + r.width / 2 : innerWidth - 42, cy = r ? r.top + r.height / 2 : innerHeight * 0.55;
+  const m = r || (chat && ch.getBoundingClientRect());
+  const cx = m ? m.left + m.width / 2 : innerWidth - 42, cy = m ? m.top + m.height / 2 : innerHeight * 0.55;
   const h = document.elementFromPoint(cx, cy);
-  return { shown, box: rect(shown ? b : null), col: rect(k),
+  return { shown, box: rect(shown ? b : null), chat, col: rect(k),
     foot: k ? parseFloat(getComputedStyle(k).paddingBottom) : 0,
     right: Math.round(right), left: Math.round(left), sw: document.documentElement.scrollWidth, rail: rail && rail.getClientRects().length ? Math.round(rail.getBoundingClientRect().right) : 0,
     vw: innerWidth, vh: innerHeight, cx, cy, lcars: !!(history.state && history.state.lcars),
-    at: !h ? null : h.closest('#bBackCol') ? '#bBackCol' : h.id ? '#' + h.id : h.tagName.toLowerCase() };
+    at: !h ? null : h.closest('.colb') ? '#' + h.closest('.colb').id : h.id ? '#' + h.id : h.tagName.toLowerCase() };
 }"""
 # where the console is: the url, the dialog's page, the pane's layout, the
 # entry, the overlay, the planner's block sheet
@@ -806,35 +891,46 @@ VIEW = """() => [location.pathname + location.search, st.route ? [st.route.v, ..
 PRESS = "() => { const b = document.querySelector('#bBackCol'); b.click(); return b.classList.contains('pressing'); }"
 PRESSING = "() => document.querySelector('#bBackCol').classList.contains('pressing')"
 # the five pages with a step below, and Tasks, the list's layout:
-# each reached as a finger reaches it, "tap <sel>" or the function its button calls
+# each reached as a finger reaches it, "tap <sel>" or the function its button
+# calls; "click <sel>" and "wait <sel>" wait for the element first (10s at
+# most, then the step fails): on a loaded box Tasks' rows were not yet drawn
+# 800ms after showAs, and a bare $(sel).click() read a null
 STEPS = (
     ("Tasks, the list's layout", ["showAs('tasks')"]),
     ("an entry from the list", ["tap #list .item"]),
     ("a pinned panel over an entry", ["tap #list .item", "stackOpen([...st.byId.keys()][1], true)"]),
     # the row's own click (a tap on its middle may land on a tag's link)
-    ("an entry from Tasks", ["showAs('tasks')", "$('#tkrows .tkrow').click()"]),
+    ("an entry from Tasks", ["showAs('tasks')", "click #tkrows .tkrow"]),
     ("Help", ["openHelp()"]),
     ("a chat thread", ["chatsList()", "chatsOpen(chatNewThread().id)"]),
-    ("the planner's block sheet", [PLAN_JS, "planOpenSheet(document.querySelector('#plbody .plb').dataset.open)"]),
+    ("the planner's block sheet", [PLAN_JS, "wait #plbody .plb", "planOpenSheet(document.querySelector('#plbody .plb').dataset.open)"]),
 )
 
 def go(pg, steps):
     for s in steps:
         if s.startswith("tap "):
             pg.locator(s[4:]).first.tap()
+        elif s.startswith(("click ", "wait ")):
+            verb, sel = s.split(" ", 1)
+            pg.wait_for_selector(sel, state="attached", timeout=10000)
+            if verb == "wait":
+                continue
+            pg.evaluate("s => document.querySelector(s).click()", sel)
         else:
             pg.evaluate(s)
         pg.wait_for_timeout(800)
 
-def col_box(c, back=True, w=OUTER):
+def col_box(c, back=True, w=OUTER, chat=True):
     """The column (AC-1, AC-4, AC-7): on the strip's side of the window w,
     the layout's width less the part shown; every layer of the console (the
     rail too) inside the part shown, the page no wider than the layout; and
     Back, when there is a step below (back), 64x88 (so 44 each way), whole
     inside the column and as far from either side, not beginning above 0.4
-    of the height, ending at the height less the foot inset. Nothing else
-    stands in the column (New did in 0.441.0, and was taken out)."""
-    if c["shown"] != back or not c["col"]:
+    of the height, ending at the height less the foot inset. With no step
+    below (the list: chat, as it is everywhere a caller passes no back) Chat
+    has that box, by the same measure, and Back is not drawn: never both.
+    Nothing else stands in the column (New did in 0.441.0, and was taken out)."""
+    if c["shown"] != back or not c["col"] or bool(c["chat"]) != (chat and not back):
         return False
     cl, ct, cw, ch = c["col"]
     colw, off = w[1]["width"] - w[2], w[3]
@@ -842,9 +938,9 @@ def col_box(c, back=True, w=OUTER):
         return False
     if c["left"] < off or max(c["right"], c["rail"]) > off + w[2] or c["sw"] > c["vw"]:
         return False
-    if not back:
+    if not back and not chat:
         return True
-    l, t, bw, h = c["box"]
+    l, t, bw, h = c["box"] if back else c["chat"]
     return (bw, h) == (64, 88) and l - cl == cl + cw - (l + bw) and l >= cl and t >= 0.4 * c["vh"] and c["foot"] >= 24 and t + h == c["vh"] - c["foot"]
 
 def col_step(b, name, steps, w=OUTER):
@@ -929,17 +1025,33 @@ def col_none(b):
     c = pg.evaluate(COL)
     ok(not c["lcars"] and not c["shown"], f"column: a cold load: no step below, no Back ({c['box']})")
     none = pg.evaluate("document.querySelectorAll('#bkcol > *').length")
-    ok(col_box(c, back=False) and none == 1, f"column: the outer window, a cold load: the column empty, nothing in it but Back's place ({none}, {c})")
+    shot(pg, "column", "the outer window the list")
+    ok(col_box(c, back=False) and none == 2, f"column: the outer window, a cold load: Chat in Back's place, 64x88, nothing in the column but the two ({none}, {c})")
     new = axe(pg)
     ok(not new, f"column: the outer window, the list: axe finds nothing but AXE_LEFT's (AC-1) ({new[:3]})")
     pg.context.close()
     pg = win(b, w, rows, url=APP + f"entry/{rows[0]['id']}")
     c, sel = pg.evaluate(COL), pg.evaluate("st.sel && st.sel.id")
-    ok(sel == rows[0]["id"] and not c["shown"], f"column: a deep link to an entry: it open, no Back ({sel}, {c['box']})")
+    ok(sel == rows[0]["id"] and col_box(c, back=False, chat=False), f"column: a deep link to an entry: it open, no Back, no Chat over it ({sel}, {c['box']}, {c['chat']})")
+    pg.context.close()
+    pg = win(b, w, rows, url=APP + "chats")
+    c = pg.evaluate(COL)
+    v = pg.evaluate(VIEW)
+    ok(v[4] and not c["chat"], f"column: a deep link to the chats: no Chat over them ({v}, {c['box']}, {c['chat']})")
+    pg.context.close()
+    pg = win(b, w, rows, url=APP + "tasks")
+    c, v = pg.evaluate(COL), pg.evaluate(VIEW)
+    ok(v[2] == "tasks" and not c["chat"], f"column: a deep link to Tasks: no Chat beside another layout ({v}, Back {c['shown']}, a step below {c['lcars']}, {c['chat']})")
     pg.context.close()
     for jname, data in (("full", rows), ("empty", [])):
         gate = {"on": True, "q": []}
         pg, release = win(b, w, data, gate=gate)
+        # the load begun (the boot reaches loadAll after the mirror's look;
+        # under load that came after this read): the gate then holds it
+        try:
+            pg.wait_for_function("st.loading", timeout=15000)
+        except Exception:
+            pass
         scan, c = pg.evaluate("st.loading"), pg.evaluate(COL)
         ok(scan and not c["shown"], f"column: the outer window, {jname} journal: no Back while the list says scanning… (st.loading {scan})")
         pg.evaluate("openHelp()")
@@ -1007,6 +1119,33 @@ def col_filters(b):
         ok(not c["lcars"] and not c["shown"], f"column: Help over the loading list, left by {how}: no step left, no Back ({c['box']})")
         pg.context.close()
 
+def col_chat(b, w):
+    """Chat (the captain's order of 2026-12-12): on the list, no step below,
+    in Back's place; a finger opens the chats, and Back, then under that
+    finger, is not taken by the same tap or by a second one at once; Back
+    after it is the list, and Chat again."""
+    pg = home(b, w)
+    c, was = pg.evaluate(COL), pg.evaluate(VIEW)
+    shot(pg, "column", f"{w[0]} chat")
+    ok(col_box(c, False, w) and c["at"] == "#bChatCol", f"column: {w[0]}, the list: Chat where Back stands, 64x88, a finger at its middle on it ({c['at']}, {c['chat']})")
+    pg.touchscreen.tap(c["cx"], c["cy"])
+    pg.touchscreen.tap(c["cx"], c["cy"])
+    pg.wait_for_timeout(1500)
+    got, c2 = pg.evaluate(VIEW), pg.evaluate(COL)
+    shot(pg, "column", f"{w[0]} chat tapped")
+    ok(got[1] == "chats" and got[4], f"column: {w[0]}: a finger on Chat, twice at once: the chats, still open ({got})")
+    ok(col_box(c2, True, w) and c2["box"] == c["chat"], f"column: {w[0]}, the chats: Back in Chat's box, Chat gone ({c2['box']} / {c['chat']}, {c2['chat']})")
+    pg.touchscreen.tap(c["cx"], c["cy"])
+    pg.wait_for_timeout(1000)
+    got, c2 = pg.evaluate(VIEW), pg.evaluate(COL)
+    ok(got == was and col_box(c2, False, w), f"column: {w[0]}: Back from the chats: the list, Chat again ({got} / {was})")
+    # a click alone (a key, VoiceOver): pressed in its frame, the chats
+    press = pg.evaluate("() => { const b = document.querySelector('#bChatCol'); b.click(); return b.classList.contains('pressing'); }")
+    pg.wait_for_timeout(800)
+    got = pg.evaluate(VIEW)
+    ok(press and got[1] == "chats" and not pg.evaluate("document.querySelector('#bChatCol').classList.contains('pressing')"),
+       f"column: {w[0]}: Chat clicked: pressed in the tap's frame, the chats, released ({press}, {got})")
+
 # an order said, as the recogniser's words reach it (instr_ui.py's SAYS)
 SAYS = "w => { const h = vMatch(vWords(w), 0); return h ? (h.cmd.fn(h.arg), h.cmd.say) : ''; }"
 
@@ -1062,7 +1201,7 @@ def col_split(b, w):
     pg = home(b, w)
     c = pg.evaluate(COL)
     shot(pg, "column", f"{w[0]} the list")
-    ok(col_box(c, False, w), f"column: {w[0]}, a cold load: the column on the strip's side, empty, the console in the part shown (AC-4) ({c})")
+    ok(col_box(c, False, w), f"column: {w[0]}, a cold load: the column on the strip's side, Chat alone in it, the console in the part shown (AC-4) ({c})")
     bad = pg.evaluate(PROBE, SHORT)
     ok(not bad, f"column: {w[0]}, the list: every control 44px with a finger ({bad[:3]})")
     new = axe(pg)
@@ -1130,6 +1269,41 @@ def col_refused(b):
         ok(col_box(c, False, w), f"column: {w[0]}, back from 951x585: the column again on the strip's side (AC-5) ({c})")
         pg.context.close()
 
+# the page hidden or shown, as a switch to another app and back reports it
+HIDE = "h => { Object.defineProperty(document, 'hidden', { get: () => h, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }"
+
+def col_away(b, w):
+    """Another app and back (the captain's Duo, 2026-12-13): hidden, a size
+    that is no window of ours takes nothing away; and a column lost with no
+    resize to follow is drawn again as the page is shown."""
+    tag = "document.querySelector('meta[name=viewport]').content"
+    pg = home(b, w)
+    was = pg.evaluate(tag)
+    pg.evaluate(HIDE, True)
+    pg.set_viewport_size({"width": w[1]["width"], "height": 300})
+    pg.wait_for_timeout(300)
+    got = pg.evaluate(tag)
+    ok(got == was and "width=466" in was, f"column: {w[0]}, hidden, the window 300 tall: the tag as it was, widened ({got})")
+    pg.set_viewport_size(w[1])
+    pg.wait_for_timeout(300)
+    pg.evaluate("own => { document.documentElement.classList.remove('duocol', 'duoleft'); document.querySelector('meta[name=viewport]').setAttribute('content', own); }", OWN)
+    pg.evaluate(HIDE, False)
+    pg.wait_for_timeout(1500)
+    c = pg.evaluate(COL)
+    shot(pg, "column", f"{w[0]} back from another app")
+    ok(col_box(c, False, w) and c["at"] == "#bChatCol", f"column: {w[0]}, shown again with the column lost: drawn again, Chat in it ({c})")
+    # the widened tag no longer honoured (the layout read as the part shown),
+    # shown again with a field focused: the page's own tag, and no column
+    pg.evaluate("Object.defineProperty(document.documentElement, 'clientWidth', { get: () => 382, configurable: true })")
+    pg.evaluate(HIDE, True)
+    pg.evaluate("fieldFocused = () => true")
+    pg.evaluate(HIDE, False)
+    pg.wait_for_timeout(200)
+    got = pg.evaluate("[" + tag + ", document.documentElement.classList.contains('duocol')]")
+    ok(got == [OWN, False], f"column: {w[0]}, shown again with a field focused and the widening lost: the page's own tag, no column ({got})")
+    HOMES.pop(w[0]).context.close()   # its stubs with it
+    HOMES["n:" + w[0]] = [0]
+
 def column_walk(p):
     b = p.chromium.launch()
     for name, steps in STEPS:
@@ -1140,6 +1314,9 @@ def column_walk(p):
     col_none(b)
     col_foot(b)
     col_said(b)
+    for w in WINS:
+        col_chat(b, w)
+        col_away(b, w)
     for w in WINS[1:]:
         col_split(b, w)
     col_refused(b)
@@ -1158,7 +1335,11 @@ if __name__ == "__main__":
             fit_walk(p)
             if "--gate" in args:
                 turn_walk(p)
-                column_walk(p)
+                # run.sh runs the column walk (~3.5 min) as a process of its
+                # own (--column), once keyboard.py's four Chromiums are gone:
+                # alone here it was half the suite's longest stage
+                if "--no-column" not in args:
+                    column_walk(p)
     ok(not errs, f"no page errors: {errs[:3]}")
     if JSON_OUT:
         pathlib.Path(JSON_OUT).write_text(json.dumps(report, indent=1, ensure_ascii=False))

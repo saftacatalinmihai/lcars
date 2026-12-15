@@ -18,7 +18,11 @@ phone's size against a scratch server with Number One's login:
      #id the journal does not hold is drawn gone, says so, and goes nowhere;
   6. Later snoozes one (0.299.0): its choices, the card gone and the Chats
      button's count down at once, kept across a reload in the Later row,
-     opened there to answer, Now bringing it back;
+     opened there to answer, Now bringing it back; any date (oq-snooze-any-
+     date): the field and Snooze 44px to a finger, a past time refused under
+     the field and in the toast with nothing written, a time ahead on the
+     server's row (start_date, end_date, value_int) and back from it after a
+     reload, the Later row saying "next back Thu 17 Dec, 10:30";
   7. the hold (docs/design/questions.md): Send's card counts down with Undo,
      nothing told in the count; at zero POST /engineer/answered once, the
      card "In Number One's inbox" while they are mid-turn and asked again
@@ -175,6 +179,9 @@ def snooze(b, srv, qd, shots):
         check("later, until" in p.inner_text("#toast"), "a toast says until when, with Undo")
         p.evaluate("document.querySelector('#oqrows').scrollTop = 1e6")
         shot("2-snoozed-toast")
+        # the snooze is a write on the row now: its PATCH landed before the reload
+        p.wait_for_function(f"oq.wq.get({qd}) && (window.__oqw = 0, oq.wq.get({qd}).then(() => window.__oqw = 1), true)", timeout=5000)
+        p.wait_for_function("window.__oqw === 1", timeout=5000)
         p.reload()
         p.wait_for_function(f"typeof oqCount === 'function' && st.byId.has({qd})", timeout=20000)
         check(p.evaluate("oqCount()") == n0 - 1, "still snoozed after a reload")
@@ -192,6 +199,68 @@ def snooze(b, srv, qd, shots):
         check(w <= 390, f"no wider than the phone ({w})")
         p.tap(f'#oqrows [data-oqwake="{qd}"]')
         check(p.query_selector(cd) is not None and p.evaluate("oqCount()") == n0, "Now: back in the list, counted")
+        p.wait_for_function(f"!st.byId.get({qd}).start_date", timeout=5000)
+        r = row(srv, qd)
+        check(not r.get("start_date") and not r.get("value_int"), f"AC-4: Now clears the server's row ({r.get('start_date')!r}, {r.get('value_int')})")
+
+        # any date: the field and Snooze beside the three
+        p.tap(cd + " [data-oqlater]")
+        fld, go = f'[data-oqdt="{qd}"]', f'[data-oqsnzat="{qd}"]'
+        p.wait_for_selector(fld, timeout=3000)
+        # 44px to a finger (ui-rules.md, "Targets"): the control, or its ::before hit
+        # area, under a point 21px above and below its middle
+        reach = lambda sel: p.evaluate(f"""(el => {{ const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+          const at = d => {{ const h = document.elementFromPoint(x, y + d); return !!h && (h === el || el.contains(h)); }};
+          return [Math.round(r.height), at(-21) && at(21)]; }})(document.querySelector('{sel}'))""")
+        p.evaluate(f"document.querySelector('{cd} .oqpickl').scrollIntoView({{block: 'center'}})")
+        fr, gr = reach(fld), reach(go)
+        check(p.get_attribute(fld, "type") == "datetime-local" and fr[1] and gr[1],
+              f"AC-1: a date and time field and Snooze under the card, each 44px to a finger (height, reached: {fr}, {gr})")
+        fs = p.evaluate(f"parseFloat(getComputedStyle(document.querySelector('{fld}')).fontSize)")
+        check(fs >= 16, f"the field is 16px or more ({fs})")
+        p.evaluate(f"document.querySelector('{cd} .oqpickl').scrollIntoView({{block: 'end'}})")
+        shot("4-later-date-field")
+        # a past time: nothing written, said under the field and in the toast
+        p.fill(fld, "2001-01-01T09:00")
+        p.tap(go)
+        p.wait_for_selector(cd + " .oqerr", timeout=3000)
+        check("has passed" in p.inner_text(cd + " .oqerr") and "has passed" in p.inner_text("#toast"),
+              "AC-3: a past time is refused, said under the field and in the toast")
+        check(p.query_selector(cd) is not None and p.evaluate("oqCount()") == n0, "AC-3: the question stays in the list")
+        p.wait_for_timeout(300)
+        check(not row(srv, qd).get("start_date"), "AC-3: nothing written")
+        check(p.input_value(fld) == "2001-01-01T09:00",
+              f"BUG-1: the field keeps what was typed after the refusal ({p.input_value(fld)!r})")
+        p.evaluate(f"document.querySelector('{cd} .oqerr').scrollIntoView({{block: 'center'}})")
+        shot("5-later-past-refused")
+        # a time ahead: the card gone at once, the row written
+        want = p.evaluate("oqLocal(Date.now() + 9 * 864e5).slice(0, 10) + 'T10:30'")
+        p.fill(fld, want)
+        p.tap(go)
+        check(p.query_selector(cd) is None and p.evaluate("oqCount()") == n0 - 1, "AC-1: a time ahead: the card leaves at once, counted out")
+        check("later, until" in p.inner_text("#toast"), "AC-1: the toast says until when")
+        # the guarded PATCH and its read-back landed: the queue of the row's writes settled
+        p.wait_for_function(f"oq.wq.get({qd}) && (window.__oqw = 0, oq.wq.get({qd}).then(() => window.__oqw = 1), true)", timeout=5000)
+        p.wait_for_function("window.__oqw === 1", timeout=5000)
+        r = row(srv, qd)
+        sd = r.get("start_date") or ""
+        at = p.evaluate(f"[utcMs({json.dumps(sd)}), oqFieldAt({json.dumps(want)})]")
+        check(sd != "" and sd == r.get("end_date") and at[0] == at[1],
+              f"AC-4: start_date and end_date the time it is back ({sd!r})")
+        check(r.get("value_int") == r.get("content_length", -2) + 1, f"AC-4: value_int its length plus one ({r.get('value_int')}, {r.get('content_length')})")
+        p.reload()
+        p.wait_for_function(f"typeof oqCount === 'function' && st.byId.has({qd})", timeout=20000)
+        check(p.evaluate("oqCount()") == n0 - 1, "AC-4: still snoozed after a reload, from the row")
+        p.evaluate("openQuestions()")
+        p.wait_for_selector("#oqrows .oqlrow", timeout=5000)
+        lu = p.inner_text("#oqrows .oqlrow .oqlu")
+        check(re.fullmatch(r"next back [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, 10:30", lu) is not None, f"AC-7: the Later row says when ({lu!r})")
+        p.evaluate("document.querySelector('#oqrows .oqlrow').scrollIntoView({block: 'end'})")
+        p.wait_for_timeout(400)   # the scroll and the toast settled before the picture
+        shot("6-later-date-row")
+        p.tap("#oqrows [data-oqlrow]")
+        p.tap(f'#oqrows [data-oqwake="{qd}"]')
+        p.wait_for_function(f"!st.byId.get({qd}).start_date", timeout=5000)
         check(errs == [], f"no page errors ({errs[:2]})")
     finally:
         ctx.close()

@@ -946,7 +946,10 @@ fix. It finds and acts on:
 - the seat free with its line waiting five minutes: moved;
 - the one seated silent (`stuck`) or at a question for the 30-minute
   slice plus ten minutes with someone waiting: the rule did not fire;
-  moved again, and said.
+  moved again, and said;
+- the one seated in a turn past an hour (`WATCH_TURN`, by the turn's
+  clock, `turn_at`): said once a turn, and nothing done - ceilings warn,
+  never stop (hermes-reuse.md, the captain's tick on question 4).
 
 Every finding goes to Number One once (keyed in `STATE/watchdog.json`, two
 days), one `[watchdog]` note per run with a line each - who, what hung,
@@ -954,7 +957,8 @@ since when (UTC), what the watchdog did - into the main room, as a crew
 message from the ship. `LCARS_WATCH_IDLE_MIN` (5) sets the waits. Tests:
 `test_jobs.py`'s `Watchdog` (a dead job, one past its limit and one within
 it, an untold result and one seen in a later turn, a stuck order and a
-fresh one, the seat free, a silent holder, a dry run) and `Runner`'s
+fresh one, the seat free, a silent holder, a turn past the hour and one
+within it, a dry run) and `Runner`'s
 inline cases (a waiter that dies, a waiter left to report).
 
 
@@ -1003,9 +1007,11 @@ minutes from reap, and from housekeeping's sweep):
   its open files.
 - short of room, the wait is short for less: housekeeping's run, with
   swap over `SWAP_HIGH_PCT` or /tmp over `TMP_USED_HIGH_MB`, asks again
-  at `SCRATCH_PRESSED_MB` (100) before it measures (`relieve`), and
-  alarms only on what is still over. The entry and the log say what it
-  took; a notice still due says so too.
+  at `SCRATCH_PRESSED_MB` (100) before it measures (`relieve`). The
+  entry and the log say what it took, or that nothing was big and idle;
+  Number One's notice is the alarms alone. Swap used alarms only under
+  pressure (since 2026-12-12: PSI, swap traffic since the last run, or
+  memory short with swap high; housekeeping.py's constants say why).
 - Number One's sessions, current and past, are never taken (it is
   always on); nor a project a claude with no session record runs in, nor
   anything when the state or the seat cannot be read.

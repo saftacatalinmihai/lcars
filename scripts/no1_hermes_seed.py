@@ -26,8 +26,17 @@ Builds, in the profile's home (~/.hermes/profiles/<profile>):
   hooks) and its toolsets.
 
 Re-runnable: what it wrote last time (memories/.seed.json) is replaced,
-and a memory entry Number One added itself is kept, after the seed's own,
-as long as it fits. A skill's SKILL.md Number One edited in place is
+and so is any entry of the seed's own families whatever its old text
+(seeds_own); one claimed only by its family or opening, not by the
+seed's record or its text now, is named in the output ("replaced as an
+older seed entry", the dry run too), its text in the backup. A memory
+entry Number One added itself is never dropped:
+the projects give way to it, and when the seed's required entries and
+Number One's own still do not fit, that file is not written, the seed
+says by how much and which entries are Number One's, and exits 1 (the
+dry run too). Each file is copied to memories/.seed-backups/ before it is
+rewritten, the last 5 kept. The captain's standing orders
+(STANDING_ORDERS) open USER.md, always. A skill's SKILL.md Number One edited in place is
 kept, the seed's beside it as SKILL.md.seed-new (write_own). --live drops the shadow rule (no1.py's reads only),
 for the switch; until then the profile runs beside the live Number One.
 
@@ -41,6 +50,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -64,12 +74,29 @@ FILL = 0.92
 DELIM = "\n§\n"  # Hermes's memory entry delimiter (tools/memory_tool_store.py)
 PROVIDER = "claude-subscription-directsdk-experimental"
 LIVE_PLUGIN = "lcars-live"
+# The one hard stop (hermes-reuse.md, slice 2; the captain's tick on question
+# 4: ceilings warn, never stop, but for this). The no1 profile's history,
+# 2026-11-12 to 12-08, 804 turns: the longest 30 model calls (p99 24), so
+# three times that is a loop, never work; past it Hermes asks the model for a
+# wrap-up with no more tools, and on_session_end (the seat's turn-ended
+# hook) still fires (proved on a scratch home with a stand-in model).
+MAX_TURNS = 90
+# Wall clock per turn, a warning only: at 80% Hermes appends a wrap-up notice
+# to the newest tool result, and past it a hung stream's implicit stale
+# timeout shrinks to 60 s; nothing is killed. The longest turn on record took
+# 58 minutes (an approval waited on), so two hours.
+RUN_BUDGET_S = 7200
 # the Claude Code Number One's memory: its project folder is named after
 # the live checkout, the directory it runs in, with / as -
 CLAUDE_MEMORY = os.path.join(HOME, ".claude", "projects", E.LIVE.replace("/", "-"), "memory")
 # the toolsets that would run code past the terminal's guard
 OFF_TOOLSETS = ("code_execution", "computer_use")
-PLATFORMS = ("cli", "telegram")
+PLATFORMS = ("cli", "telegram", "api_server")
+# the API server's toolset is the core less clarify (no1-hermes-api, design.md):
+# Number One's questions reach the console by it
+API_TOOLSETS = ["hermes-api-server", "clarify"]
+# the API server's lines in the profile's .env, on loopback; its key is the seed's
+API_ENV = {"API_SERVER_ENABLED": "true", "API_SERVER_HOST": "127.0.0.1", "API_SERVER_PORT": H.API_PORT}
 # while shadowing: what of no1.py (and engineer.py) may run
 SHADOW = {
     "no1.py": ["crew list", "crew poll", "crew diff", "crew deploy-status", "crew etas", "logs", "asks",
@@ -200,16 +227,22 @@ def projects(master):
 
 
 # The captain, as the Claude Code Number One's memory and brief know them.
+# The captain's standing orders to Number One (2026-12-08): USER.md's
+# first entries, seeded every time, so never one of Number One's own (an
+# own entry is kept but can be dropped by Number One; these cannot).
+STANDING_ORDERS = [
+    "Standing order: a first officer, never a yes-man. A critical eye on everything, the captain's own orders "
+    "included; push back. Before cutting a step, ask what it protects (fresh eyes) before what it costs.",
+]
 # No pronoun for the owner here (the export's audit holds this file to it):
 # "the captain" throughout.
 USER_ENTRIES = [
     "{owner} is the captain: the owner and only user of LCARS, a Star Trek-style personal journal (a C server, the "
-    "web console, the 3D deck, lcars-cli), and of the box it runs on. The captain's zone is {tz} (LCARS_TZ; the "
-    "box runs {box_tz}): the captain's day, evening and 'today' are that zone's; give times in it, UTC beside "
-    "when it matters.",
+    "web console, the 3D deck, lcars-cli), and of the box it runs on. The captain's zone is {tz} (the box "
+    "runs {box_tz}): days, evenings and 'today' are that zone's; give times in it.",
     "The captain gives orders in a line or two, mostly from a phone: the deck's or console's chat, the Claude app, "
-    "spoken ([spoken]: answer aloud-first, short), notes in the journal (an @no1 line), and by ticking off your "
-    "questions with notes ('[captain] ticked off ...'). Replies are read on a phone: short, plain, no tables of "
+    "spoken ([spoken]: answer aloud-first, short), notes in the journal (an @no1 line), and ticks on your "
+    "questions. Replies are read on a phone: short, plain, no tables of "
     "options. Star Trek in character, lightly.",
     "Wants things done, not handed back: never tell the captain to do a chore by hand (an entry, a file, an API "
     "call); get it done through your powers or an engineer (2026-10-30). Decide what you can; bring the captain "
@@ -222,15 +255,14 @@ USER_ENTRIES = [
     "recommendation, so a tick answers it; the captain answers in their own time. The captain's word stands over "
     "yours and any engineer's; what the captain says to an engineer directly wins.",
     "The captain judges by what a phone shows: every tap gives feedback at once, every console feature has a voice "
-    "order, features keep their data in journal entries, not files. Public texts lead with the crew living inside "
-    "the app as a starship's crew, never 'AI wrote the code'.",
-    "The captain's box: one VPS (4 cores, 8 GB; one heavy run at a time, it crashed under four on 2026-10-30 and "
-    "stayed down until the captain restarted it), reached over the tailnet only; the media and reports on a NAS "
-    "mount. The deployment's own facts (hosts, paths, danger zones) are CLAUDE.local.md, in the skill "
+    "order, features keep their data in journal entries, not files. Public texts lead with the crew living in "
+    "the app, never 'AI wrote the code'.",
+    "The captain's box: one VPS (4 cores, 8 GB; one heavy run at a time: four at once crashed it on 2026-10-30), "
+    "on the tailnet only; media and reports on a NAS mount. Hosts, paths and danger zones: CLAUDE.local.md, in "
     "number-one-ops's references.",
     "The captain built LCARS to be run by its crew: you and the engineers inside the app, with ranks, names, rooms "
-    "and open questions. The captain reads the master page, the rooms and the reports, and wants one link that "
-    "stays current rather than a new report each time.",
+    "and open questions. The captain reads the master page, the rooms and the reports, and wants one link kept "
+    "current, not a new report each time.",
 ]
 
 
@@ -301,36 +333,83 @@ SKIP_MEMORY = {"engineer-no-scheduled-deploys.md", "vps-make-overwrites-live-bin
                "no1-master-page.md", "clear-engineer-before-new-task.md"}
 
 
-def fit(entries, limit, tail=()):
-    """The entries in order while they fit in limit*FILL; then tail's (the
-    projects) as long as each fits. Returns (kept, dropped)."""
-    cap = int(limit * FILL)
-    kept, dropped = [], []
-    for x in [*entries, *tail]:
-        if len(DELIM.join(kept + [x])) <= cap:
-            kept.append(x)
-        else:
-            dropped.append(x)
-    return kept, dropped
+# the families of entries only the seed writes, whatever their text was when
+# it wrote them (a version, a project's line): an old one is replaced, never
+# kept as Number One's (an earlier seed's "Live version: 0.434.2" was)
+SEED_FAMILIES = ("Rule (", "Live version: ", "Project (", "Project: ", "Live or dropped (")
+# an entry opening as one of the seed's own does is that entry's older text
+SEED_PREFIX = 40
+BACKUPS = 5
 
 
-def merge_own(path, seeded_before, seeded_now, limit):
-    """Number One's own entries in an existing memory file (those the last
-    seed did not write) kept after the seed's, while they fit the limit."""
+def seeds_own(x, before, now):
+    """Is x an entry the seed wrote, now or in an earlier version?"""
+    return (x in before or x in now or x.startswith(SEED_FAMILIES)
+            or any(x[:SEED_PREFIX] == n[:SEED_PREFIX] for n in now))
+
+
+def read_entries(path):
     try:
         with open(path, encoding="utf-8") as f:
-            old = [x.strip() for x in f.read().split(DELIM) if x.strip()]
+            return [x.strip() for x in f.read().split(DELIM) if x.strip()]
     except OSError:
-        old = []
-    before = set(seeded_before)
-    own = [x for x in old if x not in before and x not in seeded_now]
-    out, lost = list(seeded_now), []
-    for x in own:
-        if len(DELIM.join(out + [x])) <= limit:
-            out.append(x)
-        else:
-            lost.append(x)
-    return out, own, lost
+        return []
+
+
+def merge(path, before, required, limit, optional=(), done=()):
+    """The file's entries: the seed's required ones, as many optional ones
+    (the projects, then the live-or-dropped line) as fit in limit*FILL
+    beside Number One's own, then the own ones, every one of them.
+    Returns (entries or None when required + own exceed the limit, own,
+    the optional entries left out, the entries claimed only by family or
+    prefix: said, as they may be Number One's own in the seed's words)."""
+    now = [*required, *optional]
+    old = read_entries(path)
+    own = [x for x in old if not seeds_own(x, set(before), now)]
+    guessed = [x for x in old if x not in own and x not in before and x not in now]
+    if len(DELIM.join([*required, *own])) > limit:
+        return None, own, list(optional), guessed
+    cap = max(int(limit * FILL), len(DELIM.join([*required, *own])))
+    size = lambda xs: len(DELIM.join([*xs, *own]))  # noqa: E731
+    out, left = list(required), []
+    for x in optional:
+        (out.append(x) if size(out + [x]) <= cap else left.append(x))
+    if done and (tail := live_entry(done, cap - size(out) - len(DELIM))):
+        out.append(tail)
+    return out + own, own, left, guessed
+
+
+def over_message(fname, path, required, own, limit):
+    """Why a memory file was not written: the chars over, Number One's own entries."""
+    n = len(DELIM.join([*required, *own]))
+    lines = [f"{fname}: NOT WRITTEN - {n - limit} chars over its {limit}-char limit: the seed's "
+             f"{len(DELIM.join(required))} chars plus {len(own)} of Number One's own entries "
+             f"({len(DELIM.join(own))} chars). No own entry is ever dropped by the seed; shorten or remove "
+             f"some in {path} (Hermes's memory tool), or shorten the seed's, then seed again. Number One's own:"]
+    lines += [f"  {i}. ({len(x)} chars) {x[:90]}" + ("..." if len(x) > 90 else "") for i, x in enumerate(own, 1)]
+    return "\n".join(lines)
+
+
+def backup(path, dry, log):
+    """A timestamped copy of a memory file in memories/.seed-backups/ before
+    it is rewritten; the last BACKUPS of each name kept."""
+    if not os.path.isfile(path):
+        return
+    d = os.path.join(os.path.dirname(path), ".seed-backups")
+    name = os.path.basename(path)
+    dst = os.path.join(d, f"{name}.{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
+    log.append(f"backup {path} -> {dst}")
+    if dry:
+        return
+    os.makedirs(d, exist_ok=True)
+    i = 1
+    while os.path.exists(dst):  # two seeds in one second
+        dst, i = f"{dst.rsplit('~', 1)[0]}~{i}", i + 1
+    shutil.copyfile(path, dst)
+    # by name: the stamp sorts in time, and a same-second ~n after it
+    olds = sorted(f for f in os.listdir(d) if f.startswith(name + "."))
+    for f in olds[:-BACKUPS]:
+        os.unlink(os.path.join(d, f))
 
 
 # --- the skills --------------------------------------------------------------
@@ -465,7 +544,7 @@ messages), context-refresh.md (refresh and handovers), crew-harnesses.md (agy).
 """
 
 
-def write(path, text, dry, log):
+def write(path, text, dry, log, mode=None):
     old = None
     try:
         with open(path, encoding="utf-8") as f:
@@ -473,6 +552,9 @@ def write(path, text, dry, log):
     except OSError:
         pass
     if old == text:
+        # the same lines in a file another made (a .env at 0644): its mode still ours
+        if mode and not dry:
+            os.chmod(path, mode)
         return
     log.append(("write" if old is None else "update") + f" {path} ({len(text)} chars)")
     if dry:
@@ -480,6 +562,8 @@ def write(path, text, dry, log):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".seed-tmp"
     with open(tmp, "w", encoding="utf-8") as f:
+        if mode:
+            os.fchmod(f.fileno(), mode)  # before a byte is written: a key is never readable by others
         f.write(text)
     os.replace(tmp, path)
 
@@ -507,6 +591,25 @@ def write_own(path, text, marks, dry, log):
     files[path] = sha(text)
     if not dry and os.path.exists(path + ".seed-new"):
         os.unlink(path + ".seed-new")
+
+
+def write_env(home, dry, log):
+    """The API server's lines in the profile's .env (no1-hermes-api, "The
+    key"), 0600: every other line kept, ours put last, an API_SERVER_KEY
+    already there kept (the gateway and the client hold it), else a new one
+    from secrets. Read and written in this process; the log says "kept" or
+    "new", never the value."""
+    path = os.path.join(home, ".env")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    key = H.env_file_value("API_SERVER_KEY", path)
+    want = dict(API_ENV, API_SERVER_KEY=key or secrets.token_hex(24))
+    lines = [ln for ln in lines if ln.strip().removeprefix("export ").partition("=")[0].strip() not in want]
+    write(path, "\n".join(lines + [f"{k}={v}" for k, v in want.items()]) + "\n", dry, log, mode=0o600)
+    log.append("API key: " + ("kept" if key else "new"))
 
 
 def copytree(src, dst, dry, log):
@@ -546,6 +649,7 @@ def config_sets(profile, home):
         ("memory.memory_char_limit", str(MEMORY_LIMIT)),
         ("memory.user_char_limit", str(USER_LIMIT)),
         ("mcp_servers.fff", json.dumps(fff_server())),
+        ("platform_toolsets.api_server", json.dumps(API_TOOLSETS)),
         # the guard on every tool that runs a command or touches a file;
         # fail_closed: a guard that cannot run blocks, never waves through
         ("hooks.pre_tool_call", json.dumps([{
@@ -557,6 +661,18 @@ def config_sets(profile, home):
         # an approval of mine refused after 5 min lost two stops on 11-28 while the
         # captain's phone was locked; 30 min since the console tells the captain within 20 s (0.427.3)
         ("approvals.timeout", "1800"),
+        ("agent.max_turns", str(MAX_TURNS)),
+        ("agent.run_budget_seconds", str(RUN_BUDGET_S)),
+        # self-improvement after turns off (the captain's tick on question 2:
+        # off if over a tenth of the main calls): it made 1,053 model calls
+        # to the main turns' 3,596 (29%; 40% in the last week), on the same
+        # quota, writing skills nobody reviewed. /refine still runs one by hand.
+        ("auxiliary.background_review.enabled", "false"),
+        # Hermes pinned (hermes-reuse.md, slice 3; the captain's tick on
+        # question 5): no passive update check or banner (source_check.py
+        # reads it); an upgrade is the captain's own `hermes update`, after
+        # the drill (hermes-harness.md) and test_hermes_contract.py
+        ("updates.check", "false"),
         # the provider, and lcars-live: Number One's reply as it streams, for
         # the console's voice (voice-live-narration.md, section 11)
         ("plugins.enabled", json.dumps([PROVIDER, LIVE_PLUGIN])),
@@ -636,19 +752,25 @@ def seed(a):
     tz = E.setting("LCARS_TZ") or "the box's own zone"
     box_tz = (run(["timedatectl", "show", "-p", "Timezone", "--value"]).stdout.strip()
               if shutil.which("timedatectl") else "") or time.strftime("%Z")
-    user_seed, user_drop = fit([x.format(owner=owner, tz=tz, box_tz=box_tz) for x in USER_ENTRIES], USER_LIMIT)
+    user_seed = STANDING_ORDERS + [x.format(owner=owner, tz=tz, box_tz=box_tz) for x in USER_ENTRIES]
     vital, projs, done = memory_entries(mem, master, handover_id)
-    mem_seed, mem_drop = fit(vital, MEMORY_LIMIT, projs)
-    if (tail := live_entry(done, int(MEMORY_LIMIT * FILL) - len(DELIM.join(mem_seed)) - len(DELIM))):
-        mem_seed.append(tail)
-    report = {}
-    for fname, seeded, limit, dropped in (("USER.md", user_seed, USER_LIMIT, user_drop),
-                                          ("MEMORY.md", mem_seed, MEMORY_LIMIT, mem_drop)):
+    report, over = {}, []
+    for fname, required, optional, limit, dn in (("USER.md", user_seed, (), USER_LIMIT, ()),
+                                                 ("MEMORY.md", vital, projs, MEMORY_LIMIT, done)):
         path = os.path.join(home, "memories", fname)
-        entries, own, lost = merge_own(path, marks.get(fname, []), seeded, limit)
+        entries, own, left, guessed = merge(path, marks.get(fname, []), required, limit, optional, dn)
+        # never silent: an entry of Number One's that only looks like the
+        # seed's (a "Rule (" of its own) is named, its text in the backup
+        log += [f"{fname}: replaced as an older seed entry: {x[:90]}" + ("..." if len(x) > 90 else "")
+                for x in guessed]
+        if entries is None:
+            over.append(over_message(fname, path, required, own, limit))
+            continue
+        if DELIM.join(entries) != DELIM.join(read_entries(path)):
+            backup(path, a.dry_run, log)
         write(path, DELIM.join(entries), a.dry_run, log)
-        report[fname] = (len(DELIM.join(entries)), limit, len(seeded), len(own) - len(lost), dropped, lost)
-        marks[fname] = seeded
+        report[fname] = (len(DELIM.join(entries)), limit, len(entries) - len(own), len(own), left)
+        marks[fname] = entries[:len(entries) - len(own)]
 
     # skills
     sk = os.path.join(home, "skills", "number-one")
@@ -699,18 +821,20 @@ def seed(a):
         with open(os.path.join(HERE, "no1_hermes_live", n), encoding="utf-8") as f:
             write(os.path.join(home, "plugins", LIVE_PLUGIN, n), f.read(), a.dry_run, log)
 
+    write_env(home, a.dry_run, log)
     failed = [] if a.no_config else configure(a.profile, home, a.dry_run, log)
 
     for ln in log:
         print(ln)
-    for fname, (n, limit, seeded, own, dropped, lost) in report.items():
+    for fname, (n, limit, seeded, own, left) in report.items():
         print(f"{fname}: {n}/{limit} chars, {seeded} seeded entries, {own} of Number One's own kept"
-              + (f", {len(dropped)} seed entries over the brim" if dropped else "")
-              + (f", {len(lost)} own entries no longer fit (not written)" if lost else ""))
+              + (f", {len(left)} project lines left out for room" if left else ""))
     print("shadow: no1.py reads only" if shadow else "live: no shadow rule")
+    for x in over:
+        print(x, file=sys.stderr)
     for x in failed:
         print("FAILED " + x, file=sys.stderr)
-    return 1 if failed else 0
+    return 1 if failed or over else 0
 
 
 # Hermes's own secrets and the journal's files by name: beyond what Claude
@@ -724,6 +848,12 @@ HERMES_DENIES = [
     f"Read(/{HOME}/.hermes/.env)", f"Read(/{HOME}/.hermes/auth.json)", f"Read(/{HOME}/.hermes/profiles/*/.env)",
     f"Read(/{HOME}/.hermes/profiles/*/auth.json)", "Read(//**/lcars.db)", "Read(//**/lcars.db-*)",
     "Read(//**/lcars_bkp.db)", f"Read(/{HOME}/lcars-personal.db)",
+    # the API server's key (no1-hermes-api, "The key"): the control is its
+    # absence from the terminal's environment; these are a speed bump. The
+    # port as a URL writes it (a bare 8642 is also an entry's id), the runs'
+    # routes, a process's environment (not *environ*: a grep of the code)
+    f"Bash(*:{H.API_PORT}*)", "Bash(*/v1/runs*)", "Bash(*/proc/*environ*)", "Bash(*profiles/*/.env*)",
+    "Read(//proc/**)",
 ]
 
 

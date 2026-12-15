@@ -134,13 +134,15 @@ try {
   if (!problems.length) nightWatching();
   if (!problems.length) aftCulling();
   if (!problems.length) roomCulling();
+  if (!problems.length) bridgePage();
+  if (!problems.length) wingJoin();
   if (!problems.length) announcing();
   if (!problems.length) await chartStore();
   if (problems.length) {
     for (const p of problems) console.log("   FAIL " + p);
     process.exit(1);
   }
-  console.log("   ok (top level, demo boot, " + loops.length * 3 + " frames, " + reading + "; " + baked + "; " + walked + "; " + peopled + "; " + spoken + "; " + faced + "; " + culled + "; " + patched + "; " + socialed + "; " + crouchd + "; " + nightd + "; " + aftd + "; " + roomd + "; " + announced + "; " + charted + ")");
+  console.log("   ok (top level, demo boot, " + loops.length * 3 + " frames, " + reading + "; " + baked + "; " + walked + "; " + peopled + "; " + spoken + "; " + faced + "; " + culled + "; " + patched + "; " + socialed + "; " + crouchd + "; " + nightd + "; " + aftd + "; " + roomd + "; " + bridged + "; " + wingd + "; " + announced + "; " + charted + ")");
 })();
 
 // The crouch (Z, the Crouch pill, "crouch"): the eye eases down to
@@ -283,6 +285,107 @@ function roomCulling() {
     roomd = "rooms behind doors: " + rooms.length + " (" + names.join(", ") + "), hidden from the corridor, drawn when a door parts, inside, on a shadow frame";
   } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 3).join("\n      ")); }
   finally { D.doors.forEach((d, i) => { d.open = opens[i]; }); [P.x, P.z] = was; D.renderer.xr.isPresenting = xr; D.renderer.shadowMap.needsUpdate = sh; }
+}
+
+// The bridge's consoles' page (slice 21), on a merge and a texture of the
+// test's own (packScreens needs canvases the stand-in has not): its merge
+// hidden from the corridor and the concourse with the drum's doors shut,
+// drawn when one parts, on the bridge and in its doorway, hidden on a shadow
+// frame too (it casts none);
+// roomShow gives it back; the page sent within BRIDGE_WARM of the door,
+// never from the concourse; let go when the deck is left, not on deck 8.
+let bridged = "";
+function bridgePage() {
+  const D = ctx.window.__deck, R = D.renderer, fail = m => problems.push("the bridge's page: " + m);
+  const xr = R.xr.isPresenting, sh = R.shadowMap.needsUpdate, P = D.player.position, was = [P.x, P.z];
+  const props = R.properties, init = R.initTexture;   // (the stand-in keeps what is set: no descriptors)
+  const opens = D.doors.map(d => d.open), m = { visible: true };
+  let sent = 0, gone = 0;
+  const t = { dispose() { gone++; } };
+  try {
+    if (D.deck() !== 8) D.switchDeck(8);
+    R.xr.isPresenting = false; R.shadowMap.needsUpdate = false;
+    R.properties = { has: () => false, get: () => ({}) };
+    R.initTexture = () => { sent++; };
+    D.bridgeMerges.push(m); D.bridgePages.push(t);
+    const drum = D.doors.filter(d => Math.hypot(d.x, d.z + 38) < 10.6);
+    for (const d of D.doors) d.open = 0;
+    const hid = () => { D.roomHide(); const h = !m.visible; D.roomShow(); if (!m.visible) throw new Error("roomShow left it hidden"); return h; };
+    for (const [x, z, what] of [[0, -20, "the corridor"], [0, 10, "the concourse"]]) {
+      P.x = x; P.z = z;
+      if (!hid()) return fail("from " + what + " (" + x + ", " + z + "), the drum shut, it is drawn");
+    }
+    if (sent) return fail("sent from the corridor 8 m off and the concourse");
+    for (const d of drum) {
+      d.open = 0.1;
+      if (hid()) return fail("the door at (" + d.x.toFixed(1) + ", " + d.z.toFixed(1) + ") parting, it is still hidden");
+      d.open = 0;
+    }
+    P.x = 0; P.z = -24;
+    hid();
+    if (!sent) return fail("not sent at (0, -24), 4 m from the bridge's door");
+    for (const [x, z, what] of [[0, -38, "on the bridge"], [0, -28.4, "in the doorway, forward of the door"]]) {
+      P.x = x; P.z = z;
+      if (hid()) return fail(what + " (" + x + ", " + z + ") it is hidden");
+    }
+    // it casts no shadow: hidden on a frame that redraws them too (the boot's first)
+    P.x = 0; P.z = -20; R.shadowMap.needsUpdate = true;
+    if (!hid()) return fail("drawn from the corridor on a frame that redraws the shadow maps");
+    R.shadowMap.needsUpdate = false;
+    D.switchDeck(8);
+    if (gone) return fail("let go on a switch to deck 8 itself");
+    D.switchDeck(12);
+    if (gone !== 1) return fail("not let go when the deck is left (" + gone + ")");
+    D.switchDeck(8);
+    bridged = "the bridge's page: hidden from the corridor and the concourse behind the drum's " + drum.length + " shut doors, drawn when one parts, on the bridge, in the doorway; hidden on a shadow frame too; sent near the door; let go with the deck";
+  } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 3).join("\n      ")); }
+  finally {
+    D.bridgeMerges.splice(D.bridgeMerges.indexOf(m), 1); D.bridgePages.splice(D.bridgePages.indexOf(t), 1);
+    R.properties = props; R.initTexture = init;
+    D.doors.forEach((d, i) => { d.open = opens[i]; }); [P.x, P.z] = was; R.xr.isPresenting = xr; R.shadowMap.needsUpdate = sh;
+    if (D.deck() !== 8) D.switchDeck(8);
+  }
+}
+
+// Deck 8's merges as instances of the wings' batches (deck-remodel.md
+// slice 20), on a batch of the test's own (three is a stand-in): a part's
+// visibility is its own and, a wing's, the wings' too (wingShow); a deck
+// 8 part aft of the bridge is aftObjects' to take, a wing's never; its
+// dressing range is the batch's record; hideStandin hides it alone once
+// every vertex of it is collapsed, not before.
+let wingd = "";
+function wingJoin() {
+  const D = ctx.window.__deck, fail = m => problems.push("the wings' batches: " + m);
+  const was = D.wingOn, n0 = D.wingParts.length;
+  try {
+    const vis = [true, true], info = [{ vertexStart: 100, vertexCount: 30, start: 100, count: 30 }, { vertexStart: 130, vertexCount: 30, start: 130, count: 30 }];
+    const pos = { array: new Float32Array(600).fill(1), count: 200, needsUpdate: false, addUpdateRange() {} };
+    const bm = { geometry: { attributes: { position: pos } }, material: {}, _geometryInfo: info, _visibilityChanged: false, getVisibleAt: i => vis[i], setVisibleAt(i, v) { vis[i] = v; } };
+    const box = z => ({ isEmpty: () => false, min: { x: -1, y: 0, z }, max: { x: 1, y: 1, z: z + 2 } });
+    const merge = z => ({ geometry: { attributes: { position: { count: 30 } }, boundingBox: box(z) }, castShadow: true, userData: {} });
+    const d8 = new D.WingPart(bm, 0, 0, merge(0), false), w = new D.WingPart(bm, 1, 1, merge(0), true);
+    D.wingParts.push(d8, w);
+    if (!d8.aft || w.aft) return fail("deck 8's part at z 0-2 aft " + d8.aft + ", the wing's " + w.aft + " (the deck's taken, the wing's never)");
+    D.wingShow(!was); D.wingShow(true); D.wingShow(false);   // (it acts on a change)
+    if (vis[1] || !vis[0]) return fail("the wings hidden: the wing's instance " + vis[1] + ", deck 8's " + vis[0]);
+    D.wingShow(true);
+    if (!vis[1]) return fail("the wings shown, the wing's instance still hidden");
+    d8.visible = false;
+    if (vis[0] || d8.visible) return fail("deck 8's part hidden (aftHide), its instance drawn");
+    d8.visible = true;
+    w.visible = false; D.wingShow(false); D.wingShow(true);
+    if (vis[1]) return fail("a wing's part hidden on its own came back with the wings");
+    w.visible = true;
+    d8.range(6, 20);
+    if (info[0].start !== 106 || info[0].count !== 20 || !bm._visibilityChanged) return fail("a dressing range of 6, 20 left the record at " + info[0].start + ", " + info[0].count);
+    D.hideStandin({ userData: { standin: [[d8, 100, 10]] } });
+    if (!vis[0] || pos.array[300] !== 0 || pos.array[329] !== 0 || pos.array[330] !== 1) return fail("a third of a part collapsed: drawn " + vis[0] + ", its vertices " + [pos.array[300], pos.array[329], pos.array[330]]);
+    D.hideStandin({ userData: { standin: [[d8, 110, 20]] } });
+    if (vis[0]) return fail("every vertex of a part collapsed, its instance still drawn");
+    if (!vis[1]) return fail("the wing's part hidden with deck 8's");
+    wingd = "the wings' batches: deck 8's part and a wing's shown apart, aft, a range, collapsed alone";
+  } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 3).join("\n      ")); }
+  finally { D.wingParts.length = n0; D.wingShow(was); }
 }
 
 // The bridge at night watch (U, the Night pill, "night watch"/"day watch";
@@ -954,8 +1057,18 @@ function socialFlash() {
     D.takeRows([{ id: 990002, kind: "task_no1", title: "marker", done_bool: 0, deleted: 0 }]);
     D.takeRows([Object.assign({}, row, { last_modified_at_utc: "2026-10-21 09:05:00" }), Object.assign({}, row, { id: 990003, done_bool: 1 }), Object.assign({}, row, { id: 990004, deleted: 1 })]);
     if (said() !== "Number One asks: marker") return fail("said again, or a done or deleted one said (" + said() + ")");
-    for (const id of [990001, 990002, 990003, 990004]) D.rows.delete(id);
-    socialed = "social notice: said once, kept across a boot, not when done or deleted";
+    // a question snoozed on the console (its row: start_date ahead, value_int its length + 1) is not said;
+    // the same with its text changed since is
+    const ahead = new Date(Date.now() + 864e5).toISOString().slice(0, 19).replace("T", " ");
+    const zq = { id: 990005, kind: "task_no1", title: "snoozed", content: "abc", content_length: 3, done_bool: 0, deleted: 0,
+                 start_date: ahead, end_date: ahead, value_int: 4 };
+    D.takeRows([zq]);
+    if (said() === "Number One asks: snoozed") return fail("AC-5: a snoozed question was said");
+    D.rows.delete(990005);
+    D.takeRows([Object.assign({}, zq, { id: 990006, content: "abc, more", content_length: 9 })]);
+    if (said() !== "Number One asks: snoozed") return fail("AC-6: a snoozed question written since was not said (" + said() + ")");
+    for (const id of [990001, 990002, 990003, 990004, 990006]) D.rows.delete(id);
+    socialed = "social notice: said once, kept across a boot, not when done or deleted; a snoozed question not said (AC-5), one written since said (AC-6)";
   } catch (e) { fail(e.message + "\n      " + String(e.stack || "").split("\n").slice(1, 3).join("\n      ")); }
 }
 

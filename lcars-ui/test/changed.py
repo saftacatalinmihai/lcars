@@ -258,6 +258,14 @@ def select(changes, page_lines=None):
             adv.append("test/stars3d.py")
         elif path == "lcars-ui/sw.js":
             why.append(f"{path}: parsed with the page; offline.py and update.py test it")
+        # the app's copy of the user manual, site/manual/build.py's output:
+        # manual.py (every run) checks it is current, and no slow stage
+        # reads it. Under the catch-all below it ran everything, perf whole
+        # (a rebuild for a docs change timed an engineer's run out at 20
+        # minutes, and sent a docs deploy through the full suite)
+        elif path.startswith("lcars-ui/manual/"):
+            adv.extend(["test/frontdoor_ui.py", "test/uigzip.py"])
+            why.append(f"{path}: the built manual; manual.py checks it every run")
         elif path.startswith("lcars-ui/") and path.endswith((".html", ".js")) and "/test/" not in path:
             # a page or script of the UI no stage knows by name: everything
             full = path

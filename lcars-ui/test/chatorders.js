@@ -361,7 +361,7 @@ async function chatListChecks(ctx, LIST, net, put) {
     }
     lsSet("lcars.deck.engkey", "");
     chatListPaint();
-    ok(!pane().querySelector("[data-queue]") && !pane().querySelector("[data-rmsec]"), "without the key, no Queue door nor Rooms section");
+    ok(!pane().querySelector("[data-queue]") && !pane().querySelector("[data-sec=rooms]"), "without the key, no Queue door nor Rooms section");
     ok(pane().querySelector("[data-rtv],[data-rtnew]"), "Routines' door stays");
 
     // ---- 5c: what he sees after (chat-rebuild.md 5.5, 5) ----

@@ -61,6 +61,9 @@ EXCLUDE = [
     # and the films' scripts with it: the shorts' (what was posted, filmed
     # by video/'s code) and the music video's (the captain's own song)
     "docs/design/shorts.md", "docs/design/music-video.md",
+    # and the hype video's YouTube listing: the captain's channel, its
+    # video ids and own sites, as published
+    "docs/marketing/youtube-hype-listing.md",
     # replaced by the public ones (write_changelog, write_todo)
     "CHANGELOG.md", "TODO.md",
 ]

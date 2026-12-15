@@ -70,6 +70,14 @@ BASE = "https://lcars.test"     # the server the file:// page is pointed at (its
 FRAME_BUDGET_MS = 1000 / 60                 # main-thread CPU per frame, at p99
 PHONE = {"width": 390, "height": 844}       # an iPhone's viewport
 DESKTOP = {"width": 1440, "height": 900}
+# The list pane's no-link and first-run states (console-polish, AC-8), drawn
+# by the page's own functions for targets.py, axe.py and shots.py: a long
+# host in the sentence, and an empty journal lent for the one paint.
+PANE_DOWN = """(() => { closeOv(); closeEditor(); showAs('list', { quiet: true }); const b = cfg.base;
+  cfg.base = 'https://journal.a-rather-long-subdomain.example';
+  showOffline(loadFailWords(new Error('no answer'))); cfg.base = b; })()"""
+PANE_NEW = """(() => { closeOv(); closeEditor(); showAs('list', { quiet: true }); const a = st.all, v = st.view;
+  st.all = []; st.view = []; renderMore(); paintHeadStat(''); st.all = a; st.view = v; })()"""
 # the iPhone Duo in Safari 27.1 (WebKit's table; docs/design/iphone-duo.md):
 # width x svh, the height with Safari's controls shown, the least it has
 DUO_OUT = {"width": 382, "height": 580}     # the outer display, upright

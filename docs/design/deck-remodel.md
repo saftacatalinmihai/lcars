@@ -1210,6 +1210,334 @@ estimate includes one re-roll of its images.
       no look changed.
     The report:
     <https://<server>/media/reports/2026/11/deck-remodel-slice-19-the-models-materials-and-t-2d56a692.html>.
+20. **Deck 8's merges in the wings' batches** (Number One's night
+    program of 20 to 23, from the captain's order of 2026-12-10; no look
+    changed, no credits). **Built** (2026-12-10):
+    - **What escaped** (a boot probe of main, and one frame's draws of
+      concourse 0 and wing lab 3, the crew held): ten materials were drawn
+      by deck 8's merge (mergeStatic) and by the wings' batch (batchDeck,
+      slice 15) both - the walls (M.wallLow, M.wallCorr), the rail, the
+      ceiling, the wood, the brushed family, the glows, the readings'
+      page, a sign's canvas and the door leaves (deck 8's own and the
+      wings', two batches) - and the glows twice in deck 8 alone (slice
+      19's deck-wide merge and the one aft of the bridge, one material).
+      None is a room's (roomTag, roomOf); the glows' second merge and the
+      sign lie aft of the bridge (aftBox); the two families have dressing
+      ranges. The dump's ~9 calls on concourse 0 were mostly not calls:
+      looking forward, the wings' instances are frustum-culled, and a
+      batch with none to draw issues nothing (three counted 92 and 91 on
+      that frame where the dump saw 95 and 86); in wing lab 3, 9 real.
+    - **The cut** (`batchDeck`'s `join`, `WingPart`, `wingShow`,
+      `castOnly`): deck 8's merges are offered to the wings' batches at
+      boot; one of a material a batch draws, with its attributes and
+      receiveShadow, is an instance of it in the world's frame. The batch
+      is then the scene's, no longer a part of the wings' cells (hidden
+      whole forward of the concourse), and each instance of it is a
+      WingPart, holding what held the merge: its visibility (aftHide's,
+      hideStandin's) and, a wing's, the wings' (`wingShow`, from the
+      frame's forward cull), its dressing range (dressRange sets the
+      batch's record of that geometry: three keeps no draw range of a
+      geometry's own), its stand-ins' and props' ranges (moved by their
+      start in the batch, as a cell merge's are), aftHide's test (by
+      aftBox, as aftObjects took the merge). The shadow maps are drawn
+      from the instances whose mesh cast (`castOnly` hides the others for
+      the depth pass's lists, then puts them back): deck 8's cast, the
+      wings' cells never did. Every door of deck 8 is in one batch, the
+      wings' leaves hidden with the wings. Room hiding: no merge roomHide
+      could take is joined (none today), so it is as it was. Not under
+      ?lightmap.
+    - **The first build's fault**: in the wing lab +40.5 k triangles -
+      M.trim's and M.console's wings' merges are nothing but stand-ins,
+      all collapsed once the models land, and main hid that batch whole;
+      joined with deck 8's merge it never was all collapsed. Each instance
+      of a joined batch is now hidden alone once its own vertices all are.
+      The second build's: +3.7 MB at the walk's end (253.2): deck 8's
+      M.trim and M.console merges are nothing but stand-ins, hidden whole
+      once the models land, and main never sent one not seen by then; in a
+      batch they went with the rest. A merge that is all stand-ins is no
+      longer offered.
+    - **Numbers** (deckshots low, 390x844 at 3x, the crew held, the drum
+      shut and its walkers away, the night watch held at day, main
+      0.445.0 beside the branch; slice 19's looks):
+
+      | | main | branch |
+      |---|---|---|
+      | the 56 looks' calls | 3462 | 3373 |
+      | looks over 120 | 0 | 0 |
+      | the worst | 95 (wing lab 3) | 84 (wing lab 3) |
+      | concourse 0 / wing lab 3 | 81 / 95 | 80 / 84 |
+      | concourse 1 / 3 | 60 / 59 | 53 / 52 |
+      | sickbay 1 / 2 / 3 | 69 / 69 / 80 | 59 / 61 / 69 |
+      | the bridge 0 / 1 / 2 / 3 | 43 / 43 / 53 / 43 | 43 / 43 / 53 / 43 |
+      | bridge door open / doorway / out aft / out fwd | 77 / 75 / 73 / 59 | 76 / 73 / 72 / 58 |
+
+      37 looks fell (by 1 to 11), 18 held, deck 7's cabin 1 rose by a
+      call and 72 triangles. The looks that see the wings fell most
+      (deck 8's sickbay, the concourse's port and starboard, the wing
+      lab); elsewhere on deck 8 by one, the glows' two merges one call
+      (the bridge's looks held: its aft one is hidden there, aftHide on
+      the instance, as on its merge). Triangles equal in 48 looks; in 8
+      a draw of 72 triangles (and a call) comes or goes, both ways and on
+      decks 7 and 12 too, which the cut does not touch: the frame's draw
+      slices 18 and 19 saw. Two runs of the branch differ by a call in
+      four looks, triangles equal (the same drift). Pixels: every
+      difference looked at, and none on a surface the cut touches - the
+      black hole's disc and beam (the concourse, the bridge's viewscreen,
+      the wing lab's and Ten Forward's windows), the holograms (the wing
+      lab, stellar sciences, the corridor's end), the arboretum's plants,
+      the planet, the asteroids and the stars past the windows, the cat
+      on the ready room's sofa, a walker's head (the hold's drift), the
+      header's saved pill. High (pictures only: its counters see the
+      composer's last pass): the grain at the over-4 level in every look
+      (0.3-3%), over 24 the same causes and a console's blinking lights;
+      none on the walls, the rail, the wood, the ceiling, the pages, the
+      doors or the families.
+    - **Memory** (deckmem `--check`, low, 3 loops): passes; the walk's
+      end 249.4 MB GPU (main 249.5), the peak 371.3 (371.4), textures
+      equal (154.2); boot 213.3 (200.4): the buffers 76.6 to 89.4, the
+      wings' share of the joined materials sent with deck 8's from the
+      first frame, where main sent it when the wings were first seen
+      (one buffer a batch: the price of the join). Programs 76 to 79 at
+      the walk's end (the batched depth passes of the shadow maps). Room
+      entry median 5448 ms (5025).
+    - **The architect**: every object of every deck 8 room lifted by a
+      patch (`deck.obj(name).move`), main and the branch: the same 1131
+      (the same names), no error; pictures before and after at the
+      concourse's port and starboard and down the corridor: the lifted
+      props in place on both (the differences the walkers, a door they
+      open and the beam). A prop's ranges in a joined batch are moved by
+      their start, as a cell merge's are, so propLift zeroes and puts back
+      its own vertices.
+    - **Left**: a generated room's own cell merges draw the same
+      materials a third time - wing lab 3's rail, wood, ceiling, page and
+      two families beside the joined batches, and three of its room's
+      merges beside deck 8's (~9 calls of its 84), built when the lab is
+      near. Into the joined batch as instances would be the next cut (its
+      buffers sized at boot: a room's share reserved, or the batch
+      grown). Nothing of the captain's to tick: no look changed.
+    The report:
+    <https://<server>/media/reports/2026/12/deck-remodel-slice-20-deck-8-s-merges-in-the-win-1634ef55.html>.
+
+21. **The bridge's consoles on a page of their own** (Number One's night
+    program of 20 to 23; no look changed, no credits). **Built**
+    (2026-12-11):
+    - **What escaped** (a boot probe of main recording packScreens'
+      groups, low and high alike): deck 8's one page, 2048 x 2464 (5.05
+      M texels, 21 canvases), held the bridge's ten consoles - four 1024
+      x 512, six 1024 x 256, 3.67 M texels - beside the corridor's,
+      the concourse's, the wings' and the lifts' screens and the door
+      plates' atlas (one canvas whose plates span every room, the
+      bridge's too: it stays). The bridge is no room of roomHide's (a
+      circle, no rect), so its consoles were keyed with the corridor's.
+    - **The cut** (`roomsOf`'s "bridge", `bridgePages`, `bridgeMerges`,
+      `bridgePageHide`, `drumShut`): a canvas whose meshes all lie on
+      the main bridge is grouped apart, so the bridge's consoles are a
+      page of their own, 2048 x 1792 with no slack, and the corridor's
+      2048 x 928 (1.90 M). The page's merge is hidden for the main render
+      while the drum's doors are all shut and the eye is off the bridge
+      (its doorway forward of the door is the bridge's), as roomHide
+      takes a room's - also on a frame that redraws the shadow maps,
+      which roomHide is not: it casts none (MeshBasic). The page is sent
+      (`renderer.initTexture`, as roomWarm does) when the eye comes
+      within 8 m of the bridge's door, before the door parts, not in the
+      frame it does (a 3.7 M-texel upload); and let go when the deck is
+      left (`switchDeck`, its canvas kept: a redraw still lands on its
+      tile, and the next frame that draws the bridge sends it whole), as
+      releaseAtlases lets go a room type's atlas. The order's price, a
+      call more down the corridor, is not paid there: behind the shut
+      door the page is not drawn at all; it is paid on the bridge's own
+      looks, where the consoles are now a call apart from the plates.
+    - **The first build's fault**: the hide stood down on a shadow frame
+      as roomHide does, and the boot's first frame redraws the shadow
+      maps: the page was sent there. Hidden on those frames now; the boot
+      is still +2.6 MB, for a cause of its own (Memory).
+    - **Numbers** (deckshots low, 390x844 at 3x, the crew held, the drum
+      shut and its walkers away, the night watch held at day, main
+      0.445.1 beside the branch; slice 19's looks):
+
+      | | main | branch |
+      |---|---|---|
+      | the 56 looks' calls | 3373 | 3378 |
+      | looks over 120 | 0 | 0 |
+      | the worst | 84 (wing lab 3) | 84 (wing lab 3) |
+      | concourse 0 / wing lab 3 | 80 / 84 | 80 / 84 |
+      | corridor 0 / 1 / 2 / 3 | 69 / 61 / 70 / 55 | 69 / 61 / 71 / 55 |
+      | the bridge 0 / 1 / 2 / 3 | 43 / 43 / 53 / 43 | 44 / 44 / 55 / 44 |
+      | bridge door open / doorway / out aft / out fwd | 76 / 73 / 72 / 58 | 78 / 74 / 72 / 59 |
+
+      The bridge's four looks and its doorway views a call more each (the
+      consoles' page; out fwd and the doorway see in through the open
+      door); the corridor's looks held, 20 triangles fewer (the
+      consoles' ten quads, drawn with the corridor's page until now in
+      every look off the bridge: 20 looks of deck 8 -20). Every other
+      change is the frame's draw of 72 triangles and a call that slices
+      18-20 saw come and go, on decks 7 and 12 too (-92 and +52 are it
+      with the 20). Pixels: every difference looked at, none on a
+      console's screen - the black hole's disc and the asteroid by it
+      (the bridge's viewscreen, the concourse), the hologram (the
+      corridor's end, the wing lab, stellar sciences), the arboretum's
+      water and leaves, the planet, the comet and the asteroids past the
+      windows, a walker's head, a console's blinking front lights, the
+      header's saved pill (and its wrap on deck 7's quarters). High
+      (pictures only): the grain at the over-4 level in every look
+      (0.8-4%), over 24 the same causes.
+    - **Memory** (deckmem `--check`, low, 3 loops): passes; the walk's
+      end 233.4 MB GPU (slice 20: 249.4), the peak 355.3 (371.3),
+      textures at the walk's end 138.2 (154.2): the walk never comes near
+      the bridge, so its page never goes up, and the corridor's is 3.15 M
+      texels smaller - slice 17's 4.5 MB back and more (the whole page,
+      the consoles with it, was on the GPU from the first frame). The boot 215.9
+      (213.3): at deckmem's boot a walker is in the bridge's door (0.3,
+      -29.3; the door 0.96 open) and the eye at (0, 2) looks down the
+      corridor through it, so the bridge is drawn and both pages are up
+      - 2.6 MB over the one page's. Room entry median 4952 ms (5448).
+    - **The architect**: every object of every deck 8 room lifted by a
+      patch, main and the branch: the same 1131, no error. No prop of
+      the architect's draws the page (the consoles' screens are
+      code-built).
+    - **Left**: the bridge's other materials are still drawn down the
+      corridor behind its shut door - the drum, its chairs, its rail -
+      and the same rule could take the whole bridge as roomHide takes a
+      room (its calls on corridor looks, measured first). A generated
+      room's own cell merges (20). Nothing of the captain's to tick.
+    The report:
+    <https://<server>/media/reports/2026/12/deck-remodel-slice-21-the-bridge-s-consoles-on-a-781aa35b.html>.
+
+22. **The rooms' atlases in one texture array** (Number One's night
+    program of 20 to 23, its last: the captain ended it at 22; no look
+    changed, no credits). **Built** (2026-12-11):
+    - **The measurement** (one frame's draws, deckshots' hold, main
+      0.445.2): concourse 0 on low drew 7 room atlases of its 95 calls -
+      the corridor's, the bridge's, the arboretum's, the lounge's, the
+      lab's, the sickbay's and the concourse's own merges, each in three
+      maps of its own and alike in all else; wing lab 3 9 (6 of deck 8's,
+      3 of its cell's); high adds the dressing meshes (10 and 14). Every
+      one was a KTX2 of 1024², transcoded to one format (BC7 in
+      headless Chromium, ASTC or ETC2 on a phone): nothing to pad on a
+      phone, and on a desk only Ten Forward's 2048 webp apart. The
+      memory: the same texels - the boot's nine room types are held for
+      the session anyway (atlasHeld) - so the array costs nothing if the
+      2D maps are never sent, which is the build's one condition.
+    - **The cut** (`atlasArray`, `atlasHook`, `atlasBatch`,
+      `atlasGate`): once the boot's room types have landed, and before
+      any is drawn, those whose three maps are compressed, of one size,
+      format, mip count and colour space (the largest such group, the
+      hull's apart: its greebles read its maps) are laid end to end per
+      mip level into three CompressedArrayTextures, a layer a room
+      (`atlas:deck8_base` etc.); the 2D maps are dropped unsent, their
+      bytes with them. Each room's material keeps its object (a cell's
+      merge, a lifted placement and a patch's model use it) and samples
+      its layer by a uniform; `atlasHook` resolves the ten map chunks
+      and makes every `texture2D` of map, normalMap, aoMap, roughnessMap
+      and metalnessMap a `texture` of a sampler2DArray at that layer.
+      Then each room's main merge (placeModels' hero and furniture mesh)
+      is an instance of one BatchedMesh in a clone of the material whose
+      layer is the instance's slot (`ATLAS_BATCH`, a uniform array of
+      16); what held the merge holds a WingPart (slice 20's): aftHide,
+      roomHide (roomTag, for a merge wholly in one room's rect, as
+      roomObjects took it: Ten Forward's, the ready room's, the lounge's,
+      the arboretum's, the lab's), a patch's lift (`p.lift`, its vertices
+      where the batch put them), culled one by one. A boot cell's
+      placement waits for the array (`atlasGate`). The dressing meshes
+      stay apart (tickDressing's, each with its contact patches), as do
+      the webps' RGBA8 and everything under ?lightmap.
+    - **The first build's fault**: a generated deck's batchDeck puts a
+      cell's merge of a room's material in a BatchedMesh of its own, and
+      the hook read the batch's slots there too - empty, layer 0: deck
+      12's sickbay door frames came out in the bridge's texels (deck 12
+      corridor 0, 9% of the picture over 24). The slots are read under
+      ATLAS_BATCH alone now, a define of the one batch's material.
+    - **Numbers** (deckshots low, 390x844 at 3x, the crew held, the drum
+      shut and its walkers away, the night watch held at day, main
+      0.445.2 beside the branch):
+
+      | | main | branch |
+      |---|---|---|
+      | the 56 looks' calls | 3378 | 3299 |
+      | looks over 120 | 0 | 0 |
+      | the worst | 84 (wing lab 3) | 81 (wing lab 3) |
+      | concourse 0 / wing lab 3 | 80 / 84 | 76 / 81 |
+      | corridor 0 / 1 / 2 / 3 | 69 / 61 / 71 / 55 | 67 / 61 / 67 / 54 |
+      | the bridge 0 / 1 / 2 / 3 | 44 / 44 / 55 / 44 | 44 / 45 / 51 / 44 |
+      | bridge door open / doorway / out aft / out fwd | 78 / 74 / 72 / 59 | 73 / 71 / 69 / 58 |
+
+      79 calls fewer over deck 8's looks, the most where most rooms are
+      seen (the sickbay 0 and corridor 2 -4, the bridge's doorway views
+      -1 to -5); the generated decks' looks held (their rooms' merges are
+      their cells'). Triangles equal in every look but the frame's draw
+      of 72 that slices 18-21 saw come and go (+72 in 8, -72 in 6, -144
+      in 2). Pixels: every difference looked at, none on a model's
+      surface - the black hole's disc (the bridge's viewscreen, Ten
+      Forward's and the labs' windows), the hologram (the corridor's
+      end, stellar sciences, the concourse's), the arboretum's water and
+      leaves, the comet, a walker's head, the header's saved pill (and
+      its wrap on deck 7's quarters).
+      High (pictures only: its counters see the composer's last pass):
+      the grain at the over-4 level in every look, over 24 the same
+      causes and the asteroids past the ready room's skylight, the
+      planet's clouds and the light strip's bloom in Ten Forward.
+    - **Memory** (deckmem `--check`, low, 3 loops): passes; the
+      walk's end 235.1 MB GPU (slice 21: 233.4), the peak 357.0 (355.3),
+      textures at the walk's end equal (138.2): the arrays hold the
+      texels the 2D maps held, and those are never sent. The +1.7 MB is
+      buffers (94.4 to 96.1): the batch's own (one index and vertex
+      buffer for the nine merges, its matrices and indirection), not
+      measured apart.
+      Under Number One's line (4 MB at the walk's end for 4 calls). The
+      boot is 234.8 (215.9), textures 125.8 to 141.8: an array goes up
+      whole, so every one of the nine room types is sent with the first
+      frame that draws any, where a room's maps went up when it was
+      first seen or warmed (roomWarm) - deck 8's own, held for the
+      session, are all up by the walk's first lap either way. The JS
+      heap at the loops' ends 450-459 MB, slice 21's 458 / 275 / 284:
+      deckmem's ~150 MB from run to run (slices 18-20's 441-502). Room
+      entry median 4959 ms (4952).
+    - **The architect**: every object of every deck 8 room lifted by a
+      patch, main and the branch: the same 1131, no error; pictures after
+      at the concourse's port and starboard and down the corridor: the
+      lifted props in place on both (a lift's vertices zeroed in the
+      batch's buffer at the merge's start, as slice 20's in a joined
+      batch). A lifted placement and a patch's model are meshes of their
+      room's material: its layer by the uniform.
+    - **The night's tally** (20, 21 and 22; the captain ended the
+      program at 22, slice 23 cancelled; deckshots low, 390x844 at 3x,
+      the crew held, each slice's own pair: 20 3462 to 3373, 21 3373 to
+      3378, 22 3378 to 3299 - 163 calls by the steps, 162 from slice 19 3461):
+
+      | | slice 19 | slice 22 |
+      |---|---|---|
+      | the 56 looks' calls | 3461 | 3299 |
+      | looks over 120 | 0 | 0 |
+      | the worst | 95 (wing lab 3) | 81 (wing lab 3) |
+      | concourse 0 / wing lab 3 | 81 / 95 | 76 / 81 |
+      | bridge door open / doorway / out aft / out fwd | 79 / 74 / 73 / 59 | 73 / 71 / 69 / 58 |
+      | the walk's end / the peak (deckmem, low) | 249.5 / 371.4 MB | 235.1 / 357.0 MB |
+      | boot (deckmem, low) | 200.4 MB | 234.8 MB |
+
+      The walk's end and the peak 14.4 MB under slice 19's (21's page
+      -16.0, 22's batch +1.7, 20 0); the boot 34.4 over (20's wings'
+      share sent with deck 8's +12.9, 21's walker in the bridge's door
+      +2.6, 22's array whole +18.9). Every look's pictures as slice 19's
+      but for the causes each slice named; triangles equal but the
+      frame's 72-triangle draw that comes and goes.
+    - **Left open across the night** (each a slice if wanted): one
+      index a hair style, the ranks and the beard as draw ranges of it
+      (18: ~1.4 MB; the night's 23, cancelled by the captain); the
+      whole bridge behind its shut door as a room is (21: its calls on
+      the corridor's looks, measured first); a generated room's own
+      cell merges into the joined batches and the atlas batch (20 and
+      22: wing lab 3's ~9 and its 3 atlas calls, the buffers sized at
+      boot or grown); deck 8's dressing meshes as instances of the atlas
+      batch (22: high's 3 on concourse 0, with tickDressing's visibility
+      and their contact patches); the generated rooms' types in an
+      array of their own per deck (22: made again on a ride, as their
+      atlases come and go with the deck). Open since slice 2: whether
+      the iPhone's Safari has `WEBGL_multi_draw` - every batch's calls
+      are one only with it, the captain's phone answers with
+      `deck.html?stats`. Nothing of the captain's to tick: no look
+      changed.
+    The report:
+    <https://<server>/media/reports/2026/12/deck-remodel-slice-22-the-rooms-atlases-in-one-t-bd31a89d.html>.
 
 **The credits, all ten:** 1.5-3 (4) + 0-24 (5) + 0-12 (7) + 0-12 (10):
 **about 2-50 Higgsfield credits**, most of it only if a scripted sofa,

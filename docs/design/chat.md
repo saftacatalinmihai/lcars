@@ -396,6 +396,193 @@ pointing at a piece of it.
   pointerup, unless the finger moved (a scroll, a swipe) or held (a
   selection). A swipe moves, so it takes no focus and drops no keyboard.
 
+### 2.11 Copying
+
+- **A message whole**: Copy in its row (a tap on a phone, a hover at a
+  desk), or "copy the last reply", "copy that". The captain's as typed, a
+  reply as it reads (`chatPlain`: no markdown marks, a list's lines, code
+  as its code), from its words and not the bubble, so a room's folded one
+  is whole.
+- **One piece of a reply**: a long press on a phone. It is in
+  `chatBlockSwipe` with the swipe, so a touch is a scroll, a swipe, a hold
+  or a tap and never two: 10px of movement ends the hold's wait, at half a
+  second the piece flashes, and letting go copies it, in `touchend` itself
+  (the gesture a browser allows the clipboard in), with no click after it.
+  Replies are `user-select:none` under a finger, or the system's long press
+  would take the touch; the piece just copied is selectable (`.chfree`), so
+  a second hold on it is the phone's own selection, and part of it can be
+  quoted; once words are selected the whole message is selectable, so the
+  handles can be dragged over its other paragraphs. A link keeps its own long press, the captain's bubbles theirs.
+- **A code block's chip**, Copy at its corner under the mouse or after a
+  tap: one button of the mount placed over it (`chatCpyAt`), never inside
+  the `<pre>`, whose text quotes and copies read.
+- **Refused**: the toast says so and the text is left selected. The page
+  has no `execCommand` way round.
+
+### 2.12 Editing what was sent
+
+- **Edit** in the row of a message of the captain's, or "edit my last
+  message": the composer is lent to it under "Editing" (`m.edit`), the draft
+  it held given back by Cancel, Escape or Send. Files above the box wait for
+  the next message; a question of Number One's that takes the composer, or
+  another thread, cancels the edit.
+- **Send** corrects the bubble, marked "edited", and sends the new words to
+  whoever got the first: "Correction: ..." to the computer and the roles, a
+  new turn; "Correction to my message of 14:05: ..." to the crew, whose room
+  holds both. A correction edited again keeps its one prefix.
+- **Where it is kept**: the computer's kind in the thread (`lcars.chats`); a
+  transcript's, which nothing rewrites, on this device by the event's key
+  (`lcars.chat.edits`, the last 200), the correction sent being the record;
+  a room's in its `crew_msg` row by the guarded change, with an `edited::`
+  line (rooms.md), so every device has it. The row of a message sent in an
+  engineer's own thread is left as sent: the only tie between the two is
+  their words, which could be another's.
+- **Not offered** on one on its way or not yet in its transcript or row, one
+  carried from a question or a note (its own place edits it), a cancelled or
+  misaddressed one, or one the poll cut at 6000 characters. One still
+  waiting for the seat was read by nobody: its Edit opens the waiting order
+  in the editor, and no correction is sent.
+
+### 2.13 The turn: its trail, its working line, its footer (2026-12-11)
+
+The captain's order of 2026-12-11: the chat's look and feel, from how
+Claude Code, Codex and Hermes draw an agent's turn, in LCARS's own
+terms, with Ryan Fleury's rules for UI (every input answered in its frame,
+nothing moving under the reader, data shown densely and lined up). The
+research is in Reports ("Agent chat UIs: what to borrow"). This is the
+first slice: the answer's own shape.
+
+- **The trail** (`chatTrailHtml`): an answer's tool calls are a list of
+  rows, not a chip saying "3 steps". A row is a status mark (a square
+  block: amber blinking while the call runs, green done, red failed), the
+  verb in its tense (Running, then Ran; Reading, Read; Searching for,
+  Searched for: `CHAT_VERBS`), the target as code cut at the line's end,
+  and the call's time in tabular figures at the right (`ms`, from its
+  first event to its result, `chatEvent`). An engineer's lines are read
+  by their tool's name (`n`, engineer.py's `tool_line`): "Read:
+  index.html" is a Read. While the answer is written the trail is open
+  with its newest four rows (`CHAT_TRAIL_LIVE`, the rest counted
+  "N earlier"); answered, it folds to one line that sums it in words
+  ("Ran 2 commands, read a file") with the calls' total time. A tap on
+  that line, or "show the steps" / "fold the steps", opens or folds it,
+  every row when opened by hand; the hand wins over the default either
+  way (`toolsOpen` true, false, or unset). A failed call says "failed" on its row
+  and the folded line counts them ("1 failed"), never in red alone; a call
+  an answer ended before its result (a stop, a reload) is drawn unfinished,
+  a dim mark and no clock. The rows keep to 640px, so a time stays near its
+  target on the desk. The pictures: Reports, "The chat's turn, slice 1:
+  before and after".
+- **The working line** (`chatWorkHtml`), Claude Code's "Generating…
+  (8m 22s)" and Codex's "Working (0s)": one line at the answer's foot from
+  its first word or tool (before it, his sending… or delivered is the
+  one mark, 5a), saying what it does now - the running call's verb and
+  target, Writing while words arrive, Thinking between them, an
+  engineer's Working - and for how long: the turn's time from the send,
+  an engineer's from their task's start. `chatTick` counts every running
+  time on screen once a second by its text alone (`data-tick`), no
+  message redrawn, and stops itself when none is left. The ▮ at the end
+  of words arriving stays, as `.ccur`.
+- **The footer** (`chatFootHtml`), Codex's "Worked for 2m 05s · 00:25":
+  how long first ("Worked 4.2s"), the model, the cost, and the clock the
+  turn ended at (its day when not today), facts apart.
+- **Latest** (`chatJumpPaint`): the log follows the newest line while the
+  reader is at its foot, and stays where they are when they scroll up
+  (Fleury's "static across time"); then a pill over the log's foot says
+  "Latest" and how many messages came since. A tap, or "jump to the
+  latest", goes there (smoothly unless motion is reduced) and follows
+  again; reaching the foot by hand takes it away. It sits beside the log,
+  never in it: the log's children are its messages, one each.
+- **Kept**: the bubbles, the kind's bar, the markdown, the question
+  card, quotes, files, the action row, Send and Stop.
+- **Next slices, from the research** (not built): the plan as a checklist
+  with its count; queued messages as a stack above the box; a sticky row
+  naming the question a long answer answers; prompt-to-prompt keys on the
+  desk; a detail mode (quiet, normal, verbose) for a thread; a diff's
+  counts on an edit's row.
+
+### 2.14 The stack: his messages waiting for the seat (2026-12-11)
+
+The second slice (Number One's order, the captain's pick over the plan's
+checklist, which waits on a plan tool in the crew's `--tools`): Codex's
+queued messages, drawn over the box.
+
+- **Where** (`engWaitPaint`, `.chwait`): his own messages waiting in an
+  engineer's inbox (crew_inbox rows not done, engInbox) leave the log
+  (`engMsgs`: `e.waits`) for a stack between the log and the composer,
+  oldest first: a head ("Waiting for the seat", the count, their place in
+  line) and a row each, his first line cut at the edge and Take back.
+  Number One's orders and the ship's notes waiting stay in the log as
+  before, with Open: they are not his to take back. A message sent from
+  here shows as his bubble with its mark until the journal brings its row,
+  then moves to the stack. The rows keep to two (one when the screen is
+  560px tall or less, the keyboard up) and scroll past them.
+- **Latest and the box**: the stack is in the flow under the log; Latest
+  sits over the log's own foot (its negative margin), so the two never
+  overlap, and the composer under the stack keeps the safe area.
+- **Take back** (`engWaitBack`): in the tap's frame its row says "taking
+  back…"; the row is read fresh and PATCHed guarded (`patch`): done, its
+  title marked `[cancelled] ` as seat.py's `inbox_cancel` does, and its
+  room's crew_msg row (`value_int`) as `msg_cancelled` does. His words,
+  whole as the row holds them (the stack has only the first line), go back
+  in the box after what is typed there (an answer or an edit the box was
+  armed for let go first), and his bubble sent from here goes with the
+  row. A toast's Undo puts both rows back in line and empties the box;
+  with the box changed since, it refuses (the words would go twice).
+  A row delivered meanwhile ("delivered already"), a 412 ("changed since:
+  try again") or a failed write is said on its row in red, one line, with
+  Retry, the box untouched. The toast stands over the stack and over
+  Latest (`TOAST_DODGE`), never on them. While the engineer
+  holds the seat, or is pinned (`pins_deliver`), delivery may be under
+  way (`seat_deliver` reads the inbox, then types), so the row says "being
+  delivered now" and nothing is written; offline it says so too (the
+  outbox would drop the guard). A mark stays only while its row and the
+  seat's holder are as they were (`e.wb`). Left open: a take-back landing in the seconds between
+  `seat_deliver`'s read and its typing is not seen by it; the guard and
+  the seat check make that window the delivery's own few seconds.
+- **Voice**: "take back my message" takes back the newest of his.
+
+### 2.15 The plan: their TodoWrite list over the box (2026-12-11)
+
+The third slice (the captain's A, ask #32054): Claude Code's todo list,
+pinned in the engineer's chat while their work runs.
+
+- **The tool** (`scripts/engineer.py`, the captain's file): `TodoWrite`
+  joins `--tools` for the engineers `LCARS_ENG_PLAN` names ("all", or
+  names with commas; never Number One), with `CLAUDE_CODE_ENABLE_TASKS=0`
+  in their settings' env: Claude Code 2.1 otherwise drops `TodoWrite`
+  without a word and offers its four Task* tools instead (~3.2k tokens).
+  The brief gets one line (`plan_line`): three steps or more, a list, one
+  item in progress. Measured 2026-12-11 with claude -p on the crew's tools
+  (opus): deferred behind ToolSearch, +7 tokens at rest; loaded, ~450 once;
+  a call of four items ~170 output tokens and ~230 kept in the context.
+- **The poll** (`tool_line`): a TodoWrite call's event carries `plan`,
+  its first 15 items as [status letter, words up to 120], and `pn` the whole
+  count when cut. The page keeps it on the tool's part (`engFold`).
+- **Where** (`engPlanPaint`, `.chplan`): the newest list of the conversation
+  (`engPlan`, the log's parts read from the end, kept until they change),
+  between the log, with Latest over its foot, and the stack (2.14): all three
+  in the flow or over the log's own foot, so none covers another, and the
+  composer keeps the safe area. Shown while an item is not done and no
+  order came after it (his message, or Number One's: a plan left half-ticked
+  at a turn's end does not stay pinned over the next); a list all done goes. A past conversation shows none. Only what the log has read: a list
+  older than the poll's tail appears once scrolled to.
+- **Its face**: a 44px heading button, "Plan", done/total in amber and the
+  item under way (else the next) cut at the edge; folded by default. Open,
+  a list of up to 15 rows (132px, 66px with the keyboard up, 44px at 420
+  tall or less, then it
+  scrolls): done struck through with a ✓, the current in amber with the
+  caret, "and N more" for what the poll cut. The fold is kept for every
+  chat (`lcars.chplan`).
+- **The flag** is read at every start of an engineer through `setting()`:
+  the starting process's environment, then the captain's `~/.env` (as
+  `LCARS_TZ` and `LCARS_OWNER` are). A line written in `~/.env` therefore
+  holds from the next start, whoever makes it (the server, `no1.py`'s
+  crew verbs, a timer), with no server restart. A session already running
+  keeps its tools until it is started again.
+- **Taps and voice**: the heading opens and folds it in the tap's frame
+  (`engPlanFold`); "show the plan" and "hide the plan" do the same, and with
+  no plan under way say so.
+
 
 ---
 

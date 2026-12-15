@@ -636,6 +636,35 @@ widened while a text field has the focus.
   voice's "back" (`backSaid()`, "go back", "step back") takes the same
   step at any size; with none, the open entry closed as "close" closes it,
   else "nothing to go back to".
+- **Chat** (the captain's order of 2026-12-12: "a chat button on the
+  right edge so I can quickly jump to the chat view"): `#bChatCol`, a
+  second `.colb` in `#bkcol`, so Back's box, place and look by the same
+  rules and no CSS of its own but one line. `paintBack()` shows it exactly
+  when Back is hidden (no step below), so the two never share the column;
+  one more rule hides it (`visibility`) over an open entry
+  (`body[data-pane="edit"]`), another layout (`body[data-lay]`: Tasks by
+  a link) and any overlay, which with no step below is a page reached
+  cold: it is the list's button. Its tap is
+  `colChat()`: `.pressing` for 600 ms and `chatsList()`, what the header's
+  Chats button calls. The chats' step puts Back where Chat stood, under
+  the finger that is still down, so the two share the tap's code (`COLGO`,
+  one `pointerdown`, one clock for the click passed over) and `backStep()`
+  passes while anything in the column is pressed: a double tap opens the
+  chats and leaves them open. No key or order of its own: **A** and
+  "chats" open the same view at any size. `duo.py --column`'s `col_chat`
+  walks it in the three windows, `col_box` measures it as it measures Back.
+- **Back from another app** (the captain's Duo, 2026-12-13: the column's
+  buttons gone after a switch away and back; not reproduced, no Duo
+  here). Two ways it can go, both closed. Hidden (`document.hidden`),
+  `duoCol` decides nothing: a size reported as the app leaves took the
+  column away, and the page's own tag back changes no width, so no
+  `resize` came to draw it again. Shown again (`visibilitychange`, a
+  `pageshow` from the cache) `duoBack` looks afresh, at once and at 300
+  and 1200 ms, a remembered refusal forgotten; and where the widened tag
+  is still written but the layout is no wider than the part shown
+  (Safari no longer honouring it), the tag is written again. `col_away`
+  in `duo.py --column` checks both with the page's readings stood in for.
+  **Owed: his word that the buttons stay.**
 - **The tap, by place**: the window's `pointerdown` reads the touch by
   where it is, not by what it hit (0.439.0's click never came on the
   captain's Duo, and DuoWide notes Safari's strip takes every touch): in
@@ -729,3 +758,74 @@ widened while a text field has the focus.
   works), whether the phone draws anything in the
   lower part of either strip (`--duofoot` raised by hand), and whether
   the home-screen app widens as Safari does.
+
+## 13. Upright, the entry has the page (2026-12-10)
+
+The captain's order, spoken, through Number One: opened and held upright
+(669x867) with an entry open he reads the entry, not the list beside it;
+turned on its side (951x585) the split stands. Section 7's split gave the
+entry 388px of 669; it now has 625.
+
+- **The orientation is the default and the turn is the switch.** At the
+  tablet (the ladder's 600-1099, over 420 tall) with an entry open
+  (`data-pane="edit"`): `(orientation:portrait)` folds the list to the
+  desk's rail (`#listrail`, "entries" written down it: 30px, 44px under a
+  finger, the target itself) and the entry takes the rest; landscape is the
+  split at `--splitw`. It is CSS alone (`LAD_Q.upright`, the tablet's query
+  and the orientation), so a turn is laid out by the browser in the frame
+  it reports the new size, with no script between and nothing stored to
+  disagree with it. `(orientation:portrait)` over a width compared with a
+  height in the script: it *is* that comparison (the viewport's height not
+  under its width), made by the browser, the same in every engine, and it
+  reads no sensor; the keyboard does not flip it on iOS (the layout
+  viewport is not resized) and a screen it could squeeze under 421 tall is
+  the short phone's anyway.
+- **A tap is the override until the next turn.** The rail unfolds the list
+  (the split, the entry still open); the list's fold button («, shown at
+  the tablet beside an open entry, 44px under a finger), the 2 key and
+  "hide the list" / "show the list" ("fold", "unfold") fold and unfold it,
+  either way up: on its side too, when he wants the room. It is
+  `body[data-tlist]` (`on`, `off`, or absent: the orientation's own), set by
+  `tabList`, and forgotten (`tabReset`) by a turn, a row picked (its own
+  included: the row opens and the list folds again), a new entry, and the
+  entry closed (✕, Escape, Back: the full-width list, as before). A
+  save's re-select of the open entry leaves it alone. With no entry open
+  the orders answer in a line (the list is the page), as on a phone.
+- **No stored preference**, as designed. The desk's `lcars.layout` is a
+  preference because a desk's window does not turn; here the turn already
+  says what he wants each time, and a stored fold would be the one thing
+  able to fight it.
+- **The folded list keeps its box.** It is hidden (`visibility`) at its
+  full width and a negative margin draws the entry over all of it but the
+  rail: its scroll offset, its rows' heights and its selected row are as
+  they were when it unfolds, with no script run on a turn. (`display:none`
+  forgets the scroll; a pane narrowed to the rail lays its rows out again.)
+- **New at the lower right** (the captain's word of 2026-12-14, "I did
+  not want that gone", and "lower right, not left"): the fold took the
+  foot's New with the list, and beside an open entry there was none to
+  tap. Folded, New alone of the hidden pane is drawn, the foot's own pill,
+  at the right end of the entry's foot bar (`#edactions`, which keeps
+  `--neww` clear for it: in the bar's row, never over the text), the speed
+  dial opening above it as on a phone, lifted with the bar over the
+  voice's read-out (`--nlift`). It is placed from the foot, whose left
+  edge is the screen's (the pane is a container: a fixed box would be the
+  pane's), and the pane is raised over the entry to carry it, everything
+  else in it hidden. Unfolded it is at the list's foot again. `duo.py
+  --turn` checks it wherever it checks the rail.
+- **The fold's two poses keep their layouts** (section 9): two segments
+  are two panes, in the book side by side and in the laptop read above and
+  tapped below. Each block undoes the fold and hides the fold button; an
+  order there changes nothing seen (the script never reads a pose).
+- **A mouse's window** 600-1099 wide and taller than wide folds too (D1:
+  the size alone sets the layout), its rail 30px.
+- **The tests**: `duo.py --turn` (in `--gate`): 669 the rail (44px wide,
+  the entry from 44 to 669, the list hidden, nothing set), the rail tapped
+  (the split, the fold button 44px, the list's scroll kept), folded by its
+  button, 951 the split with the tap forgotten, folded and unfolded by
+  hand there, turned while folded by hand to 669 (the rail, nothing kept),
+  to 951 again (the split) and back, a row picked (its entry open, the
+  list folded), ✕ (the full list); the phone opened 382 -> 669 with an
+  entry up lands on the rail. tests.js, "the fold": the same by the taps,
+  the key and the four orders, no key written to localStorage, the plain
+  answers.
+- **Not checked on a Duo or an iPhone.** Seen in Chromium alone.

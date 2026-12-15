@@ -1,5 +1,5 @@
 {
- "_doc": "Made up, from a scratch Hermes and a stand-in model (no owner data): the asks the poll carries for scripts/testdata/hermes/resume-*.json (scripts/hermes_gateway.py's ask_of), and the screens a blocked Hermes TUI shows for them (the fallback card's fixtures).",
+ "_doc": "Made up, from a scratch Hermes and a stand-in model (no owner data): the asks the poll carries (harness_hermes.py's run_ask on scripts/testdata/hermes/api-run-*.json gives a clarify's first question alone: Hermes opens one at a time), and the screens a blocked Hermes TUI shows for them (the fallback card's fixtures).",
  "asks": {
   "clarify": {
    "kind": "clarify",

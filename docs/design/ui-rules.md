@@ -812,6 +812,22 @@ change to this file first, saying why the old one would not do.
 row as the rule of the filters has it ("past one row they fold behind one
 line"), a line said opens it, and `.chinstm` says what its cap hides.
 
+`.chfold`, a section of the Chats list: the `.chsec` bar as a `<details>`'s
+summary, with the drawn caret before its name (44px under a finger, the bar's
+own height at a mouse). `.chold` is the fold inside a section, in the sans, and
+would set the sections' names apart from every other `.chsec`. Folded, the
+heading carries its rows' marks (`.chfmark`: a question, at work, unread), so
+nothing waiting is hidden. Check: the behaviour suite's "the list's sections
+fold", `targets.py` on the chats.
+
+`.chediting`, the line over the composer while a sent message is edited:
+`.chqchip` is a quote, taken out of the box by its ×, and this says what Send
+will do to the whole box, with Cancel (a `.mini`, 44px under a finger); the
+toast keeps clear of it. `.chcpy`, Copy at a code block's corner: the face of
+the message row's buttons (`.chact button`), placed over the block and not in
+it, whose text is quoted and copied. Check: `qa_chat.py`'s copy and edit
+passes (the hit areas, the toast).
+
 `.rtrow`, a routine's row in the Routines view (routines.md 9): `.chrow`
 is one button, and this holds Pause/Resume and Run now beside the button
 that opens it, each 44px, with the row's busy word or refusal and Retry in
@@ -894,8 +910,10 @@ The happy path is the one the builder sees; the others are the ones that
 go missing.
 
 Check: none yet, in general: a view's states are its own (`test/offline.py`
-holds the offline ones, `tests.js` the empty search). The reviewer asks for
-`shots.py` frames of each state of the touched view.
+holds the offline ones, `tests.js` the empty search, and its "the pane's
+states" block the list's loading, no-link, server-error, refused and
+first-run states). The reviewer asks for `shots.py` frames of each state
+of the touched view.
 
 ## Hover is never the only way
 

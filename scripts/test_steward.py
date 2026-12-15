@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for scripts/steward.py, the engineers' data fixes: every op
+"""Tests for scripts/steward.py, Number One's data fixes: every op
 against test_crew_notes' stand-in journal (its steward gate and if_modified
 guard), the 412, a refused kind, the crew_fix record, who from the
 worktree, a run as its own process printing nothing of ~/.env, no1.py's
-steward verb, and the engineer settings that let it run.
+steward verb, and the engineer settings that deny it.
 
     python3 scripts/test_steward.py      # ~2s
 """
@@ -339,7 +339,21 @@ class Wiring(unittest.TestCase):
         self.assertIn(rule, E.no1_settings()["permissions"]["allow"])
         with mock.patch.object(E, "seated", lambda n: True):
             s = E.crew_settings("torres-c2")
-        self.assertIn(rule, s["permissions"]["allow"])
+        # an engineer has no way to the captain's entries (AC-1): no allow,
+        # and every spelling of the three scripts denied, live and worktree
+        self.assertNotIn(rule, s["permissions"]["allow"])
+        deny = s["permissions"]["deny"]
+        for sc in ("steward.py", "no1.py", "crew_tool.py"):
+            rel = os.path.join("scripts", sc)
+            for p in (os.path.join(E.LIVE, rel), os.path.join(E.wt("torres-c2"), rel)):
+                for r in (f"Bash({p}:*)", f"Bash(python3 {p}:*)", f"Bash(/usr/bin/python3 {p}:*)"):
+                    self.assertIn(r, deny)
+            for r in (f"Bash({rel}:*)", f"Bash(./{rel}:*)", f"Bash(python3 {rel}:*)", f"Bash(python {rel}:*)"):
+                self.assertIn(r, deny)
+        # the live path as a shell names it: Claude Code never expands ~
+        live = os.path.join(os.path.relpath(E.LIVE, E.HOME), "scripts", "steward.py")
+        self.assertIn(f"Bash(python3 ~/{live}:*)", deny)
+        self.assertIn(f"Bash($HOME/{live}:*)", deny)
         # the secrets stay denied: the script reads them, the session never
         self.assertIn(f"Read(/{os.path.join(E.HOME, '.env')})", s["permissions"]["deny"])
         hook = lambda c: E.heavy_check("torres-c2", {"tool_name": "Bash", "tool_input": {"command": c}})

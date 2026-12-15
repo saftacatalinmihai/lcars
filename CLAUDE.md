@@ -52,7 +52,7 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
   `test/deckboot.js` (node: the deck's script against stand-ins for three.js
   and the DOM — catches wiring errors, not rendering), `test/keyboard.py`
   (`KB=0` skips it), the screens stage (`test/targets.py` and
-  `test/axe.py` on every view and `test/duo.py --gate`, at once; `SCREENS=0` skips it) and `test/perf.py`, the frame budget: every interaction
+  `test/axe.py` on every view and `test/duo.py --gate`, at once, its column walk a process of its own started once `keyboard.py` ends if `test/memroom.sh` finds 1 GB available, else after the rest; `SCREENS=0` skips it) and `test/perf.py`, the frame budget: every interaction
   must hold 60 fps at p99 (≤16.7ms of main-thread time per frame) against a
   4000-row synthetic journal in headless Chromium, and its cold load
   through `/dump` with 111 reports within 1.3x of none (`PERF=0` skips it while
@@ -604,8 +604,8 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     hourly pass - start/end pairing (a mis-tapped start, an orphan end, out
     of range, creation order), the stopwatch's one-row spans counted once,
     gym sessions, ownership, and that `--dry-run` writes nothing.
-  - `python3 scripts/test_steward.py` (~2s): `scripts/steward.py`, the
-    engineers' data fixes, against test_crew_notes' stand-in journal -
+  - `python3 scripts/test_steward.py` (~2s): `scripts/steward.py`, Number
+    One's data fixes, against test_crew_notes' stand-in journal -
     every op (`new` too), the 412, a refused kind, the `crew_fix` record, who from
     the worktree, and no secret of `~/.env` in any output.
   - `python3 scripts/test_voices.py` (~2s): `scripts/voices.py`, the
@@ -799,19 +799,56 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     or a failed build refused with `./lcars` untouched, another journal's
     count rolled back, and the `bin/lcars-cli` link dropped when the binary
     put back has no CLI in it.
-  - `python3 scripts/test_harness_hermes.py` (~1s): Number One in
+  - `python3 scripts/test_harness_hermes.py` (~6s): Number One in
     Hermes (`scripts/harness_hermes.py`, docs/design/hermes-harness.md,
-    slice 2) on a scratch state.db - the start's argv and the named session
-    followed, the seed's turn hooks, a session mirrored as Claude Code's
-    transcript (the poll's offsets, the last words, the model), the hook
-    verb (a turn's start and end, another session's and the shadow day's
-    left alone, a compaction's new id), a clear into a new named session,
-    the input box, a bare relaunch seen, Number One's alone; the open
-    question as data (`ask_of` on the recorded `session.resume` replies,
-    the poll's `ask` and its 15 s keep, the gateway down or junk: no `ask`)
-    and the answer (`answer`'s refusals before any connection, "always"
-    among them, exactly one `clarify.lock` or `approval.respond` after one
-    resume, a stale one said; `engineer.py answer`'s exit codes).
+    slices 2 and 6) against a stand-in API server playing
+    `scripts/testdata/hermes/api-*.json` (the placeholder key alone) - the
+    client: a say one run with the pick and its `Idempotency-Key`, a
+    dropped connection retried under it, `Down` for what is not usable, the
+    20 runs kept and never the key; a session made, a title taken; the
+    mirror from `/messages` read as Claude Code's transcript (the poll's
+    offsets, a legacy `.pos`, a compaction's copies skipped, a word said
+    twice kept); the ask (an approval, a clarify one question at a time,
+    an older run waiting behind a newer) and the answer (its POST, its
+    refusals before any request, "always" among them, a stale one; the
+    poll's `ask` and `engineer.py answer`'s exit codes); a crash's run
+    settled at the flusher's head and in the watch. And engineer.py on it:
+    the start's `--resume` argv and the cut-over's session, a clear and its
+    undo, the say and the flusher (a slip's key, a note kept on `Down`),
+    the hook verb (a turn's start and end, a fallback said once, the
+    compressions counted, another session's and the shadow day's left
+    alone), the model and effort riding the next say, `prompt_into`'s
+    seven sites, a bare relaunch, the researchers, nobody else reaching
+    the API.
+  - `python3 scripts/test_hermes_contract.py [--hermes ROOT] [--static]`
+    (~80s and a gateway on a scratch home: run it as a job, `engineer.py
+    job <name> -- ...`; `--static` ~1s, bare; a SKIP with no Hermes at
+    ROOT, default ~/.hermes/hermes-agent): what of Hermes our scripts lean
+    on, each check naming it - the hook names and payload keys, the shell
+    hooks' shapes, the API server's routes the client uses - from the
+    tree's source; then on a scratch `HERMES_HOME`
+    (`~/.cache/lcars-scratch/hermes-pin/`) with a stand-in model, one
+    `chat -q` turn (the hooks' real payloads, the SQL left in
+    harness_hermes.py prepared against its state.db) and `hermes gateway
+    run` with the API server on a free loopback port and a key of the
+    test's own, never printed: no1-hermes-api's AC-1 lines a-n (a session,
+    a say and its queue, the messages, an approval and a clarify, a
+    restart and a crash, the key kept from the terminal, the platform's
+    tools, a compaction's copies). Every process stopped, the home
+    deleted. The upgrade drill's step 4 (hermes-harness.md); after
+    touching a Hermes surface we read.
+  - `python3 scripts/test_harness_codex.py` (~1s): a crew member in
+    OpenAI's Codex CLI (`--harness codex`, `scripts/harness_codex.py`,
+    docs/design/crew-harnesses.md, "Codex") - the profile layer a start
+    writes (the sandbox's read, write and "none" paths, the hooks, the
+    brief, valid TOML; the home folder hidden by allowlist), the argv, the
+    tool gate, the engineer.py verbs its hook runs outside the sandbox
+    (deploy and live-suite refused), the rollout read as the poll, the last
+    words and the context gauge, the hook verb's turn plumbing, a clear;
+    with codex installed, the member's profile in `codex sandbox` on a
+    scratch home and CODEX_HOME (the secrets unread, the git pointers and
+    the home unwritten, a commit's index written) and the build's stop gate
+    run in it. Nothing launched.
   - `python3 scripts/test_harness_agy.py` (~1s): a crew member in the
     Antigravity CLI (`--harness agy`, `scripts/harness_agy.py`,
     docs/design/crew-harnesses.md) - the argv and the `--settings` deny
@@ -820,15 +857,22 @@ make lcars-static     # the release binary: lcars-embed, -static, musl - in Alpi
     as the poll, the last words and the context gauge, the hook verb's
     turn plumbing, the harness recorded and switched, a clear, and
     `no1.py crew start --harness`. Nothing launched.
-  - `python3 scripts/test_no1_hermes.py` (~5s): Number One's Hermes
+  - `python3 scripts/test_no1_hermes.py` (~10s): Number One's Hermes
     profile (docs/design/hermes-harness.md) - `scripts/no1_hermes_guard.py`,
     the pre_tool_call hook, as Hermes runs it, on engineer.py's
     `no1_denies()` and the shadow rule (the danger scripts, the secrets,
     the checkouts, git's writes and no1.py's refused; the reads passing);
     `scripts/no1_hermes_seed.py` on a scratch profile home with a stand-in
     no1.py: SOUL, USER, MEMORY within their limits, the skills, the guard's
-    rules, a re-seed keeping Number One's own memory entry, `--live`. No
-    hermes config touched.
+    rules, a re-seed keeping Number One's own memory entries (never
+    dropped: a file over its limit unwritten with exit 1, the dry run
+    alike; the backups, the last 5; the standing orders first in USER.md;
+    an older seed's entries replaced), `--live`; the
+    API server's `.env` lines (0600, the key made once and kept, never
+    printed, `--dry-run` writing nothing), its toolset and hooks, and the
+    guard refusing the key's needles (the port's URL, the runs' routes, a
+    process's environment, the profile's `.env`) while `no1.py journal get
+    8642` passes. No hermes config touched.
   - `python3 scripts/test_brief.py` (~1s): `engineer.py brief`, a role's
     `crew/<role>.md` for the console's chat - a slug, never a path.
   - `python3 scripts/test_events.py` (~1s): `engineer.py`'s `events_of`,
@@ -1019,9 +1063,11 @@ is the JSON scanner both programs share.
   deadline - never the captain's names, family, health, places or data.
   The repo is public.
 - **Data fixes to the captain's journal** (a title trimmed, a field set,
-  a text replaced) only on the captain's word, given through Number One,
-  and only through `scripts/steward.py` in the live checkout (Number One:
-  `no1.py steward`): `get ID --json` first, one change to one entry per
+  a text replaced) only on the captain's word, and only by Number One,
+  through `scripts/steward.py` in the live checkout (`no1.py steward`).
+  An engineer has no way to the entries (its settings deny `steward.py`,
+  `no1.py` and `crew_tool.py`: hermes-reuse.md, slice 4) and asks
+  Number One in its Report. The steward: `get ID --json` first, one change to one entry per
   call, `get` again to read it back (`new kind=K title=T TEXT` makes
   an entry of his, its id printed). It writes with the steward login
   (the server's gate: the captain's kinds only), refuses a row that moved

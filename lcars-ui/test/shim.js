@@ -575,7 +575,7 @@ var document = {
   _on: {},
   _cap: {},
   createElement: function (t) { return new El(t); },
-  createRange: function () { return { selectNodeContents: function () {} }; },
+  createRange: function () { return { selectNodeContents: function () {}, setStartBefore: function (n) { this.a = n; }, setEndAfter: function (n) { this.z = n; } }; },
   execCommand: function () { return true; },
   // a capture listener on the document runs before the target's (the only
   // capture phase the page uses: chatSwShut's)
@@ -669,6 +669,8 @@ var window = {
       if (/orientation:landscape/.test(q)) return !!TEST.short;
       if (/max-width:599px\) and \(min-height:421px/.test(q)) return !!TEST.mobile && !TEST.low;
       if (/max-width:599px/.test(q)) return !!TEST.mobile;
+      // the tablet upright (iphone-duo.md 13): TEST.upright with TEST.tablet
+      if (/orientation:portrait/.test(q)) return !TEST.mobile && !!TEST.tablet && !!TEST.upright;
       if (/min-height:421px/.test(q)) return !TEST.mobile && !!TEST.tablet;
       if (/min-width:1100px/.test(q)) return !TEST.mobile && !TEST.tablet;
       if (/min-width:600px/.test(q)) return !TEST.mobile;
@@ -745,6 +747,7 @@ var performance = { now: function () { return Date.now(); } };
 // QuickJS has console.log only. The page reports its boot timings through
 // console.info; they are for a browser's devtools, so here they go nowhere.
 if (!console.info) console.info = function () {};
+if (!console.warn) console.warn = function () {};   // QuickJS has none: a failed load's raw cause goes there
 function getSelection() { return { removeAllRanges: function () {}, addRange: function () {} }; }
 function confirm(msg) { TEST.log.push("confirm: " + msg); return TEST.confirmAnswer; }
 function alert(m) { TEST.log.push("alert: " + m); }

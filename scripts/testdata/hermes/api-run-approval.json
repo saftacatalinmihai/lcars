@@ -1,0 +1,25 @@
+{
+ "object": "hermes.run",
+ "status": "waiting_for_approval",
+ "execution_generation": 1,
+ "pending_controls": [
+  {
+   "kind": "approval",
+   "prompt_id": "5f4e3d2c1b0a49388776655443322110",
+   "execution_generation": 1,
+   "command": "make check",
+   "description": "a made-up rule",
+   "choices": [
+    "once",
+    "deny",
+    "session",
+    "always"
+   ]
+  }
+ ],
+ "session_id": "api_1796728895_0a1b2c3d",
+ "admission_id": "adm_9f8e7d6c5b4a",
+ "output": "",
+ "usage": {},
+ "_doc": "Made up (no owner data), in the shapes Hermes 0.22.6's API server answered a scratch gateway with (kill.md, test_hermes_contract.py's lines a-n): GET /v1/runs/{run_id} while an approval waits."
+}

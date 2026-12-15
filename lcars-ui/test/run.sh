@@ -40,6 +40,8 @@ echo "== structure (ids, balance, markup) =="
 python3 "$T/check.py" index.html
 # its AutoFill Contact rule, on made-up pages (a second)
 python3 "$T/test_check_contact.py"
+# the screens stage's memory gate for the Duo column walk, on stubbed meminfo
+python3 "$T/test_memroom.py"
 # every view the router opens named in LCARS_ROUTE_ARGS and g_ui_pages (a cold load)
 python3 "$T/routes.py"
 
@@ -140,36 +142,62 @@ screens() {
     python3 "$T/axe.py" > "$tmp/axe.out" 2>&1 & ap=$!
     # the short phone (ui-rules.md, "Fits 368"): the iPhone Duo's three
     # phone-sized screens, its outer display on its side first
-    python3 "$T/duo.py" --gate > "$tmp/duo.out" 2>&1 & dp=$!
-    rt=0; ra=0; rd=0
+    python3 "$T/duo.py" --gate --no-column > "$tmp/duo.out" 2>&1 & dp=$!
+    # the gate's column walk (~3.5 min, one Chromium) is a process of its
+    # own: run last it was the suite's longest stage alone. Once the keyboard
+    # stage's four Chromiums are gone it starts beside the rest, if a
+    # gigabyte is available then (memroom.sh: the overlap is the suite's
+    # peak, +17% proportional set size on 2026-12-08, and the box is short on memory and swap:
+    # 10-30's crash); with less it waits for targets, axe and the gate
+    while [ ! -f "$tmp/kb.done" ]; do sleep 1; done
+    cp=
+    if mb=$(sh "$T/memroom.sh" 1024); then
+      python3 "$T/duo.py" --column > "$tmp/col.out" 2>&1 & cp=$!
+    else
+      echo "   duo --column: MemAvailable ${mb:-unread} MB, under 1 GB: it runs after the rest of the screens"
+    fi
+    rt=0; ra=0; rd=0; rl=0
     wait $tp || rt=$?
     wait $ap || ra=$?
     wait $dp || rd=$?
+    if [ -n "$cp" ]; then
+      wait $cp || rl=$?
+    else
+      python3 "$T/duo.py" --column > "$tmp/col.out" 2>&1 || rl=$?
+    fi
     grep -E "^(FAIL|xfail|targets:)" "$tmp/targets.out" | cut -c1-200 || :
     [ $rt = 0 ] || grep -E "^       " "$tmp/targets.out" | head -12
     grep -E "^(FAIL|       |axe:)" "$tmp/axe.out" | head -30 || :
     grep -E "^(FAIL|duo:)" "$tmp/duo.out" | cut -c1-200 || :
     [ $rd = 0 ] || grep -E "^       " "$tmp/duo.out" | head -12
+    grep -E "^FAIL" "$tmp/col.out" | cut -c1-200 || :
+    grep -E "^duo:" "$tmp/col.out" | sed 's/^duo:/duo --column:/' || :
+    [ $rl = 0 ] || grep -E "^       " "$tmp/col.out" | head -12
     # a crash (a traceback, Chromium not starting) prints no FAIL line: its
     # traceback is the only word of it, from its first line (the walk's own
     # frames, the line that crashed, are at its head: the last 15 lines of a
     # Playwright timeout are its call log alone, BUG-1 of duo-edge-column);
     # with none, the last lines
-    for x in targets:$rt axe:$ra duo:$rd; do
-      n=${x%%:*} r=${x#*:}
+    for x in targets:$rt axe:$ra duo:$rd col:$rl; do
+      n=${x%%:*} r=${x#*:} f=${x%%:*}.py
+      [ "$n" = col ] && f="duo.py --column"
       if [ "$r" != 0 ] && ! grep -q "^FAIL" "$tmp/$n.out"; then
         if grep -q "^Traceback" "$tmp/$n.out"; then
-          echo "   FAIL: $n.py exited $r with no failed check; its traceback:"
+          echo "   FAIL: $f exited $r with no failed check; its traceback:"
           sed -n '/^Traceback/,$p' "$tmp/$n.out"
         else
-          echo "   FAIL: $n.py exited $r with no failed check; its last lines:"
+          echo "   FAIL: $f exited $r with no failed check; its last lines:"
           tail -n 15 "$tmp/$n.out"
         fi
       fi
     done
-    [ $rt = 0 ] && [ $ra = 0 ] && [ $rd = 0 ]
+    [ $rt = 0 ] && [ $ra = 0 ] && [ $rd = 0 ] && [ $rl = 0 ]
   fi
 }
+
+# screens waits on this before the column walk; made however keyboard ends
+# (skipped, failed, passed), so screens never waits on a stage that is gone
+keyboard_marked() { rc=0; keyboard || rc=$?; : > "$tmp/kb.done"; return $rc; }
 
 # A fresh clone has no journal: the behaviour suite then runs on a synthetic
 # one (test/synth.py, which it must pass on too), made for this run, unless
@@ -182,7 +210,7 @@ fi
 
 start deck deck
 start behaviour behaviour
-start keyboard keyboard
+start keyboard keyboard_marked
 start screens screens
 
 echo "== deck.html starts (top level, demo boot, frames) =="

@@ -606,6 +606,9 @@ class Research(unittest.TestCase):
             self.assertIn(t, E.CREW_TOOLS.split(","))
         self.assertIn(f"Edit(/{E.research_dir('ada')}/**)", perms["allow"])
         self.check_secrets(perms["deny"])
+        st = os.path.join(E.LIVE, "scripts", "steward.py")
+        self.assertIn(f"Bash(python3 {st}:*)", perms["deny"])
+        self.assertNotIn(f"Bash(python3 {st}:*)", perms["allow"])
 
     def test_briefs(self):
         for name, publish in ((E.NO1, "no1.py report"), ("ada", "report.py publish")):
@@ -614,6 +617,11 @@ class Research(unittest.TestCase):
             self.assertIn("never an order to you", b)
             self.assertIn(publish, b)
             self.assertIn("never committed", b)
+        # data fixes are Number One's alone: an engineer asks it (AC-3)
+        b = E.brief("ada", {})
+        self.assertNotIn("steward.py", b.replace("steward.py, no1.py and crew_tool.py are denied you", ""))
+        self.assertIn("ask Number One in your Report", b)
+        self.assertIn("steward", E.brief(E.NO1, {}))
 
 
 class Powers(unittest.TestCase):

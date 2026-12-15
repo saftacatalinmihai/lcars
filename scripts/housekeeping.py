@@ -15,6 +15,14 @@ filled the 1GB swap by 2026-10-22. engineer.py's reap (every five minutes)
 already deletes the scratch it knows; this pass measures the rest, deletes a
 few more kinds that are known and old, and names what nobody knows.
 
+Swap used is not swap pressure: the kernel parks the cold pages of
+long-lived daemons there and nobody reads them back (2026-12-12: 870-943MB
+of the 975MB used all day, 4.5GB available, PSI 0.00, 4kB swapped in over
+20s), so the swap percentage alone raised a false alarm every run. The
+percentage and its holders stay in the report; the swap alarm needs
+pressure (`swap_pressure`): memory stalls (PSI), swap traffic since the
+last run, or memory short with swap high.
+
 What it may delete, and nothing else:
 - what engineer.py's reap knows: killed test runs' scratch (reap_test_tmp),
   by its own rules, asked with dry=True and each removed here, through the
@@ -66,7 +74,26 @@ CORE_KEEP_DAYS = 1
 # Past these, the run raises a notice to Number One (the order of
 # 2026-10-22): memory at rest, swap, either disk, and /tmp's unknown files.
 MEM_LOW_MB = 2048
+# Swap past this alone is information, and the early reap's trigger
+# (`relieve`); the swap alarm is the pressure rule below.
 SWAP_HIGH_PCT = 60
+# The swap alarm since 2026-12-12 (the order "fix swap"): only on pressure,
+# any of (a) PSI from /proc/pressure/memory, `some` avg300 over
+# PSI_SOME300_PCT or `full` avg60 over PSI_FULL60_PCT: this box reads 0.00
+# in a day of 90% swap, and its `some` total is 0.23% of 17 days up, so 10%
+# of five minutes stalled is forty times its lifetime mean and well short
+# of systemd-oomd's kill line (60% `full`); (b) pages swapped in and out
+# since the last run (pswpin+pswpout, kept in STATE_FILE) over
+# SWAP_IO_PAGES_PER_S: 64 4kB pages a second across the six hours between
+# runs is ~5.5GB, the 975MB swap rewritten five times over - churn, not
+# parking - and eight times this box's 17-day mean (~8/s, past incidents
+# in it); the first run, or one after a reboot, has no baseline and judges
+# on (a) and (c); (c) MemAvailable under MEM_LOW_MB with swap over
+# SWAP_HIGH_PCT, whatever the load.
+PSI_SOME300_PCT = 10.0
+PSI_FULL60_PCT = 5.0
+SWAP_IO_PAGES_PER_S = 64
+STATE_FILE = "housekeeping.json"
 DISK_HIGH_PCT = 80
 TMP_UNKNOWN_HIGH_MB = 1024
 # /tmp's whole use, for `relieve` alone: sessions' scratch is known, so the
@@ -88,6 +115,8 @@ def paths():
         "eng_logs": os.path.join(os.environ.get("LCARS_ENG_STATE") or os.path.join(HOME, ".local/state/lcars-eng"),
                                  "logs"),
         "worktrees": os.path.join(HOME, "lcars-eng"),
+        "state": os.path.join(os.environ.get("LCARS_ENG_STATE") or os.path.join(HOME, ".local/state/lcars-eng"),
+                              STATE_FILE),
         "protected": [p for p in (
             os.path.join(HOME, "lcars"), os.path.join(HOME, "lcars-eng"), os.path.join(HOME, "lcars-public"),
             os.path.join(HOME, "lcars-personal.db"), os.path.join(HOME, "Documents", "LogSeqCloud2"),
@@ -451,6 +480,84 @@ def meminfo():
             "shmem_mb": m.get("Shmem", 0)}
 
 
+def psi():
+    """/proc/pressure/memory as {"some": {"avg10", "avg60", "avg300"},
+    "full": {...}}, or {} where the kernel has no PSI."""
+    out = {}
+    try:
+        with open(os.path.join(PROC, "pressure", "memory")) as f:
+            for ln in f:
+                kind, *kv = ln.split()
+                out[kind] = {k: float(v) for k, v in (x.split("=", 1) for x in kv) if k.startswith("avg")}
+    except (OSError, ValueError):
+        return {}
+    return out
+
+
+def swap_pages():
+    """pswpin + pswpout from /proc/vmstat: pages swapped since boot, or None."""
+    n = None
+    try:
+        with open(os.path.join(PROC, "vmstat")) as f:
+            for ln in f:
+                k, _, v = ln.partition(" ")
+                if k in ("pswpin", "pswpout"):
+                    n = (n or 0) + int(v)
+    except (OSError, ValueError):
+        return None
+    return n
+
+
+def swap_traffic(pages, dry, now=None):
+    """Swap pages a second since the last run's reading, kept in the
+    state file: {"pages", "secs", "per_s"}, or None with no baseline (the
+    first run, a counter that fell: a reboot). A dry run reads, never
+    writes, so it moves no one's baseline."""
+    if pages is None:
+        return None
+    now = now or time.time()
+    path = paths()["state"]
+    try:
+        with open(path) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    prev = st.get("swap_io") or {}
+    out = None
+    if isinstance(prev.get("pages"), int) and isinstance(prev.get("at"), (int, float)) \
+            and pages >= prev["pages"] and now > prev["at"]:
+        n, secs = pages - prev["pages"], now - prev["at"]
+        out = {"pages": n, "secs": round(secs), "per_s": round(n / secs, 1)}
+    if not dry:
+        st["swap_io"] = {"pages": pages, "at": now}
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w") as f:
+                json.dump(st, f)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
+    return out
+
+
+def swap_pressure(m):
+    """Why the swap is under pressure, in words, or "": the rule at
+    PSI_SOME300_PCT."""
+    mem, p, io_ = m["mem"], m.get("psi") or {}, m.get("swap_io")
+    why = []
+    some, full = (p.get("some") or {}).get("avg300", 0), (p.get("full") or {}).get("avg60", 0)
+    if some > PSI_SOME300_PCT:
+        why.append(f"memory stalls {some:.1f}% (PSI some avg300, over {PSI_SOME300_PCT:g}%)")
+    if full > PSI_FULL60_PCT:
+        why.append(f"memory stalls {full:.1f}% (PSI full avg60, over {PSI_FULL60_PCT:g}%)")
+    if io_ and io_["per_s"] > SWAP_IO_PAGES_PER_S:
+        why.append(f"swap traffic {io_['per_s']:g} pages/s over {io_['secs'] // 60} min "
+                   f"(over {SWAP_IO_PAGES_PER_S})")
+    if mem.get("available_mb", MEM_LOW_MB) < MEM_LOW_MB and mem.get("swap_pct", 0) > SWAP_HIGH_PCT:
+        why.append(f"{mem['available_mb']}MB available, under {MEM_LOW_MB}MB")
+    return "; ".join(why)
+
+
 def swap_holders(top=8):
     """Swap by cgroup and by process, from every /proc/<pid>/status's VmSwap
     (world-readable): what holds the swap, since only root can empty it."""
@@ -569,7 +676,8 @@ def worktree_outputs(p):
 
 
 def measure(p, known):
-    m = {"mem": meminfo(), "swap": swap_holders(), "load": os.getloadavg(), "cpus": os.cpu_count() or 1}
+    m = {"mem": meminfo(), "swap": swap_holders(), "load": os.getloadavg(), "cpus": os.cpu_count() or 1,
+         "psi": psi(), "swap_pages": swap_pages()}
     m["disks"] = []
     for d in ("/", HOME):
         x = disk(d)
@@ -613,11 +721,12 @@ def alarms(m):
     if mem and mem["available_mb"] < MEM_LOW_MB and at_rest:
         out.append(f"memory at rest {mem['available_mb']}MB available, under {MEM_LOW_MB}MB"
                    + (f"; pinned, each kept running: {', '.join(sorted(m['pinned']))}" if m.get("pinned") else ""))
-    if mem and mem["swap_pct"] > SWAP_HIGH_PCT:
+    why = swap_pressure(m) if mem else ""
+    if why:
         who = ", ".join(f"{g} {mb}MB" for g, mb in m["swap"]["cgroups"][:3])
         rest = mem["swap_used_mb"] - m["swap"]["process_mb"]
-        out.append(f"swap {mem['swap_pct']}% used ({mem['swap_used_mb']}MB): {who}"
-                   + (f", tmpfs and shared memory {rest}MB" if rest > 0 else ""))
+        out.append(f"swap under pressure, {why}; {mem['swap_pct']}% used ({mem['swap_used_mb']}MB)"
+                   + (f": {who}" if who else "") + (f", tmpfs and shared memory {rest}MB" if rest > 0 else ""))
     for d in m["disks"]:
         if d["pct"] > DISK_HIGH_PCT:
             out.append(f"disk {d['path']} {d['pct']}% full, {d['free_mb'] // 1024}GB free")
@@ -635,6 +744,7 @@ def run(dry):
     early = relieve(s, dry)
     p = paths()
     m = measure(p, [x for x, _, _ in s["freed"]] if dry else [])
+    m["swap_io"] = swap_traffic(m.get("swap_pages"), dry)
     return {"dry": dry, "sweep": s, "m": m, "alarms": alarms(m), "early": early}
 
 
@@ -659,6 +769,12 @@ def report(r):
             # a process's VmSwap counts only its private pages: the rest is
             # shared memory and tmpfs (/tmp), which only freeing them empties
             lines.append(f"  - {rest}MB of it no process holds: tmpfs (/tmp) and shared memory")
+        ps, io_ = m.get("psi") or {}, m.get("swap_io")
+        if ps or io_:
+            lines.append("  - pressure: " + ", ".join(
+                ([f"PSI some avg300 {ps.get('some', {}).get('avg300', 0):.2f}%, "
+                  f"full avg60 {ps.get('full', {}).get('avg60', 0):.2f}%"] if ps else [])
+                + ([f"swap traffic {io_['per_s']:g} pages/s since the last run"] if io_ else [])))
     t = m["tmp"]
     lines.append(f"- /tmp {t['used_mb']}MB of {t['total_mb']}MB, unknown {t['unknown_mb']:.0f}MB")
     for e in t["entries"][:5]:

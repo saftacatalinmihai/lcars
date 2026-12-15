@@ -753,6 +753,31 @@ def run(b, size, vp, mob):
     if mob:
         ok(a["openH"] >= 44, f"Open the room 44px tall ({a['openH']})")
     shot(page, f"{size}-2f-answered")
+    # a long answer (a story he asked to hear, 2,000 characters): never cut,
+    # said in parts, each once the agent has said the one before
+    story, n = "", 0
+    while len(story) < 2000:
+        n += 1
+        story += f"Sentence {n} of the example story, where a lamp is lit on a quiet hill. "
+    story = story[:2000].rsplit(" ", 1)[0] + "."
+    page.evaluate("window.__fd.opts.onModeChange({ mode: 'speaking' })")    # the first answer said
+    page.evaluate("window.__fd.opts.onModeChange({ mode: 'listening' })")
+    seen["evs"].append({"r": "them", "t": story, "at": time.time(), "_o": 11})
+    seen["next"] = 12
+    page.wait_for_function("window.__fd.said.some(t => /^\\[ship\\] Number One's answer is in, a long one/.test(t))", timeout=10000)
+    page.wait_for_timeout(2000)                      # quiet, and the agent has not spoken yet
+    ok(not page.evaluate("window.__fd.said.some(t => /^\\[ship\\] Part 2/.test(t))"), "long answer: part two waits for the agent to say part one")
+    page.evaluate("window.__fd.opts.onModeChange({ mode: 'speaking' })")
+    page.evaluate("window.__fd.opts.onModeChange({ mode: 'listening' })")
+    page.wait_for_function("window.__fd.said.some(t => /^\\[ship\\] Part 2 of 2/.test(t))", timeout=10000)
+    lg = page.evaluate("""s => ({ said: window.__fd.said.filter(t => /^\\[ship\\] (Number One's answer is in, a long|Part 2 of 2)/.test(t)),
+      told: window.__fd.told.some(t => t.includes(s)), bar: document.querySelector('#fdorders').textContent.includes(s) })""", story)
+    parts = [t.split("all of it: ", 1)[1] if "all of it: " in t else t.split("): ", 1)[1] for t in lg["said"]]
+    ok(" ".join(parts) == story and all(len(p) <= 1200 for p in parts),
+       f"long answer: all 2,000 characters reach the agent in order, in {len(parts)} parts, none cut")
+    ok("word for word" in lg["said"][0] and "briefly, in your own words" in lg["said"][0],
+       "long answer: a text he asked for read word for word, a short answer still brief")
+    ok(lg["told"] and lg["bar"], "long answer: whole in the contextual update and on the bar")
     # slice 5: a message to an engineer by surname - who and their state on
     # the bar, held for his yes, sent into their room, the answer said
     msg = "Check the example widget before lunch."

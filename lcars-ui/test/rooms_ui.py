@@ -173,6 +173,81 @@ def seed(srv):
                                       "content": R.content(text, rm, to), "done_bool": done})
 
 
+def room_edit(p, srv, rid, line, shot):
+    """chat-edit-copy: Edit on his room message against the real server - a
+    refused write and Retry, then the row moved by another writer between
+    the page's read and its guarded PATCH (a 412)."""
+    row = lambda: api(srv, "GET", f"/entries/{rid}")[1]
+    bub = f"[...document.querySelectorAll('.chth .chlog .rmm.me')].find(m => m._m.id === {rid})"
+    path = f"**/entries/{rid}"
+
+    def edit(words, draft):
+        p.fill(".chth .chbox", draft)
+        p.evaluate(f"(() => {{ const m = {bub}; m.scrollIntoView({{ block: 'center' }}); m.classList.add('act'); }})()")
+        p.tap(".chth .chlog .rmm.act [data-msgedit]")
+        p.fill(".chth .chbox", words)
+        n = len(msgs(srv))
+        p.tap(".chth .chsend")
+        got = p.evaluate(f"[{bub}.textContent, document.querySelector('.chth .chbox').value]")
+        check(words in got[0] and "edited" in got[0] and got[1] == draft, f"AC-3: a room's bubble corrected, the draft back ({got})")
+        p.wait_for_function("rm.pend.length === 0", timeout=10000)
+        new = msgs(srv)[n:]
+        check(len(new) == 1 and new[0]["title"].startswith("captain → no1 #deck: Correction to my message of") and words in new[0]["content"],
+              f"AC-3: one correction, to whom the first went ({[x['title'] for x in new]})")
+
+    def refuse(route):
+        if route.request.method != "PATCH":
+            return route.fallback()
+        route.fulfill(status=500, content_type="application/json", body='{"error":"no room on the disk"}')
+    p.route(path, refuse)
+    edit("The stools, as built.", "a draft")
+    p.wait_for_selector(".chth .chlog [data-rmedit]", timeout=10000)
+    check("The stools" not in row()["content"], "AC-4: the refused write changed nothing on the server")
+    shot("4c-edit-refused")
+    p.unroute(path, refuse)
+    p.tap(".chth .chlog [data-rmedit]")
+    p.wait_for_function("!document.querySelector('.chth .chlog [data-rmedit]') && !rm.edit.size", timeout=10000)
+    r = row()
+    check(r["title"].endswith("#deck: The stools, as built.") and r["content"].startswith("room:: deck\nedited:: ") and line in r["content"],
+          f"AC-4: Retry: the row's title and text, its header and its file kept ({r['title']!r}, {r['content']!r})")
+    codes = []
+
+    def race(route):
+        if route.request.method != "PATCH":
+            return route.fallback()
+        if not codes:
+            # another writer, after the page's read; stamps are whole seconds,
+            # so it writes until its own is not the one the page read
+            seen = route.request.post_data_json["if_modified"]
+            text = row()["content"].replace("edited:: ", "src:: elsewhere\nedited:: ", 1)
+            while row()["last_modified_at_utc"] == seen:
+                api(srv, "PATCH", f"/entries/{rid}", {"content": text})
+        res = route.fetch()
+        codes.append(res.status)
+        route.fulfill(response=res)
+    p.route(path, race)
+    edit("The benches, as built.", "")
+    p.wait_for_function("!rm.edit.size", timeout=10000)
+    p.unroute(path, race)
+    r = row()
+    check(codes == [412, 200] and "src:: elsewhere\n" in r["content"] and "The benches, as built." in r["content"] and r["content"].count("edited::") == 1,
+          f"AC-4: a 412 read again, the other writer's line kept ({codes}, {r['content']!r})")
+    shot("4c-edited")
+    # another device: the mark from the row alone
+    ctx = p.context.browser.new_context(viewport={"width": W, "height": H}, has_touch=True, is_mobile=True)
+    try:
+        keys = p.evaluate("['lcars.cfg', 'lcars.deck.engkey'].map(k => [k, localStorage.getItem(k)])")
+        ctx.add_init_script(f"for (const [k, v] of {json.dumps(keys)}) localStorage.setItem(k, v);")
+        q = ctx.new_page()
+        q.goto(p.url)
+        q.wait_for_function(f"typeof rmOn === 'function' && rmOn() === 'deck' && !!({bub})", timeout=20000)
+        got = q.evaluate(f"(() => {{ const m = {bub}; return [m.querySelector('.chbub').textContent, m.textContent, !!m.querySelector('.chimg img')]; }})()")
+        check("The benches, as built." in got[0] and "edited" in got[1] and "edited::" not in got[1] and got[2],
+              f"AC-4: another device shows it edited, with its picture ({got})")
+    finally:
+        ctx.close()
+
+
 def run(b, srv, shots):
     ctx = b.new_context(viewport={"width": W, "height": H}, device_scale_factor=3, has_touch=True, is_mobile=True)
     cfg = {"base": f"http://127.0.0.1:{srv.port}", "user": F.USER, "pass": F.PASS}
@@ -196,7 +271,7 @@ def run(b, srv, shots):
         p.wait_for_function("typeof openRooms === 'function' && st.all.some(e => e.kind === 'crew_msg')", timeout=20000)
         # 1. the door
         p.evaluate("chatsUp(); chatsList(); engListFetch(true)")
-        p.wait_for_selector("#chrows [data-rmsec]", timeout=5000)
+        p.wait_for_selector("#chrows [data-sec=rooms]", timeout=5000)
         p.wait_for_selector("#chrows [data-id^=room-]", state="attached", timeout=5000)
         check(not p.query_selector("#chrows [data-rooms]") and url() == "/ui/chats", f"the Chats list: a Rooms section, no pill ({url()})")
         p.wait_for_function("document.querySelectorAll('#chrows [data-id^=room-]').length >= 4", timeout=5000)
@@ -253,6 +328,7 @@ def run(b, srv, shots):
         p.wait_for_function(f"(() => {{ const i = {bub}?.querySelector('.chimg img'); return i && i.complete && i.naturalWidth > 0; }})()", timeout=10000)
         check(True, "its picture loads from GET /media/")
         shot("4b-file")
+        room_edit(p, srv, new[0]["id"], line, shot)
         # 3. To an engineer not in the seat: waiting for the seat
         p.tap(".chth .chtochip")
         p.wait_for_selector(".chth .chsheet [data-rmto=kim-x]", timeout=3000)
@@ -300,12 +376,12 @@ def run(b, srv, shots):
         check(len(made) == 1 and made[0]["title"] == "Motion graphics" and not made[0]["done_bool"], f"its row ({made})")
         p.tap(".chth .chmore")
         p.tap(".chth .chsheet [data-act=close]")
-        p.wait_for_selector("#chrows details[data-rmclosed]", timeout=10000)
+        p.wait_for_selector("#chrows details[data-fold=rmclosed]", timeout=10000)
         p.wait_for_function("!rm.ov.size", timeout=10000)
         made = [r for r in rooms(srv) if "id:: motion-graphics" in (r.get("content") or "")]
         check(made and made[0]["done_bool"] == 1, "Close: its row done, the room under Closed")
-        p.tap("#chrows details[data-rmclosed] summary")
-        p.tap("#chrows details[data-rmclosed] [data-id=room-motion-graphics]")
+        p.tap("#chrows details[data-fold=rmclosed] summary")
+        p.tap("#chrows details[data-fold=rmclosed] [data-id=room-motion-graphics]")
         p.wait_for_selector(".chth .chmore", timeout=3000)
         p.tap(".chth .chmore")
         p.tap(".chth .chsheet [data-act=reopen]")
@@ -317,12 +393,12 @@ def run(b, srv, shots):
         # (a settings entry titled rooms), the row under Archived; Restore
         p.tap(".chth .chhdr .chback")
         p.wait_for_selector("#chrows", timeout=3000)
-        p.tap("#chrows details[data-rmcrew] summary")
+        p.tap("#chrows details[data-fold=rmcrew] summary")
         p.tap("#chrows [data-id=room-obrien-x]")
         p.wait_for_selector(".chth .chmore", timeout=3000)
         p.tap(".chth .chmore")
         p.tap(".chth .chsheet [data-act=arch]")
-        p.wait_for_selector("#chrows details[data-rmarchd] [data-id=room-obrien-x]", state="attached", timeout=3000)
+        p.wait_for_selector("#chrows details[data-fold=rmarch] [data-id=room-obrien-x]", state="attached", timeout=3000)
         check(True, "Archive: the room off the list at once, under Archived")
         p.wait_for_function("!rm.arch.size", timeout=10000)
         st, rows = api(srv, "GET", "/entries?kind=settings&limit=50")
@@ -330,11 +406,11 @@ def run(b, srv, shots):
         check(len(mark) == 1 and json.loads(mark[0]["content"]).get("archived") == ["obrien-x"],
               f"the mark in the journal: settings 'rooms', archived [obrien-x] ({[m.get('content') for m in mark]})")
         shot("7b-archived")
-        p.tap("#chrows details[data-rmarchd] summary")
-        p.tap("#chrows details[data-rmarchd] [data-id=room-obrien-x]")
+        p.tap("#chrows details[data-fold=rmarch] summary")
+        p.tap("#chrows details[data-fold=rmarch] [data-id=room-obrien-x]")
         p.tap(".chth .chmore")
         p.tap(".chth .chsheet [data-act=unarch]")
-        p.wait_for_function("!document.querySelector('#chrows details[data-rmarchd]') && !rm.arch.size", timeout=10000)
+        p.wait_for_function("!document.querySelector('#chrows details[data-fold=rmarch]') && !rm.arch.size", timeout=10000)
         st, rows = api(srv, "GET", "/entries?kind=settings&limit=50")
         mark = [r for r in rows if r["title"] == "rooms"] if st == 200 else []
         check(mark and json.loads(mark[0]["content"]).get("archived") == [], "Restore: back on the list, out of the entry")
@@ -356,13 +432,13 @@ def run(b, srv, shots):
         p.evaluate("openRooms('deck')")
         p.wait_for_function("rmOn() === 'deck'", timeout=3000)
         p.keyboard.press("Escape")
-        p.wait_for_function("!rmOn() && !!document.querySelector('#chrows [data-rmsec]')", timeout=3000)
+        p.wait_for_function("!rmOn() && !!document.querySelector('#chrows [data-sec=rooms]')", timeout=3000)
         check(True, "Escape: a room to the list")
         p.keyboard.press("Escape")
         p.wait_for_function("!document.querySelector('#ov').classList.contains('on')", timeout=3000)
         check(True, "Escape again: out")
         p.evaluate("openRooms()")
-        p.wait_for_selector("#chrows [data-rmsec]", timeout=3000)
+        p.wait_for_selector("#chrows [data-sec=rooms]", timeout=3000)
         p.keyboard.press("Escape")
         p.wait_for_function("!document.querySelector('#ov').classList.contains('on')", timeout=3000)
         check(True, "opened from the journal: Escape closes it")
@@ -408,14 +484,14 @@ def run_desk(b, srv, shots):
         p.click("#chrows [data-id=room-deck]")
         p.wait_for_selector(".chth .chlog .rmm", timeout=5000)
         room = box("#dlg .chth")
-        check(p.is_visible("#chrows [data-rmsec]") and room and room[1] > 1280 * 0.6,
+        check(p.is_visible("#chrows [data-sec=rooms]") and room and room[1] > 1280 * 0.6,
               f"desk: a room in the right pane, most of the screen ({room}), the list still beside it")
         check(p.evaluate("document.querySelector('#chrows [data-id=room-deck]').classList.contains('on')"), "desk: the open room's row marked")
         check(p.is_visible(".chth .chtochip") and p.is_visible(".chth .chbox"), "desk: the box and its To chip in the room's pane")
         check(not p.is_visible(".chth .chhdr .chback"), "desk: no ‹ in the room, the list beside it (5c)")
         if shots:
             p.screenshot(path=str(shots / "8-desk.png"))
-        p.click("#chrows details[data-rmcrew] summary")
+        p.click("#chrows details[data-fold=rmcrew] summary")
         p.click("#chrows [data-id=room-main]")
         p.wait_for_function("location.pathname === '/ui/chats/room-main' && document.querySelector('.chth .chhdr .chtitle').textContent === \"Number One's room\"",
                             timeout=3000)

@@ -77,12 +77,43 @@ INBOX_JS = """() => {
   const log = document.querySelector('.chth .chlog'); log.scrollTop = log.scrollHeight;
 }"""
 
+STACK_JS = """() => {
+  for (const [n, c] of [[4, 'and when that is done, look at why the rail jumps on a day with no entries, on the phone and on the desk, before Friday'],
+                        [5, 'and the tests']]) {
+    const at = new Date(Date.now()).toISOString().slice(0, 19).replace('T', ' ');
+    const r = { id: 980000 + n, kind: 'crew_inbox', title: 'reyes-a1 ← captain: ' + c, content: c,
+                created_at_utc: at, last_modified_at_utc: at, deleted: 0, done_bool: 0, content_length: c.length };
+    st.all.unshift(r); st.byId.set(r.id, r);
+  }
+  engInboxFollow(); chatDraw();
+}"""
+STACK_STATES_JS = """() => {
+  const ws = chat.eng.waits;
+  const wb = chat.eng.wb = new Map(), holder = (eng.seat || {}).holder || '';
+  wb.set(ws[0].inbox, { s: 'taking back…', busy: true });
+  wb.set(ws[1].inbox, { s: 'delivered already', lm: st.byId.get(ws[1].inbox).last_modified_at_utc, holder });
+  chatDraw();
+  const l = document.querySelector('.chth .chlog'); l.scrollTop = 0;
+  chatJumpPaint(l, l.children.length, l.children.length - 2);
+  toast('taken back: your words are in the box', false, { label: 'Undo', fn: () => {} });
+}"""
+
+# their plan (chat.md 2.15): a TodoWrite list over the stack, folded or open
+PLAN_JS = """(open) => {
+  hideToast(); chat.eng.wb.clear();
+  engFold(chat.eng, [{ r: 'tool', t: 'TodoWrite', n: 'TodoWrite', plan: [['c', 'Read the rail code'],
+    ['c', 'Find why a day with no entries jumps'], ['i', 'Fix the jump on the phone and the desk'],
+    ['p', 'Run the behaviour suite'], ['p', 'Write the changelog fragment']] }]);
+  engPlanFold(open); chatDraw();
+  const l = document.querySelector('.chth .chlog'); l.scrollTop = l.scrollHeight;
+}"""
+
 
 def threads(ids):
     ls = [{"id": "computer-1", "at": MS - 300e3, "unread": 1, "model": "sonnet",
            "msgs": [{"role": "user", "text": "what did I log about the bike this month?"},
-                    {"role": "asst", "parts": [{"t": "tool", "label": "lcars-cli list --kind ride", "state": "ok"},
-                                               {"t": "tool", "label": "lcars-cli search bike", "state": "ok"},
+                    {"role": "asst", "parts": [{"t": "tool", "name": "Bash", "input": {"command": "lcars-cli list --kind ride"}, "state": "ok", "ms": 820},
+                                               {"t": "tool", "name": "Bash", "input": {"command": "lcars-cli search bike"}, "state": "ok", "ms": 1340},
                                                {"t": "text", "s": MD.format(**ids)}],
                      "meta": "sonnet · 4.2s · $0.01"},
                     {"role": "user", "text": "and the week before?"},
@@ -212,6 +243,41 @@ class Rig:
         pg.evaluate(INBOX_JS)
         pg.wait_for_timeout(500)
         self.shot(pg, f"inbox-{size}")
+        # the stack's states (chat.md 2.14): three of his waiting (one long,
+        # the list scrolling), taking back, not taken back with Retry, the
+        # toast over it, Latest with it up; on a phone, a short screen too
+        pg.evaluate(STACK_JS)
+        pg.wait_for_timeout(300)
+        self.shot(pg, f"stack-{size}")
+        pg.evaluate(STACK_STATES_JS)
+        pg.wait_for_timeout(400)
+        self.shot(pg, f"stack-states-{size}")
+        if size == "phone":
+            vp = pg.viewport_size
+            pg.set_viewport_size({"width": vp["width"], "height": 520})
+            pg.wait_for_timeout(400)
+            self.shot(pg, f"stack-short-{size}")
+            pg.set_viewport_size(vp)
+        pg.evaluate(PLAN_JS, False)
+        pg.wait_for_timeout(300)
+        self.shot(pg, f"plan-{size}")
+        pg.evaluate(PLAN_JS, True)
+        pg.wait_for_timeout(300)
+        self.shot(pg, f"plan-open-{size}")
+        if size == "phone":
+            vp = pg.viewport_size
+            pg.set_viewport_size({"width": vp["width"], "height": 520})
+            pg.wait_for_timeout(400)
+            self.shot(pg, f"plan-short-{size}")
+            # the Duo's 594x368 with the plan open and the stack up: what the log keeps
+            pg.set_viewport_size({"width": 594, "height": 368})
+            pg.wait_for_timeout(400)
+            self.shot(pg, f"plan-368-{size}")
+            print("  the log at 594x368, the plan open and the stack up: %dpx" %
+                  pg.evaluate("() => document.querySelector('.chth .chlog').clientHeight"), flush=True)
+            pg.set_viewport_size(vp)
+        pg.evaluate("() => { engFold(chat.eng, [{ r: 'tool', t: 'TodoWrite', n: 'TodoWrite', plan: [['c', 'done']] }]); engPlanFold(false); }")
+        pg.evaluate("() => { chat.eng.wb.clear(); for (const n of [4, 5]) { const r = st.byId.get(980000 + n); r.done_bool = 1; } hideToast(); engInboxFollow(); chatDraw(); }")
         b(pg, "chats/eng-mendez-b2")
         pg.wait_for_timeout(500)
         self.shot(pg, f"engineer-working-{size}")
@@ -284,6 +350,11 @@ class Rig:
         pg.evaluate("() => { const r = [...document.querySelectorAll('#chrows .chrow')].pop(); r && r.scrollIntoView({block: 'end'}); }")
         pg.wait_for_timeout(300)
         self.shot(pg, f"list-crew-{size}")
+        # every section folded: the headings, their counts and marks
+        if pg.evaluate("() => typeof chatFoldSaid === 'function' && (chatFoldSaid('all', false), true)"):
+            pg.wait_for_timeout(300)
+            self.shot(pg, f"list-folded-{size}")
+            pg.evaluate("() => localStorage.removeItem('lcars.chats.folds')")
         b(pg, "chats")
         pg.click("#chnew")
         pg.wait_for_timeout(500)
@@ -378,8 +449,8 @@ class Rig:
         sel = lambda old, now: old if not pg.evaluate(new) else now
         b(pg, "rooms")
         pg.wait_for_timeout(600)
-        pg.evaluate("() => { const d = document.querySelector('#chrows details[data-rmcrew]'); if (d) d.open = true;"
-                    " const h = document.querySelector('#chrows [data-rmsec]'); h && h.scrollIntoView({block: 'start'}); }")
+        pg.evaluate("() => { const d = document.querySelector('#chrows details[data-fold=rmcrew]'); if (d) d.open = true;"
+                    " const h = document.querySelector('#chrows [data-sec=rooms]'); h && h.scrollIntoView({block: 'start'}); }")
         pg.wait_for_timeout(300)
         self.shot(pg, f"rooms-list-{size}")
         b(pg, "rooms/deck")
@@ -441,10 +512,10 @@ class Rig:
             pg.wait_for_timeout(300)
         else:
             pg.click("[data-rmnewno]")
-        pg.evaluate("() => { for (const d of document.querySelectorAll('#rmlist details, #chrows details[data-rmcrew], #chrows details[data-rmclosed], "
-                    "#chrows details[data-rmarchd]')) d.open = true; }")
+        pg.evaluate("() => { for (const d of document.querySelectorAll('#rmlist details, #chrows details[data-fold=rmcrew], #chrows details[data-fold=rmclosed], "
+                    "#chrows details[data-fold=rmarch]')) d.open = true; }")
         pg.wait_for_timeout(300)
-        pg.evaluate("() => { const d = [...document.querySelectorAll('#rmlist details, #chrows details[data-rmarchd]')].pop(); d && d.scrollIntoView({block: 'end'}); }")
+        pg.evaluate("() => { const d = [...document.querySelectorAll('#rmlist details, #chrows details[data-fold=rmarch]')].pop(); d && d.scrollIntoView({block: 'end'}); }")
         pg.wait_for_timeout(200)
         self.shot(pg, f"rooms-folds-{size}")
         b(pg, "rooms/reyes-a1")

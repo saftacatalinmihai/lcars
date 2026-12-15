@@ -587,7 +587,7 @@ def rooms_view(page, size, srv, errs):
     page.evaluate("""() => { localStorage.setItem('lcars.deck.engkey', JSON.stringify('k-test-key-0123456789'));
       if (feat.map) feat.map.set('engineers', { on: true, needs: [] }); }""")
     page.wait_for_timeout(300)
-    in_list = "!!document.querySelector('#chrows [data-rmsec]') && !document.querySelector('#dlg').classList.contains('th-open')"
+    in_list = "!!document.querySelector('#chrows [data-sec=rooms]') && !document.querySelector('#dlg').classList.contains('th-open')"
 
     def door():
         force_close(page)
@@ -596,8 +596,8 @@ def rooms_view(page, size, srv, errs):
         until(page, "/\\/ui\\/?$/.test(location.pathname)", 2000)
         page.wait_for_timeout(300)
         page.evaluate("chatsUp(); chatsList(); engListFetch(true)")
-        until(page, "!!document.querySelector('#chrows [data-rmsec]')")
-        page.evaluate("document.querySelector('#chrows details[data-rmcrew]').open = true")
+        until(page, "!!document.querySelector('#chrows [data-sec=rooms]')")
+        page.evaluate("document.querySelector('#chrows details[data-fold=rmcrew]').open = true")
         tap(page, '#chrows [data-id="room-main"]', f"{size} the Rooms section's row")
         # drawn at once, its url written on the next turn: a Back before
         # that would be the step under the chats
@@ -655,10 +655,10 @@ def rooms_view(page, size, srv, errs):
     page.evaluate(js)
     until(page, "rmOn() === 'main' && location.pathname === '/ui/chats/room-main'")
     if tap(page, "#dlg .chth .chmore", f"{size} a room's ⋯") and tap(page, '#dlg .chsheet [data-act="arch"]', f"{size} a room's ⋯ Archive"):
-        check(until(page, "!!document.querySelector('#chrows details[data-rmarchd] [data-id=\"room-main\"]')"), f"{size}: the ⋯'s Archive: the room under Archived")
-        tap(page, "#chrows details[data-rmarchd] summary", f"{size} rooms' Archived fold")
-        page.evaluate("document.querySelector('#chrows details[data-rmarchd] [data-back=\"room-main\"]').click()")
-        check(until(page, "!document.querySelector('#chrows details[data-rmarchd]') && !rm.arch.size"), f"{size}: Restore: back on the list")
+        check(until(page, "!!document.querySelector('#chrows details[data-fold=rmarch] [data-id=\"room-main\"]')"), f"{size}: the ⋯'s Archive: the room under Archived")
+        tap(page, "#chrows details[data-fold=rmarch] summary", f"{size} rooms' Archived fold")
+        page.evaluate("document.querySelector('#chrows details[data-fold=rmarch] [data-back=\"room-main\"]').click()")
+        check(until(page, "!document.querySelector('#chrows details[data-fold=rmarch]') && !rm.arch.size"), f"{size}: Restore: back on the list")
     force_close(page)
     page.unroute("**/engineer**")
 

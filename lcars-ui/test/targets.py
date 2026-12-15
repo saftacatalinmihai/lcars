@@ -20,7 +20,7 @@ import sys, json, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import perf
 import code_fake
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
 
 fails = []
 def ok(c, msg):
@@ -414,8 +414,20 @@ with sync_playwright() as p:
              ("the time sheet", TIMES_JS, 700, "#dlg.times .dtpick[data-pick=rs]"),
              ("a failed time write", TIMES_JS.replace("openTimes(r);", 'openTimes(r); ts.state = "fail"; tsPaint();'), 700, "#ts_st .mini"),
              # the planner, over blocks given to the newest rows here (perf.py's journal has
-             # none): last, since the rows keep their dates for the views after it
-             ("the planner", PLAN_JS, 900, "#plbody"))
+             # none): last (below), since the rows keep their dates for the views after it
+             # the list pane's no-link and first-run states (console-polish, AC-8),
+             # drawn by the page's own functions over a long host and an empty
+             # journal lent for the paint; the planner's step redraws the list
+             # and the header before it gives the rows their dates
+             ("the no-link pane", perf.PANE_DOWN, 400, "#bRetry"),
+             ("the first-run pane", perf.PANE_NEW, 400, "#bNewFirst"),
+             ("the planner", "refresh(); paintHeadStat(st.all[0].created_at_utc); " + PLAN_JS, 900, "#plbody"))
+
+    # a view is up when its element has a size and the screen's point at its
+    # top middle is inside it (nothing over it)
+    UP = """q => { const e = document.querySelector(q), r = e && e.getBoundingClientRect();
+      return !!r && r.width > 0 && r.height > 0 && !!document.elementFromPoint(r.left + r.width / 2,
+        Math.min(innerHeight - 1, r.top + 2))?.closest(q); }"""
 
     # the agenda under the month, the week and the day; the desk's calendar
     # (the desk under a finger) is columns, with no agenda to scroll to
@@ -477,6 +489,40 @@ with sync_playwright() as p:
             return r.left < t.right && r.right > t.left && r.top < t.bottom && r.bottom > t.top; }).map(b => b.textContent); }""")
         pg.evaluate("hideToast()")
         ok(not hit, f"{name} at {pg.viewport_size['width']}px: an Undo toast up covers none of its buttons ({hit})")
+
+    # console-polish, AC-12: where quick capture's actions are drawn (under the
+    # kinds and the tags, inside the dialog) and whether its key hint shows
+    QCAP = """() => { const R = s => document.querySelector(s).getBoundingClientRect(), d = R('#dlg');
+      const below = Math.max(R('#qc_kinds').bottom, R('#qc_tags').bottom), bs = ['#qc_full', '#qc_cancel', '#qc_ok'].map(R);
+      const h = document.querySelector('#dlg .hint .kbonly');
+      return { under: bs.every(r => r.height > 0 && r.top >= below - 0.5),
+               inside: bs.every(r => r.left >= d.left - 0.5 && r.right <= d.right + 0.5 && r.bottom <= Math.min(d.bottom, innerHeight) + 0.5),
+               hint: !!h && h.getClientRects().length > 0 }; }"""
+
+    # console-polish, AC-8: the pane's no-link and first-run states as drawn -
+    # the page no wider than the screen, the state's buttons 44px each way
+    # under a finger, the words by the cause and by the device
+    PANE = """() => { const e = document.querySelector('#list .empty');
+      return { wide: document.scrollingElement.scrollWidth - innerWidth, text: e ? e.innerText : '',
+               inside: !!e && e.getBoundingClientRect().right <= innerWidth + 0.5,
+               btns: e ? [...e.querySelectorAll('button')].map(b => { const r = b.getBoundingClientRect();
+                 return [b.textContent.trim(), Math.round(r.width), Math.round(r.height), r.left >= 0 && r.right <= innerWidth]; }) : [] }; }"""
+
+    def pane(name):
+        w = pg.viewport_size["width"]
+        finger = pg.evaluate("matchMedia('(pointer:coarse)').matches")
+        s = pg.evaluate(PANE)
+        want = ["Retry", "Settings"] if "no-link" in name else ["Write the first entry"]
+        ok(s["wide"] <= 0 and s["inside"], f"AC-8: {name} at {w}px is no wider than the screen ({s['wide']}px over)")
+        ok([b[0] for b in s["btns"]] == want and all(b[3] and (not finger or (b[1] >= 44 and b[2] >= 44)) for b in s["btns"]),
+           f"AC-8: {name} at {w}px: its buttons on the screen{', 44px each way under a finger' if finger else ''}: {s['btns']}")
+        if "no-link" in name:
+            ok("journal.a-rather-long-subdomain.example did not answer" in s["text"],
+               f"AC-8: {name} at {w}px names the long host in its sentence: {s['text']!r}")
+        else:
+            line = ("Press n, or the button, to begin." if not pg.evaluate("matchMedia('(hover:none)').matches")
+                    else "Tap the button to begin." if pg.evaluate("deskLay()") else "Tap New below to begin.")
+            ok(line in s["text"], f"AC-5: {name} at {w}px says how to begin by this device ({line!r}): {s['text']!r}")
 
     def walk(each):
         """The six screens, then VIEWS, each handed to `each` once it is up."""
@@ -577,10 +623,27 @@ with sync_playwright() as p:
             pg.wait_for_timeout(300)
             pg.evaluate(js)
             pg.wait_for_timeout(ms)
-            ok(pg.evaluate("""q => { const e = document.querySelector(q), r = e && e.getBoundingClientRect();
-                 return !!r && r.width > 0 && r.height > 0 && !!document.elementFromPoint(r.left + r.width / 2,
-                   Math.min(innerHeight - 1, r.top + 2))?.closest(q); }""", up),
-               f"{name} is up at {pg.viewport_size['width']}px ({up} shown, on top)")
+            # `ms` is the floor, not the verdict: run.sh's screens stage runs
+            # this beside axe.py's and duo.py's Chromiums, and on a loaded box
+            # a sheet was still not on top after its fixed wait (a different
+            # one each run, on main too: TODO's 2026-12-11 item). So poll for
+            # it, bounded, and give one that came late a moment to settle
+            # before its controls are measured.
+            if not pg.evaluate(UP, up):
+                try:
+                    pg.wait_for_function(UP, arg=up, polling=100, timeout=8000)
+                    pg.wait_for_timeout(300)
+                except PlaywrightTimeout:
+                    pass
+            ok(pg.evaluate(UP, up), f"{name} is up at {pg.viewport_size['width']}px ({up} shown, on top)")
+            if name in ("the no-link pane", "the first-run pane"):
+                pane(name)
+            if name == "a new entry":
+                # console-polish, AC-10: the heading's one line holds its letters
+                # whole (no descender shaved), and a long one is cut with an ellipsis
+                hd = pg.evaluate("""() => { const h = $('#e_head'), v = h.value; h.value = 'Typography gy';
+                  const r = [h.scrollHeight, h.clientHeight, getComputedStyle(h).textOverflow]; h.value = v; return r; }""")
+                ok(hd[0] <= hd[1] and hd[2] == "ellipsis", f"AC-10: the editor's heading is drawn whole at {pg.viewport_size['width']}px: {hd}")
             if name == "Tasks":
                 # the design pass's slice 2: every row's tick a 44px target of
                 # its own, the row's open button beside it never under it
@@ -636,15 +699,19 @@ with sync_playwright() as p:
         pg.set_viewport_size({"width": w, "height": 852})
         for name, js in (("an alert", "a.hidden = false; a.dataset.level = 'red'; a.textContent = '2 overdue'"),
                          ("the outbox and a yellow alert", "a.hidden = false; a.dataset.level = 'yellow'; a.textContent = '2 waiting';"
-                          " q.hidden = false; q.innerHTML = '<span>offline</span><span>2 waiting</span>'")):
+                          " q.hidden = false; q.innerHTML = '<span>no link</span><span>2 waiting</span>'"),
+                         # console-polish, BUG-3: the red alert that says the link alone gives way to the capsule
+                         ("the outbox and the link's own red alert", "a.hidden = false; a.dataset.level = 'red'; a.dataset.echo = '1';"
+                          " a.textContent = 'no link'; q.hidden = false; q.innerHTML = '<span>no link</span><span>2 waiting</span>'")):
             hd = pg.evaluate("""js => { const a = $('#halert'), q = $('#hq'); eval(js);
               const cut = el => el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth + 1;
               const r = { cut: [a, q].filter(cut).map(el => el.id), stat: $('#hstat').getClientRects().length > 0,
                 out: [...document.querySelectorAll('header button, header .brand')]
                   .filter(el => el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 0.5).map(el => el.id) };
-              a.hidden = q.hidden = true; return r; }""", js)
-            ok(not hd["cut"] and not hd["stat"] and not hd["out"],
-               f"the header at {w}px with {name}: none cut, the counts given way, nothing past the edge ({hd})")
+              r.both = a.getClientRects().length > 0 && q.getClientRects().length > 0 && a.textContent === q.firstChild.textContent;
+              a.hidden = q.hidden = true; delete a.dataset.echo; return r; }""", js)
+            ok(not hd["cut"] and not hd["stat"] and not hd["out"] and not hd["both"],
+               f"the header at {w}px with {name}: none cut, the counts given way, nothing past the edge, the link said once ({hd})")
     # a chat's talk row, Speaker up (short 15: cut to "Spea" at the edge),
     # at rest and in a conversation: every button whole and on the screen
     pg.evaluate("chatsOpen(chatNewThread().id)")
@@ -757,6 +824,66 @@ with sync_playwright() as p:
             ok(pg.locator(".mag .magr").count() >= 1 and pg.locator(".mcd.sel").count() == 1,
                "the month shows the chosen day lit and its agenda's rows")
         screen(name)
+    # console-polish's everyday criteria on the phone, as laid out, before the walk (its
+    # planner gives the rows dates a later redraw would show): a row's
+    # tags (AC-9), the reader's and a tap on one (AC-11), the header's count
+    # and a picker's heading (AC-14). A row is lent three tags for it: a
+    # plain one, its line holding its kind whole and nothing else drawn (a row
+    # of flags has no room for a tag, and cuts its kind with none: rows[0],
+    # whose kind is 49 of 78px before any tag)
+    tid = pg.evaluate("""() => { closeOv(); closeEditor();
+      const it = [...document.querySelectorAll('#list .item')].find(i => { const k = i.querySelector('.kchip');
+        return i.querySelector('.m').children.length === 2 && k.scrollWidth <= k.clientWidth + 1; });
+      st.byId.get(+it.dataset.id).tags = 'garden,diy,health'; refresh(); return +it.dataset.id; }""")
+    pg.wait_for_timeout(400)
+    rt = pg.evaluate("""() => { const t = document.querySelector('#list .item .rtags'); if (!t) return null;
+      const a = t.querySelector('.rt1'), n = t.querySelector('.rtn'), x = t.querySelector('.rtx');
+      return [a.textContent, a.scrollWidth <= a.clientWidth + 1, n.textContent, n.getBoundingClientRect().width > 0, x.getBoundingClientRect().width]; }""")
+    ok(rt and rt[0] == "garden" and rt[1] and rt[2] == "+2" and rt[3] and rt[4] == 0,
+       f"AC-9: a row's first tag whole, the rest a count, at {pg.viewport_size['width']}px: {rt}")
+    # and the row's kind beside them is still whole, as it is on a row with no
+    # tag: the tags take what is left of the line, not the kind's letters
+    rk = pg.evaluate("""() => { const k = document.querySelector('#list .item .rtags').parentNode.querySelector('.kchip');
+      return [k.textContent, k.scrollWidth, k.clientWidth]; }""")
+    ok(rk[1] <= rk[2] + 1, f"AC-9: the row's kind is whole beside its tags at {pg.viewport_size['width']}px, never cut for them: {rk}")
+    hs = pg.evaluate("() => { const h = $('#hstat'); return [h.scrollWidth, h.clientWidth, h.innerText]; }")
+    ok(hs[0] <= hs[1] + 1, f"AC-14: the header's count is whole, with no cut fact after it: {hs}")
+    pg.evaluate("id => select(id)", tid)
+    pg.wait_for_timeout(700)
+    chips = pg.locator("#rd_meta [data-t]")
+    ok(chips.count() == 3, f"AC-11: the reader's header shows the entry's three tags ({chips.count()})")
+    phone("the reader, an entry with tags")
+    chips.first.tap()
+    pg.wait_for_timeout(600)
+    tapd = pg.evaluate("() => [document.body.dataset.pane, st.tags.join(), $('#toast').textContent]")
+    ok(tapd[0] == "list" and tapd[1] == "garden" and "1 entry tagged garden" in tapd[2],
+       f"AC-11: a tap leaves the reader for the list narrowed to the tag, and says how many: {tapd}")
+    # AC-13: with that filter on, the drawer's Clear filters, measured like any control
+    pg.evaluate("hideToast()")
+    pg.click("#bFilters")
+    pg.wait_for_timeout(500)
+    ok(pg.evaluate("!$('#bFiltersClear').hidden"), "AC-13: with a filter on the drawer shows Clear filters")
+    phone("the filters drawer, a filter on")
+    pg.evaluate("closeDrawer()")
+    pg.wait_for_timeout(300)
+    pg.evaluate("clearFilters(); hideToast(); st.all.forEach(e => { if (e.tags === 'garden,diy,health') delete e.tags; }); refresh()")
+    # AC-12, as laid out: quick capture's three actions under the kinds and the
+    # tags, inside the dialog, and no key hint drawn under a finger
+    pg.evaluate("openCapture()")
+    pg.wait_for_timeout(500)
+    qc = pg.evaluate(QCAP)
+    ok(qc["under"] and qc["inside"] and not qc["hint"], f"AC-12: quick capture's actions in its foot, no key hint under a finger: {qc}")
+    pg.evaluate("closeOv()")
+    pg.wait_for_timeout(300)
+    pg.evaluate("openPalette()")
+    pg.wait_for_timeout(400)
+    ph = pg.evaluate("""() => { const h = document.createElement('div'); h.className = 'pkh'; h.textContent = 'Every tag';
+      $('#pkrows').prepend(h); const a = getComputedStyle(h), b = getComputedStyle($('#pkrows .pkr'));
+      const r = [parseFloat(a.fontSize), parseFloat(b.fontSize), a.textTransform, parseFloat(a.paddingLeft)]; h.remove(); return r; }""")
+    ok(ph[0] < ph[1] and ph[2] == "uppercase" and ph[3] > 0, f"AC-14: a picker's heading is the heading face, smaller than its rows: {ph}")
+    pg.evaluate("closeOv()")
+    pg.wait_for_timeout(300)
+
     walk(phone)
 
     # rule:reflow (ui-rules.md, "Reflow at 320px", WCAG 1.4.10): the same
@@ -807,6 +934,19 @@ with sync_playwright() as p:
     pg.wait_for_selector("#list .item")
     pg.wait_for_timeout(1000)
     casedots("the desk's list")
+    # console-polish with a mouse at 1280: the pane's two states no wider than
+    # the screen (AC-8), the first-run line the key's (AC-5), and quick
+    # capture's foot with its key hint shown (AC-12)
+    for nm, js in (("the no-link pane", perf.PANE_DOWN), ("the first-run pane", perf.PANE_NEW)):
+        pg.evaluate(js)
+        pg.wait_for_timeout(400)
+        pane("the desk's: " + nm)
+    pg.evaluate("refresh(); paintHeadStat(st.all[0].created_at_utc); openCapture()")
+    pg.wait_for_timeout(500)
+    qc = pg.evaluate(QCAP)
+    ok(qc["under"] and qc["inside"] and qc["hint"], f"AC-12: on the desk quick capture's actions in its foot, the key hint shown: {qc}")
+    pg.evaluate("closeOv()")
+    pg.wait_for_timeout(300)
     pg.evaluate("select(st.view[0].id)")
     pg.wait_for_timeout(700)
     casedots("the desk's reader")
@@ -845,7 +985,8 @@ with sync_playwright() as p:
       chatsOpen(t.id); }""")
     pg.wait_for_timeout(600)
     mt = pg.evaluate("[...document.querySelectorAll('.cmeta.facts > span')].map(s => s.textContent)")
-    ok(mt[-3:] == ["claude-sonnet-5", "4.2s", "$0.012"], f"rule:dots: a reply's meta line, facts apart ({mt[-3:]})")
+    # the turn's footer (chat.md 2.13): how long first, then the model and the cost
+    ok(mt[-3:] == ["Worked 4.2s", "claude-sonnet-5", "$0.012"], f"rule:dots: a reply's meta line, facts apart ({mt[-3:]})")
     casedots("a computer's thread")
     pg.evaluate("chatsOpen()")
     pg.wait_for_timeout(600)

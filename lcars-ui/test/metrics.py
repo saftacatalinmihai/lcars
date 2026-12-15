@@ -512,6 +512,16 @@ def main():
                created_at_utc="2026-10-05 08:00:00")
         s.make(kind="", title="no kind", value_float=-2.5,
                created_at_utc="2026-10-06 08:00:00")
+        # an open question's value_int is the page's snooze mark
+        # (docs/design/questions.md, "Later"), never a reading: the logins'
+        # reminders under the task kind are left out; another list is not
+        s.make(kind="task_no1", title="Rename it?", content="Q1", value_int=3,
+               start_date="2099-01-01 09:00:00", end_date="2099-01-01 09:00:00",
+               created_at_utc="2026-10-07 08:00:00")
+        s.make(kind="task_crew_social", title="2 new comments", value_int=5,
+               created_at_utc="2026-10-07 08:00:00")
+        s.make(kind="task_errands", title="eggs", value_int=12,
+               created_at_utc="2026-10-07 08:00:00")
 
         st, text, _ = s.req("GET", "/metrics", auth=None)
         check(st == 200, "GET /metrics answers 200")
@@ -528,12 +538,17 @@ def main():
         check("journal" not in r, "rows with no number are not readings")
         check(r.get('we"ird\\kind') == 1, "a kind with a quote and a backslash, escaped")
         check(r.get("") == -2.5, "a reading with no kind, under kind=\"\"")
+        check("task_no1" not in r and "task_crew_social" not in r
+              and "task_no1" not in t and "task_crew_social" not in t,
+              "AC-5: a question's snooze mark (task_no1, task_crew_*) is no reading")
+        check(r.get("task_errands") == 12, "another task list's value_int still is")
         for k, c in seeded.items():
             n[k] = n.get(k, 0) - c
             if n[k] == 0:
                 del n[k]
         check(n == {"sleep": 3, "vocab": 2, "coffee": 4, "journal": 2,
-                    'we"ird\\kind': 1, "": 1},
+                    'we"ird\\kind': 1, "": 1, "task_no1": 1,
+                    "task_crew_social": 1, "task_errands": 1},
               f"lcars_entries_total counts live rows per kind ({n})")
 
         print("\nwho may read it")

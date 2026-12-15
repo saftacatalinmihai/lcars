@@ -45,7 +45,7 @@ A row shows how full their context is only once it is past that point ("125% ful
 3. The card counts down ten seconds. **Undo**{ui} opens the question again; say "computer, undo the answer" for the same. **Send now**{ui} sends it at once; say "computer, send the answer now".
 4. Then Number One is told at once. The card says **Delivered to Number One**{ui}, or **In Number One's inbox**{ui} if they are in the middle of a turn: it reaches them when the turn ends.
 
-**Later**{ui} puts a question away on this device for an hour, three hours, or until tomorrow at 9:00.
+**Later**{ui} puts a question away for an hour, three hours, until tomorrow at 9:00, or until any date and time you pick in its field and confirm with **Snooze**{ui}. The snooze is kept on the question itself, so your phone, the console and the deck all hide it until then; it comes back early if the question is written to. Say "computer, snooze this question until next Monday" (a day with no time is 9:00), "... for two weeks" or "... until 15 January at 10". A time already past is refused, and so are words that are not a date.
 
 ![Open questions on a phone: a card from Number One with two questions, the choices A, B and C with A recommended, Yes and No with No recommended, Skip, a note box, and Later and Send.](img/questions.webp "Open questions. The recommended choice is marked.")
 
@@ -86,9 +86,10 @@ Number One sometimes sends researchers: short-lived helpers that each look into 
 
 **Crew**{ui}, a button at the top of the Chats list (or **Q**, or "computer, show the crew"), opens the Crew view. **Crew card ›**{ui}, in an engineer's **⋯**, opens it at theirs.
 
+- First the line: **Queued**{ui}, who waits for the seat with which order, and **Jobs**{ui}, the heavy runs on the cores. When either is empty it is one line ("nobody waiting for the seat", "no job running or waiting").
 - A card per engineer, Number One first: what they are on, their estimate's bar while they work, their branch and what waits to deploy, how full their context is, and whether they are pinned. The one with the seat says so. Tap the name for their conversation.
 - Each card has the engineer's buttons: **Deploy**{ui}, **Refresh**{ui} (a handover, then a fresh conversation), **Pin**{ui} or **Unpin**{ui}, **Code**{ui}, **Their page**{ui} when their branch has one, and **Dismiss**{ui}. The dismissed are folded at the foot, each with **Bring back**{ui} and **Code**{ui}.
-- Under the cards: who waits for the seat with which order, the jobs, and every deploy, newest first, with its version.
+- Under the cards: every deploy, newest first, with its version. Questions waiting for you are in the Chats list, not here.
 - Taking someone out of the line, or cancelling a job, asks first in a sheet: **Remove**{ui} or **Cancel the job**{ui}, or **Keep**{ui}. "Computer, confirm the removal" is Remove's yes; a job is only cancelled by the tap.
 
 ### Read the code as they write it

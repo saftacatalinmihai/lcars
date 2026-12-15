@@ -91,13 +91,38 @@ Voice: "answer question 2 yes, after lunch" (yes, no, a letter, skip or
 recommended; the rest is the note) on the top card in the shape, and "send
 the answers" for the first ask answered in full.
 
-## Later (0.299.0)
+## Later (0.299.0; any date and on the row since oq-snooze-any-date)
 
-Later on a card shows its choices under it: back in 1 hour, 3 hours, or
-tomorrow at 9:00 on the device's clock. A choice takes the card out of the
-list at once, with Undo in the toast. It is kept per device, as the drafts
-and answers are (`lcars.oqSnooze`: id -> `{ u: back at, ms; m: the row's
-last_modified_at_utc then }`).
+Later on a card shows its choices under it: back in 1 hour, 3 hours,
+tomorrow at 9:00, or any date and time in a `datetime-local` field and
+Snooze. Voice takes any words `dateGrammar` reads, the whole phrase
+(`oqWhen`): "snooze this question until next Monday", "... for two weeks",
+"... until 15 January at 10"; a day with no time is 9:00; the wall clock
+is read in the captain's zone (`rtZone`: `/zone`, else the device's). A
+time already past, or words that are no date, write nothing and say so
+(the toast, and under the field). The palette's row "snooze the top one
+until a date" opens the field: its rows cannot read typed words. A choice
+takes the card out of the list at once, with Undo in the toast.
+
+The snooze is kept on the question's own row, so every device and the
+deck read it alike (Number One's choice at H1, docs/features/oq-snooze-any-date/):
+
+- `start_date` and `end_date`: the time it is back, UTC. Both, or the row
+  reads as a running stopwatch (`watchRunning`).
+- `value_int`: its `content_length` at the snooze, plus one (0: none).
+
+It is snoozed while `start_date` is ahead and `value_int` is still its
+length plus one: the snooze's own PATCH (the guarded change) does not
+wake it, a change to its text (Number One adding to it, the captain's
+edit) does. A length, not a stamp: the snooze's own write moves the stamp,
+and no device's clock is compared with the server's. Now and Undo clear
+the three columns. A failed write puts the card back with Retry.
+
+The calendar's schedule (`calSchedIndex`) leaves open asks out. The
+planner, the overdue alert, the morning brief, the weekly review and the
+yeoman's hygiene already leave out the crew's kinds. CalDAV publishes
+every `task_*` kind, so Reminders shows a snoozed question dated at the
+time it is back.
 
 While snoozed a question is out of every count: `oqCount` (the Chats
 button, the dock, the Chats list's row, "n waiting on you"), `no1Asks`
@@ -106,13 +131,12 @@ Number One" and the HUD's line when a new one lands). With only snoozed
 ones the Chats row stays, unbadged, saying when the next is back.
 
 The snoozed sit in a Later row at the bottom of the view, folded to
-"Later · n, next back 14:30". Unfolded, a line each with when it is back
-and Now (back at once); a tap on a line opens its card there, to answer it
-anyway, still snoozed.
+"Later · n, next back Mon 15 Dec, 09:00" ("14:30" for today). Unfolded, a
+line each with when it is back and Now (back at once); a tap on a line
+opens its card there, to answer it anyway, still snoozed.
 
 One comes back when its time passes (a timer while the page is open, set
-by `refresh()`; the clock compared on every read after a reload) or as
-soon as its row is written again (its stamp past `m`: something was added
-to it). Voice: "snooze this question" (or "later": an hour), "... for
-three hours", "... until tomorrow", and "the snoozed questions"; palette
-rows for the same.
+by `refresh()`; the clock compared on every read) or when its text
+changes. Voice: "snooze this question" (or "later": an hour),
+"... for three hours", "... until <any date>", and "the snoozed
+questions"; palette rows for the same.

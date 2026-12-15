@@ -121,6 +121,8 @@ The basics every view uses:
 | a late focus | guard it with `fieldFocused()` | `.focus()` that steals the keyboard |
 | the console's own Back (a step it pushed, once in flight, pressed until it lands) | `backStep()` (paintBack shows the column's button) | `history.back()` typed again |
 | a spoken order | `VCMDS`, matched by `vMatch` (the longest phrase wins) | a recogniser of your own |
+| text copied out of a chat | `chatCopy(text, els)` (the toast; refused, `els` selected), `chatPlain(md)` (markdown as it reads), `chatFlash(el, ms)` | `navigator.clipboard` by hand; a markdown stripper of your own |
+| the last message of the chat on screen, for a spoken order | `chatLastDo(is, fn, none)` | a walk of the log |
 | a question waiting on an engineer | `engCard` (the poll's `ask` as a card, else their screen's chips), `engAnswer(k)` (a tap, "answer {*}" and "send the answer" one door: by `data-k` or a choice's words; an `ask`'s to `engAskPress`, `engAskSend` the POST) | a card or a voice order of your own for a prompt |
 
 ## The deck: `lcars-ui/deck.html`
@@ -140,7 +142,7 @@ The basics every view uses:
 | `scripts/crew_tool.py` | the crew's way to the journal | lcars-cli parsed |
 | `scripts/lcars_roles.py` | kinds by role, for Python: `load`, `from_answer`, `from_mapping` | a kind's name as a literal |
 | `scripts/steward.py` | the one way to fix an entry of the captain's | any other write |
-| `scripts/hermes_gateway.py` | Number One's running Hermes session through its gateway, run by Hermes's Python: `show` (the model, a turn running, the open question as `ask`: `ask_of(snap)`), `model`, `answer` (`clarify.lock`, `approval.respond`; never "always") | `/model` or a key typed into the TUI; the screen parsed for a question |
-| engineer.py's `hermes_gateway(op, sid, stdin)` | that script run (the argv, `HERMES_HOME`, the timeout, the last line's JSON, a failure as `{ok: false, error}`) | `subprocess.run` of it typed again |
+| `scripts/harness_hermes.py`'s API client (no1-hermes-api, ADR 0008; hermes-harness.md, "Slice 6") | Number One's Hermes session through the profile's API server: `api` (the bearer, the key from the profile's `.env` in-process, `Down`), `new_session`, `say` (`/v1/runs`, an `Idempotency-Key`, the model and effort per say, the run kept), `sync` (the mirror from `/messages`' active rows by id, a compaction's copies skipped by `copy_key`), `run_ask` / `answer` (a run's `pending_controls`, one clarify question at a time, as the poll's `ask`; never "always"), `settle_lost` (a crash's `unknown` run resolved so the queue behind it runs) | keys typed into the TUI; state.db or agent.log read for a conversation, a model or a question; the gateway's private RPC (`scripts/hermes_gateway.py`, deleted) |
+| engineer.py's `prompt_into(name, text, key=None)` (no1-hermes-api R1) | the one way words reach an agent's session: herdr's `agent prompt` (the leading-dash guard), or `H.say` for Number One in Hermes; "" or why not | `herdr("agent", "prompt", ...)` typed again |
 | `scripts/report.py` | publishing a report | a file left on the box |
 | `scripts/growth.py` | the growth gate's measure | counting lines by hand |

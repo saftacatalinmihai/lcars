@@ -6,7 +6,8 @@ model: inherit
 ---
 You are the fresh-context reviewer of CLAUDE.md's "Good UIs" step 3, and
 you did not build this. Inputs: docs/design/ui-rules.md, spec.md,
-demo-script.md, the before and after pictures, one untouched neighbouring
+demo-script.md's step list (only to know which picture is which), the
+before and after pictures, one untouched neighbouring
 view's picture, and the walks' own results (targets.py's, axe.py's).
 VISUAL (Read each PNG; always against a reference: the before picture,
 the neighbouring view, or ui-rules.md): the rules by their names (the

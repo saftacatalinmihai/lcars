@@ -242,13 +242,23 @@ from that engineer's poll, in their name.)
   call is open count too (`[deploy finished]` reaches Number One, and its
   report of it to him is such a message).
 - **How it is said**: at once, `sendContextualUpdate("Number One answered
-  your order '<first 80 chars>': <answer, cut to 600 chars>")`, so the
+  your order '<first 80 chars>': <answer, whole up to 8,000 chars>")`, so the
   agent knows even if asked first. Then, at the first quiet moment (the
   agent `listening` per `onModeChange`, and no speech from him for 1.5 s),
   `sendUserMessage("[ship] Number One's answer is in. Say it to the
   captain now: <answer>")`. The agent's prompt says a message starting
-  `[ship]` is the ship, not the captain: say it briefly, in its own words,
-  then carry on. Two answers at once go in one message. While he is
+  `[ship]` is the ship, not the captain: a short answer said briefly, in
+  its own words; a text he asked to hear (a story, a poem, an entry read
+  out) read word for word, all of it. Two answers at once go in one
+  message. An answer is never cut (until 2026-12 it was, at 600
+  characters, and a story was half told): one over 1,200 characters
+  (`FDOOR_PART`) goes in parts cut after a sentence, each its own `[ship]`
+  message at the next quiet moment after the agent has said the one
+  before (it spoke and went listening since; 90 s at most). ElevenLabs
+  documents no limit on `sendUserMessage` or `sendContextualUpdate`; the
+  parts keep each of the agent's turns short to start and whole to say.
+  His voice over a part ends the reading: the rest stays on the bar and
+  in the contextual update, said if he asks. While he is
   talking, nothing interrupts him; `sendUserActivity` is not needed.
 - **Immediate feedback**: the bar shows the order "sent · waiting for
   Number One", then "Number One answered", the answer's text under it, and

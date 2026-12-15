@@ -169,7 +169,7 @@ def run(p, srv):
 
     page.evaluate("openRooms()"); page.wait_for_timeout(900)
     expect(room(), "list", "/ui/chats", "the rooms: the chats' list")
-    check(page.evaluate("!!document.querySelector('#chrows [data-rmsec]')"), "with its Rooms section")
+    check(page.evaluate("!!document.querySelector('#chrows [data-sec=rooms]')"), "with its Rooms section")
     page.click('#chrows [data-id="room-deck"]'); page.wait_for_timeout(400)
     expect(room(), "thread:room-deck", "/ui/chats/room-deck", "a project room by its row")
     page.go_back(wait_until="commit"); page.wait_for_timeout(350)

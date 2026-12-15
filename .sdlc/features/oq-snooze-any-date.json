@@ -1,0 +1,12 @@
+{
+  "ac": 7,
+  "at": "2026-12-08T22:59:02+00:00",
+  "dupPct": 1.84,
+  "feature": "oq-snooze-any-date",
+  "loc": 121586,
+  "locPerAC": 7.1,
+  "net": 50,
+  "wouldFail": [
+    "7.1 lines per criterion > 1.25x the recent median 4.7: extend or extract a shared piece first"
+  ]
+}

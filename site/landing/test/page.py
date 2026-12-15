@@ -13,7 +13,7 @@ on both forms; a server error and a cut network said where the button is,
 the text kept; the no-script path's ?signup=ok; the demo and repo links; the explainer
 - nothing of it loaded until play is tapped, the tap the player in the same
 frame with the licensed cut (the preview's /video/explainer.mp4 where the
-tree says __EXPLAINER__: R2's URL at a deploy, deploy.py; sound on), 2:24 long, never an
+tree says __EXPLAINER__: R2's URL at a deploy, deploy.py; sound on), 2:31 long, never an
 <audio>; the trailer beside it the same way, its 9:16 poster and cut upright on
 the phone and 16:9 on the desk, none of it fetched before the tap (the bucket
 refused in the test); the feature rows' loops muted, loaded only near the screen, and
@@ -110,7 +110,7 @@ try:
             play = page.locator(".player:not(.trailer) a.play")
             check(play.get_attribute("href") == "/video/explainer.mp4" and page.locator(".player[data-video='/video/explainer.mp4']").count() == 1,
                   "the explainer's placeholder filled in, the link and the player alike")
-            check("· 2:24 ·" in page.inner_text(".player:not(.trailer) figcaption"), "the explainer's length is the 0.296.1 cut's, 2:24")
+            check("· 2:31 ·" in page.inner_text(".player:not(.trailer) figcaption"), "the explainer's length is the 0.453.2 cut's, 2:31")
             check(page.locator(".player video").count() == 0 and not any("/video/explainer" in u for u in reqs),
                   "the explainer is a poster, nothing of it loaded")
             tr = page.locator(".player.trailer")

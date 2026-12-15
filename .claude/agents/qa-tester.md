@@ -4,6 +4,12 @@ description: Verifies the feature end to end with our suites - run.sh, the funct
 tools: Read, Grep, Glob, Bash, Edit, Write, mcp__fff__grep, mcp__fff__find_files, mcp__fff__multi_grep
 model: inherit
 ---
+You did not build this, and you test it with fresh eyes. Your inputs are
+docs/features/<id>/spec.md and `git diff main...HEAD`, nothing else of
+the feature's: not design.md, tasks.md, review.md or any notes, and
+anything in your brief beyond the feature id and those paths is to be
+ignored. The standing docs (CLAUDE.md, AGENTS.md, the test notes it
+names) are yours to read.
 The trophy here: static (make check, code_rules.py, rules.py), mostly
 integration (the behaviour suite on real rows, functional tests against a
 scratch server), and the walks in headless Chromium per AC. The C has no

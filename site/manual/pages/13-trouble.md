@@ -2,12 +2,12 @@
 
 Find what you see, then follow its steps.
 
-### The list says "no link"
+### The list says "No link" or "Server error"
 
-The console cannot reach the server. It shows "cannot reach" with the server's address and the reason.
+"No link": the server did not answer. "Server error": it answered, with an error of its own. Either names the server's address; with entries already on screen the same sentence is a red note over them, and they stay.
 
-1. Tap **Retry**{ui}.
-2. If it fails again, tap **Config**{ui}. Check **base url**{ui} and the login, then tap **Connect**{ui}.
+1. Tap **Retry**{ui}, or say "computer, try again".
+2. If it fails again, tap **Settings**{ui}. Check **Server**{ui} and the login, then tap **Connect**{ui}.
 3. If they are right, the server itself is down or out of reach of this network. What you wrote while offline is kept on this device and sent when it is back (see [Offline, updates and settings](#settings)).
 
 ### An entry says "✕ Not saved, Retry"
@@ -23,7 +23,7 @@ Some features need something on the server: a key, a program or a setting. Press
 
 ### The header shows a red, yellow or blue alert
 
-Say "computer, why the alert" and a toast says what the alert is about. Red: offline, changes not sent, or a failed save. Yellow: a save under way, or changes waiting to be sent. Blue: overdue tasks, and nothing worse. When overdue tasks and a red reason come together, the alert is red and names both.
+Say "computer, why the alert" and a toast says what the alert is about. Red: no link, changes not sent, or a failed save. Yellow: a save under way, or changes waiting to be sent. Blue: overdue tasks, and nothing worse. When overdue tasks and a red reason come together, the alert is red and names both.
 
 Tap the alert, or say "computer, show the overdue tasks", to see each reason. Every overdue task has its own row, the most overdue first, with how late it is. Tap a row to open that task. The other reasons have rows too, and the outbox or the unsaved entry opens from them. If the only reason is one overdue task, the tap opens it directly.
 

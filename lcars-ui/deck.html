@@ -730,13 +730,14 @@ function mirrorRead() {
 
 // Number One's questions to the captain (kind task_no1, see "engineers"):
 // each open one is said on the HUD once, when it is first seen - unless the
-// console has it snoozed on this device (its Later, lcars.oqSnooze: id -> {
-// u: back at, ms; m: the row's stamp then}), which keeps it out of the
-// readings' count too, until u passes or the row is written again
+// console has it snoozed (its Later, on the row: start_date the time it is
+// back, value_int its content_length then plus one; index.html's
+// oqSnoozedIn), which keeps it out of the readings' count too, until its
+// time passes or its text changes
 const no1Seen = new Set();
-const OQ_SNOOZE_KEY = "lcars.oqSnooze";
-const oqSnoozed = (r, m) => { const z = (m || lsGet(OQ_SNOOZE_KEY, {}) || {})[r.id];
-  return !!z && Date.now() < z.u && String(r.last_modified_at_utc || "") <= String(z.m || ""); };
+const oqSnoozed = r => { const z = Number(r.value_int) || 0;
+  return z > 0 && z === (Number(r.content_length) || 0) + 1 &&
+    Date.now() < Date.parse(String(r.start_date || "").replace(" ", "T") + "Z"); };
 // The social watch's notice (task_crew_social, scripts/social.py: "3 new
 // comments: HN 2, GitHub 1"), said the same way, once per row - and once
 // on this device, not on every boot: it waits in the console's Open
@@ -1909,7 +1910,7 @@ let readCache = null;
 function readings() {
   const stamp = rowsGen + "|" + dayOf(new Date());
   // the snoozed ones are counted on every read: a snooze ends with no row moving
-  const no1Now = c => { const m = lsGet(OQ_SNOOZE_KEY, {}) || {}; c.no1 = c.no1s.filter(r => !oqSnoozed(r, m)).length; return c; };
+  const no1Now = c => { c.no1 = c.no1s.filter(r => !oqSnoozed(r)).length; return c; };
   if (readCache && readCache.stamp === stamp) return no1Now(readCache);
   const live = liveRows(), now = new Date(), today = dayOf(now);
   const kinds = new Map(), perDay = new Array(40).fill(0), d0 = new Date(now); d0.setHours(0, 0, 0, 0);
@@ -3538,9 +3539,10 @@ function dressCut(m, cut, counts) {
 // what of `m` is drawn: all but a hidden group's head or tail (the merges are
 // not indexed: the range is in vertices)
 function dressRange(m) {
-  const [h, hn, t, tn] = m.userData.cut, n = m.geometry.attributes.position.count;
+  const [h, hn, t, tn] = m.userData.cut, n = m.isWingPart ? m.count : m.geometry.attributes.position.count;
   const a = h.on ? 0 : hn, b = t && !t.on ? n - tn : n;
-  m.geometry.setDrawRange(a, b - a);
+  if (m.isWingPart) m.range(a, b - a);
+  else m.geometry.setDrawRange(a, b - a);
 }
 // Each dressing group under `top` (not under a cell's group: `skip`) gets
 // its world box and goes in `dressing`, once: called by a merge before it
@@ -3703,7 +3705,7 @@ function hideStandin(g) {
     const p = m.geometry.attributes.position;
     p.array.fill(0, at * 3, (at + n) * 3);
     p.addUpdateRange(at * 3, n * 3); p.needsUpdate = true;
-    if ((m.userData.collapsed = (m.userData.collapsed || 0) + n) >= p.count) m.visible = false;
+    if ((m.userData.collapsed = (m.userData.collapsed || 0) + n) >= (m.isWingPart ? m.count : p.count)) m.visible = false;
   }
 }
 // a glb's geometry as plain floats, in `mat`'s frame: the cleaner quantizes
@@ -3951,9 +3953,10 @@ function cellModels(g) {
   const place = (a, places) => { try { if (a && !g.userData.dropped) placeModels(a, places, g, false); } catch (e) { console.warn("[deck] a room's models not placed:", e); } };
   const waits = [];
   for (const [room, places] of byRoom) {
-    if (modelReady.has(room)) { place(modelReady.get(room), places); continue; }
+    if (modelReady.has(room) && !atlasGate) { place(modelReady.get(room), places); continue; }
     modelsBusy++;
-    waits.push(modelAsset(room).then(a => place(a, places)).finally(() => modelsBusy--));
+    // (at boot, after the array is laid: atlasArray)
+    waits.push(Promise.all([modelAsset(room), atlasGate]).then(([a]) => place(a, places)).finally(() => modelsBusy--));
   }
   Promise.all(waits).finally(() => g.userData.placedDone && g.userData.placedDone());
 }
@@ -3979,12 +3982,138 @@ function releaseAtlases() {
     modelReady.delete(room); modelAssets.delete(room);
   }
 }
+// Deck 8's room types in one texture array a map (slice 22): each room's
+// glb props were one merge in its own three maps (placeModels), so a call
+// a room type wherever deck 8 is seen - 7 of concourse 0's on low (the
+// corridor's, the bridge's, the arboretum's, the lounge's, the lab's, the
+// sickbay's and its own), alike in all but the textures. The boot's room
+// types whose atlases came as KTX2 of one size and format (a phone's every
+// one, 1024²; a desk's but Ten Forward's 2048 webp) are layers of three
+// CompressedArrayTextures, their bytes laid end to end per mip level - the
+// GPU's memory the same as the 2D maps', which are never sent: this runs
+// before anything draws them (atlasGate holds a boot cell's placement), and
+// their bytes are let go. Each room's material keeps its own object (cells,
+// a lifted placement and a patch's model use it), sampling its layer
+// (`atlasLayer`); its main merge is an instance of one BatchedMesh
+// (atlasBatch). The webps' RGBA8, a size apart, and ?lightmap (its bake
+// reads the merges) stay as they were. The hull's maps are its greebles'.
+const ATLAS_SLOTS = 16;   // the batch's instances, each a uniform naming its layer
+const ATLAS_CHUNKS = ["map_pars_fragment", "map_fragment", "normalmap_pars_fragment", "normal_fragment_maps", "aomap_pars_fragment", "aomap_fragment",
+                      "roughnessmap_pars_fragment", "roughnessmap_fragment", "metalnessmap_pars_fragment", "metalnessmap_fragment"];
+// every map chunk the atlas material reads, resolved and made to sample its
+// layer: a uniform for a room's material, wherever it is drawn (a generated
+// deck's batchDeck puts a cell's merge of it in a BatchedMesh too: the
+// first build read the slots there, empty, and deck 12's door frames came
+// out in the bridge's layer); the instance's slot in atlasBatch's alone
+// (ATLAS_BATCH)
+function atlasHook(sh, mat) {
+  sh.uniforms.atlasLayer = mat.userData.atlasLayer || { value: 0 };
+  sh.uniforms.atlasLayers = mat.userData.atlasLayers || { value: new Float32Array(ATLAS_SLOTS) };
+  sh.vertexShader = sh.vertexShader.replace("#include <common>", `#include <common>\nflat varying float vAtlasLayer;\n#ifdef ATLAS_BATCH\nuniform float atlasLayers[${ATLAS_SLOTS}];\n#else\nuniform float atlasLayer;\n#endif`)
+    .replace("#include <uv_vertex>", "#include <uv_vertex>\n#ifdef ATLAS_BATCH\nvAtlasLayer = atlasLayers[int(getIndirectIndex(gl_DrawID))];\n#else\nvAtlasLayer = atlasLayer;\n#endif");
+  let f = sh.fragmentShader;
+  for (const c of ATLAS_CHUNKS) f = f.replace(`#include <${c}>`, THREE.ShaderChunk[c]);
+  sh.fragmentShader = f.replace("#include <common>", "#include <common>\nflat varying float vAtlasLayer;")
+    .replace(/uniform sampler2D (map|normalMap|aoMap|roughnessMap|metalnessMap);/g, "uniform highp sampler2DArray $1;")
+    .replace(/texture2D\( (map|normalMap|aoMap|roughnessMap|metalnessMap), (\w+) \)/g, "texture( $1, vec3( $2, vAtlasLayer ) )");
+}
+let atlasGate = null;   // while the boot's maps are being laid into arrays
+const atlasArrays = new Map();   // room -> its layer (the tests read it)
+function atlasArray(rooms) {
+  const kinds = ["map", "normalMap", "aoMap"], sig = a => {
+    const ts = kinds.map(k => a.mat[k]);
+    if (!ts.every(t => t && t.isCompressedTexture && !t.isCompressedArrayTexture && t.mipmaps && t.mipmaps.length)) return null;
+    return ts.map(t => `${t.mipmaps[0].width}x${t.mipmaps[0].height}/${t.format}/${t.mipmaps.length}/${t.colorSpace}`).join(" ");
+  };
+  const by = new Map();
+  for (const room of rooms) {
+    const a = modelReady.get(room), k = room !== "hull" && a && sig(a);
+    if (k) { if (!by.has(k)) by.set(k, []); by.get(k).push(room); }
+  }
+  const list = [...by.values()].sort((x, y) => y.length - x.length)[0];
+  if (!list || list.length < 2) return;
+  list.length = Math.min(list.length, ATLAS_SLOTS);
+  const mats = list.map(r => modelReady.get(r).mat), name = ["base", "norm", "orm"];
+  kinds.forEach((k, ki) => {
+    const ts = mats.map(m => m[k]), t0 = ts[0];
+    const mips = t0.mipmaps.map((l, i) => {
+      const n = l.data.byteLength, data = new Uint8Array(n * ts.length);
+      ts.forEach((t, j) => data.set(new Uint8Array(t.mipmaps[i].data.buffer, t.mipmaps[i].data.byteOffset, n), j * n));
+      return { data, width: l.width, height: l.height };
+    });
+    const arr = new THREE.CompressedArrayTexture(mips, t0.mipmaps[0].width, t0.mipmaps[0].height, ts.length, t0.format, t0.type);
+    for (const p of ["colorSpace", "minFilter", "magFilter", "wrapS", "wrapT", "anisotropy", "channel"]) arr[p] = t0[p];
+    arr.name = `atlas:deck8_${name[ki]}`;
+    arr.needsUpdate = true;
+    // never sent, nothing to free on the GPU; dropped, their bytes go
+    for (const t of ts) t.dispose();
+    mats.forEach(m => { if (k === "aoMap") m.roughnessMap = m.metalnessMap = arr; m[k] = arr; });
+  });
+  list.forEach((r, i) => {
+    const m = modelReady.get(r).mat;
+    m.userData.atlasLayer = { value: i };
+    hookShader(m, "atlas", atlasHook);
+    atlasArrays.set(r, i);
+  });
+}
+// Each array room's main merge (placeModels' hero and furniture mesh; its
+// dressing meshes are tickDressing's) an instance of one BatchedMesh in the
+// array's material, its slot naming its layer. What held the merge holds a
+// WingPart (batchDeck's, slice 20): aftHide (`aft`), roomHide (roomTag:
+// what roomObjects took, a merge wholly in one room's rect), a patch's
+// lift (`p.lift`, its vertices where the batch put them). Culled one by one
+// (perObjectFrustumCulled), so no triangle is drawn that was not.
+const atlasParts = [];
+function atlasBatch(boot) {
+  const sig = g => Object.keys(g.attributes).sort().map(k => k + g.attributes[k].itemSize).join(" ") + (g.index ? " i" : "");
+  const by = new Map();
+  for (const room of atlasArrays.keys()) {
+    const p = boot.find(q => q.room === room && q.lift && q.lift.mesh && q.lift.frame === null), m = p && p.lift.mesh;
+    if (!m || m.parent !== scene || !m.visible) continue;
+    const k = sig(m.geometry);
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push([room, m]);
+  }
+  const list = [...by.values()].sort((x, y) => y.length - x.length)[0];
+  if (!list || list.length < 2) return;
+  const first = list[0][1], mat = cloneHooked(first.material);
+  mat.userData = { keep: true, atlasLayers: { value: new Float32Array(ATLAS_SLOTS) } };
+  mat.defines = { ...mat.defines, ATLAS_BATCH: "" };
+  const verts = list.reduce((n, [, m]) => n + m.geometry.attributes.position.count, 0);
+  const idx = list.reduce((n, [, m]) => n + (m.geometry.index ? m.geometry.index.count : 0), 0);
+  const bm = new THREE.BatchedMesh(list.length, verts, idx, mat), bx = new THREE.Box3();
+  bm.castShadow = first.castShadow; bm.receiveShadow = true; bm.matrixAutoUpdate = false;
+  for (const [room, m] of list) {
+    if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    const id = bm.addGeometry(m.geometry), inst = bm.addInstance(id), at = bm.getGeometryRangeAt(id).vertexStart;
+    bm.setMatrixAt(inst, m.matrix);
+    mat.userData.atlasLayers.value[inst] = atlasArrays.get(room);
+    const w = new WingPart(bm, inst, id, m, false);
+    atlasParts.push(w); wingParts.push(w);
+    for (const p of boot) if (p.lift && p.lift.mesh === m) { p.lift.mesh = bm; p.lift.at += at; }
+    const rm = roomOf(bx.copy(m.geometry.boundingBox));
+    m.removeFromParent();
+    m.geometry.dispose();
+    if (rm) roomTag(w, new Set([rm]));
+  }
+  scene.add(bm);
+}
 async function loadModels() {
   modelsGo = true;
+  let open;
+  if (!LIGHTMAP) atlasGate = new Promise(r => { open = r; });
   for (const g of modelsWait.splice(0)) if (!g.userData.dropped) cellModels(g);
   const boot = modelPlaces.filter(p => !p.cell), rooms = [...new Set(boot.map(p => p.room))];
   for (const room of rooms) atlasHeld.add(room);
-  await Promise.all([hullGreebles().catch(e => console.warn("[deck] the hull's greebles not placed:", e)), ...rooms.map(async room => {
+  const hull = hullGreebles().catch(e => console.warn("[deck] the hull's greebles not placed:", e));
+  // every boot room's maps in, then laid into the arrays before any is drawn
+  await Promise.all(rooms.map(modelAsset));
+  if (open) {
+    try { atlasArray(rooms); } catch (e) { console.warn("[deck] the atlases not laid in an array:", e); }
+    atlasGate = null; open();
+  }
+  await Promise.all([hull, ...rooms.map(async room => {
     const a = await modelAsset(room);
     try {
       if (!a || !placeModels(a, boot.filter(p => p.room === room), scene, true)) return;
@@ -3993,6 +4122,7 @@ async function loadModels() {
       if (LM_ROOMS[room]) await lmApply(room);
     } catch (e) { console.warn(`[deck] ${room} models not placed, keeping the stand-ins:`, e); }
   })]);
+  if (atlasArrays.size) try { atlasBatch(boot); } catch (e) { console.warn("[deck] the atlas merges not batched:", e); }
   modelsDone = true;
 }
 
@@ -9252,8 +9382,70 @@ function buildDeck(n) {
 // wings are batched so at boot (slice 15): their cells are its streets, the
 // wing lab's look down one was 205 calls on low, 39 of them door leaves.
 // `ds`, the doors batched: a generated deck's own, or the wings'.
+// `join`, deck 8's own merges (mergeStatic) offered to the wings' batches
+// (slice 20): a material deck 8's merge and the wings' batch both drew was
+// two calls on the concourse's and a wing's looks (~9 of them, the walls,
+// the rail, the wood, the ceiling, the pages, the families). A merge of a
+// material the batch draws, with its attributes and its receiveShadow, is
+// an instance of it, in the world's frame; the batch is then no part of
+// the wings' cells (they are hidden whole forward of the concourse) but
+// the scene's, the wings' instances hidden there instead (wingShow). What
+// held the merge holds a WingPart: aftHide (`aft`, by aftBox as
+// aftObjects took the merge), hideStandin and propLift (the ranges moved
+// as a cell merge's are), dressRange (the instance's range in the batch).
+// The shadow maps are drawn from the instances whose mesh cast (castOnly):
+// deck 8's cast, the wings' cells do not. A joined batch's wings' merges
+// are WingParts too (`wing`), so that each is hidden alone once its
+// stand-ins are all collapsed, as the wings' batch was hidden whole (M.trim
+// and M.console's, nothing but stand-ins: the first build sent their 40 k
+// empty triangles in the wing lab). Not joined: a merge roomHide could take
+// (a room's own, roomTag or roomOf) - none of today's - and anything under
+// ?lightmap (its bake reads the merges).
 const _batchM4 = new THREE.Matrix4();
-function batchDeck(cells, ds = doors.filter(d => d.own === owner)) {
+const wingJoined = [];   // [deck 8's doors' batch, the wings' leaves' instances]
+const wingParts = [];    // every merge drawn as an instance of a joined batch
+let wingOn = null;
+class WingPart {
+  constructor(bm, id, gid, m, wing) {
+    this.bm = bm; this.id = id; this.gid = gid; this.material = bm.material; this.wing = wing; this.on = true;
+    this.count = m.geometry.attributes.position.count;
+    this.cast = m.castShadow;
+    this.userData = { collapsed: m.userData.collapsed || 0, cut: m.userData.cut || null };
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    this.aft = !wing && aftBox(m.geometry.boundingBox);
+  }
+  get geometry() { return this.bm.geometry; }
+  // its own (aftHide's, hideStandin's), and a wing's with the wings
+  get visible() { return this.on; }
+  set visible(v) { this.on = v; this.show(); }
+  show() { this.bm.setVisibleAt(this.id, this.on && (!this.wing || wingOn !== false)); }
+  // what of it is drawn (dressRange): the batch keeps no draw range of a
+  // geometry's own, so its record's start and count are set, as
+  // setGeometryAt sets them (three 0.186's _geometryInfo)
+  range(a, n) { const gi = this.bm._geometryInfo[this.gid]; gi.start = gi.vertexStart + a; gi.count = n; this.bm._visibilityChanged = true; }
+}
+WingPart.prototype.isWingPart = true;
+// roomTag's roomWarm walks what it is given (slice 22: a batched room merge)
+WingPart.prototype.traverse = function (f) { f(this); };
+// the wings' instances of the batches deck 8's merges joined, shown or not
+// with the wings (the frame)
+function wingShow(on) {
+  if (on === wingOn) return;
+  wingOn = on;
+  for (const [bm, ids] of wingJoined) for (const i of ids) bm.setVisibleAt(i, on);
+  for (const p of wingParts) if (p.wing) p.show();
+}
+// a batch's shadow maps drawn without the instances `off` (whose meshes
+// did not cast): hidden for the depth pass's lists alone, then put back
+function castOnly(bm, off) {
+  bm.onBeforeShadow = function (...a) {
+    const was = off.map(i => this.getVisibleAt(i));
+    for (const i of off) this.setVisibleAt(i, false);
+    THREE.BatchedMesh.prototype.onBeforeShadow.apply(this, a);
+    off.forEach((i, k) => this.setVisibleAt(i, was[k]));
+  };
+}
+function batchDeck(cells, ds = doors.filter(d => d.own === owner), join = null) {
   if (!cells.length) return;
   const packs = packCells(cells);
   const sig = geo => Object.keys(geo.attributes).sort().map(k => k + geo.attributes[k].itemSize).join(" ");
@@ -9289,6 +9481,10 @@ function batchDeck(cells, ds = doors.filter(d => d.own === owner)) {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(m);
   }
+  if (join) for (const m of join) {
+    const k = m.material.uuid + "|" + sig(m.geometry), list = groups.get(k);
+    if (list && !m.geometry.index && list[0].receiveShadow === m.receiveShadow) list.push(m);
+  }
   // a single left alone in its group goes back as it was: its copy was for
   // nothing
   for (const [k, list] of groups) if (list.length < 2) {
@@ -9305,26 +9501,42 @@ function batchDeck(cells, ds = doors.filter(d => d.own === owner)) {
     const bm = new THREE.BatchedMesh(list.length, verts, 0, list[0].material);
     bm.receiveShadow = list[0].receiveShadow;
     bm.matrixAutoUpdate = false;
+    const joined = list.some(m => m.userData.deck8), mine = [], off = [];
     for (const m of list) {
       // the merge is in its cell's frame (finishCell), and a cell is the
       // scene's child: its instance is the cell's own transform. Not
       // m.matrixWorld - read here it was the identity (every corridor's
       // walls drawn at the origin, 6 km from deck 12; slice 2's dump).
+      // (deck 8's own merge is the scene's child, in the world's frame)
       const g = m.parent;
       g.updateMatrix();
-      const id = bm.addGeometry(m.geometry);
-      bm.setMatrixAt(bm.addInstance(id), _batchM4.multiplyMatrices(g.matrix, m.matrix));
-      moved.set(m, [bm, bm.getGeometryRangeAt(id).vertexStart]);
+      if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+      const id = bm.addGeometry(m.geometry), inst = bm.addInstance(id), at = bm.getGeometryRangeAt(id).vertexStart;
+      bm.setMatrixAt(inst, _batchM4.multiplyMatrices(g.matrix, m.matrix));
+      if (joined) {
+        const w = new WingPart(bm, inst, id, m, !m.userData.deck8);
+        mine.push(w);
+        moved.set(m, [w, at]);
+        const cut = w.userData.cut;
+        if (cut) { for (const r of [cut[0], cut[2]]) if (r) r.cuts[r.cuts.indexOf(m)] = w; dressRange(w); }
+        if (!m.castShadow) off.push(inst);
+      } else moved.set(m, [bm, at]);
       m.removeFromParent();
       m.geometry.dispose();
     }
-    out.add(bm);
+    if (joined) {
+      scene.add(bm);
+      wingParts.push(...mine);
+      bm.castShadow = mine.some(w => w.cast);
+      if (bm.castShadow && off.length) castOnly(bm, off);
+    } else out.add(bm);
   }
   // a prop's ranges likewise (propLift); a single's copy is not followed,
-  // and a prop with one is not lifted there (propLift says so)
-  for (const pr of propList) if (cells.includes(pr.cell)) for (const e of pr.ranges) if (e.length === 4 && moved.has(e[0])) { const [bm, at] = moved.get(e[0]); e[0] = bm; e[1] += at; }
+  // and a prop with one is not lifted there (propLift says so). (Only
+  // these cells' merges and deck 8's offered ones are in `moved`.)
+  for (const pr of propList) for (const e of pr.ranges) if (e.length === 4 && moved.has(e[0])) { const [bm, at] = moved.get(e[0]); e[0] = bm; e[1] += at; }
   for (const p of modelPlaces) {
-    const st = p.standin && cells.includes(p.cell) && p.g.userData.standin;
+    const st = p.standin && p.g.userData.standin;
     if (st) for (const e of st) if (e.length === 3 && moved.has(e[0])) { const [bm, at] = moved.get(e[0]); e[0] = bm; e[1] += at; }
   }
   batchDoors(ds, out);
@@ -9461,6 +9673,7 @@ function batchDoors(ds, out) {
     }
   }
   out.add(bm);
+  return bm;
 }
 function unloadDeck() {
   if (!deckOwn) return;
@@ -9762,6 +9975,7 @@ async function rideTo(n, where, beam = null) {
 // streets on this one.
 function switchDeck(n) {
   if (curDeck !== 8) unloadDeck();
+  else if (n !== 8) for (const t of bridgePages) t.dispose();   // the bridge's consoles' page, as a room type's atlas (packScreens)
   curDeck = n;
   if (n !== 8) buildDeck(n);
   placeSpace();
@@ -10125,6 +10339,8 @@ function aftObjects() {
     if (!bad(o)) for (const c of o.children) walk(c);
   };
   for (const c of scene.children) walk(c);
+  // deck 8's merges drawn by a wings' batch, as their merges were taken
+  for (const p of wingParts) if (p.aft) out.push(p);   // (never a wing's)
   aftKey = scene.children.length;
   return (aftList = out);
 }
@@ -10135,6 +10351,10 @@ function aftObjects() {
 function aftHidden() {
   if (curDeck !== 8 || TOP || trans || renderer.xr.isPresenting || renderer.shadowMap.needsUpdate || !onBridge()) return false;
   if (player.position.z > CZ0 - 0.05) return false;   // the eye is the player's (first person; the map is TOP)
+  return drumShut();
+}
+// every door of the bridge's drum shut (the corridor's and the turbolifts')
+function drumShut() {
   if (aftDoorsN !== doors.length) { aftDoors = doors.filter(d => Math.hypot(d.x, d.z - BZ) < BR + 0.6); aftDoorsN = doors.length; }
   return aftDoors.every(d => d.open < 1e-3);
 }
@@ -10232,10 +10452,31 @@ function roomsHidden() {
   return out;
 }
 function roomHide() {
+  bridgePageHide();
   const hid = roomsHidden();
   if (!hid.length) return;
   for (const rm of hid) for (const o of roomObjects(rm)) { roomWas.push(o, o.visible); o.visible = false; }
   for (const m of roomMerges) if (m.userData.rooms.every(rm => hid.includes(rm))) { roomWas.push(m, m.visible); m.visible = false; }
+}
+// The bridge's consoles' page (slice 21, packScreens) as a room's: its merge
+// hidden behind the drum's shut doors with the eye off the bridge (its
+// doorway is the bridge's), by roomsHidden's conditions (the bridge is no
+// room of theirs: a circle, no rect), so that a look down the corridor or
+// from the concourse neither draws it nor sends it to the GPU. Sent before
+// it can be seen (renderer.initTexture, as roomWarm does a room's): when
+// the eye comes within BRIDGE_WARM of the bridge's door, before the door
+// parts, not in the frame it does (a hitch of 3.7 M texels). Let go with
+// the deck (switchDeck). Hidden on a frame that redraws the shadow maps
+// too, which roomHide is not: the page casts none (MeshBasic), and the
+// boot's first frame, and a ride's back to deck 8, redraw them - the
+// first build sent it there (boot +2.6 MB, deckmem).
+const bridgeMerges = [], BRIDGE_WARM = 8;
+function bridgePageHide() {
+  if (!bridgeMerges.length || curDeck !== 8 || TOP || trans || renderer.xr.isPresenting) return;
+  if (Math.hypot(player.position.x, player.position.z - CZ0) < BRIDGE_WARM)
+    for (const t of bridgePages) { const p = renderer.properties; if (!p.has(t) || !p.get(t).__webglTexture) renderer.initTexture(t); }
+  if (onBridge() || !drumShut()) return;
+  for (const m of bridgeMerges) { roomWas.push(m, m.visible); m.visible = false; }
 }
 function roomShow() {
   for (let i = roomWas.length - 2; i >= 0; i -= 2) roomWas[i].visible = roomWas[i + 1];
@@ -10303,6 +10544,10 @@ function pagePack(items, W, maxH) {
   }
   return heights;
 }
+// the bridge's consoles' page(s) (slice 21): let go on the GPU when the deck
+// is left (switchDeck), the canvas kept, so a redraw still lands on its tile
+// and the next frame that draws the bridge sends it again whole
+const bridgePages = [];
 function packScreens() {
   const isCell = o => { for (let p = o; p; p = p.parent) if (p.userData.dynamic || p.userData.cell) return true; return false; };
   const OTHER = ["alphaMap", "aoMap", "lightMap", "specularMap", "envMap", "emissiveMap", "bumpMap", "normalMap", "displacementMap"];
@@ -10319,8 +10564,11 @@ function packScreens() {
   };
   const G = 4, alignUp = (n, a) => Math.ceil(n / a) * a;   // the gutter: exact through mip level 2
   const rbx = new THREE.Box3();
+  // "bridge": every mesh on the main bridge (no room of roomHide's: its
+  // page apart, slice 21); "-": any elsewhere
   const roomsOf = meshes => {
-    const s = new Set();
+    const s = new Set(), v = new THREE.Vector3();
+    if (meshes.every(o => { o.getWorldPosition(v); const zn = zoneAt(v.x, v.z); return zn && zn.name === "Main bridge"; })) return "bridge";
     for (const o of meshes) {
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       const rm = roomOf(rbx.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld));
@@ -10351,12 +10599,15 @@ function packScreens() {
     if (ks.size !== 1) continue;
     // and by the rooms it lies in, as mergeStatic tags a merge (roomOf):
     // a room's screens on a page of the room's, which roomHide skips
-    // behind its shut doors, as it did their own materials. (The bridge is
-    // no such room, and its consoles share the corridor's page: sent to
-    // the GPU at the first frame that draws any of it, where their own
-    // canvases waited for the bridge to be seen - 4.5 MB more on a walk
-    // that never looks at it, deckmem; 3.1 once it has: the page's slack
-    // and canvases main has still not drawn.)
+    // behind its shut doors, as it did their own materials. The bridge is
+    // no such room, but its consoles have a page of their own (slice 21):
+    // on the corridor's (17) they were sent to the GPU with the first
+    // frame that drew any of it, where their own canvases had waited for
+    // the bridge to be seen - 4.5 MB more on a walk that never looks at
+    // it. Their page is sent when the bridge's merge is first drawn, and
+    // let go when the deck is left (bridgePage, switchDeck), as a room
+    // type's atlas is (releaseAtlases); a call more where the corridor and
+    // the bridge are both in view.
     const k = [...ks][0] + "#" + texKey(t) + "@" + roomsOf(e.meshes);
     if (!groups.has(k)) groups.set(k, []);
     // A slot on the TILE_A grid, the canvas on the grid both ways as GL
@@ -10373,7 +10624,7 @@ function packScreens() {
     const pad = ringed ? 0 : TILE_A + 2 * G;
     groups.get(k).push({ t, e, ringed, w: alignUp(t.image.width + pad, TILE_A), h: alignUp(t.image.height + pad, TILE_A) });
   }
-  for (const list of groups.values()) {
+  for (const [k, list] of groups) {
     if (list.length < 2) continue;
     const W = Math.max(2048, ...list.map(it => it.w)), hs = pagePack(list, W, 4096);
     hs.forEach((H, page) => {
@@ -10382,6 +10633,7 @@ function packScreens() {
       const Wp = Math.max(...mine.map(it => it.x + it.w));
       const like = [...mine[0].e.mats][0], t0 = mine[0].t;
       const pg = screenPage(Wp, H, like);
+      if (k.endsWith("@bridge")) bridgePages.push(pg.tex);
       Object.assign(pg.tex, { colorSpace: t0.colorSpace, anisotropy: t0.anisotropy, minFilter: t0.minFilter, magFilter: t0.magFilter, generateMipmaps: t0.generateMipmaps });
       const g = pg.tex.image.getContext("2d");
       for (const it of mine) {
@@ -10498,7 +10750,13 @@ function mergeStatic() {
     dressCut(m, cut, counts);
     m.castShadow = list[0].castShadow; m.receiveShadow = list[0].receiveShadow;
     m.matrixAutoUpdate = false;
+    // offered to the wings' batches (slice 20) unless it is all stand-ins,
+    // hidden whole once its models land: main never sent one not seen by
+    // then, and in a batch it would be sent with the rest (M.trim's and
+    // M.console's, +3.7 MB at the walk's end in the first build)
+    m.userData.deck8 = !list.every(standinPart);
     scene.add(m);
+    if (bridgePages.includes(mat.map)) bridgeMerges.push(m);   // hidden behind the drum's doors (bridgePageHide)
     roomTag(m, tag);
     lmSelect(m);
     for (const o of list) o.removeFromParent();
@@ -10606,22 +10864,29 @@ function mergeFamily(f) {
   dressCut(m, cut, counts);
   m.castShadow = list[0].castShadow; m.receiveShadow = list[0].receiveShadow;
   m.matrixAutoUpdate = false;
+  m.userData.deck8 = true;
   scene.add(m);
   roomTag(m, f.some(e => !e[2]) ? null : new Set(f.flatMap(e => [...e[2]])));
   for (const o of list) o.removeFromParent();
   return true;
 }
 mergeStatic();
-// deck 8's doors outside the wings' cells (those are hidden forward of the
-// concourse, and a batch's instance would not be): the ship's own
-batchDoors(doors.filter(d => !d.own && !inCell(d.g)), scene);
-// and the wings' cells, as a generated deck's (batchDeck), their doors with
-// them: the batch is a cell of the wings, hidden forward of the concourse
-// with the rest of them
+// the wings' cells, as a generated deck's (batchDeck): the batch is a cell
+// of the wings, hidden forward of the concourse with the rest of them -
+// but for a material deck 8's own merges draw too, whose merges join its
+// batch, in the scene, the wings' instances hidden instead (slice 20)
 {
-  const n = deckCells.length;
-  batchDeck(wingCells, doors.filter(d => !d.own && inCell(d.g)));
+  const n = deckCells.length, bx = new THREE.Box3();
+  const join = LIGHTMAP ? null : scene.children.filter(m => m.userData.deck8 && m.visible && !m.userData.rooms &&
+    !roomOf(bx.copy(m.geometry.boundingBox || (m.geometry.computeBoundingBox(), m.geometry.boundingBox))));
+  batchDeck(wingCells, [], join);
   wingCells.push(...deckCells.slice(n));
+}
+// every door of deck 8 in one batch, the ship's own and the wings' (slice
+// 20: two calls where both were seen), the wings' leaves hidden with them
+{
+  const ds = doors.filter(d => !d.own), bm = batchDoors(ds, scene);
+  if (bm) wingJoined.push([bm, ds.filter(d => inCell(d.g)).flatMap(d => d.batch.ids)]);
 }
 nameProps(null);
 lmApply();
@@ -12746,6 +13011,8 @@ const liveRows = () => [...rows.values()].filter(r => !r.deleted && r.kind !== "
 const nice = k => String(k || "").replace(/_/g, " ");
 
 function readingOf(r) {
+  // an open question's value_int is the console's snooze mark (oqSnoozed)
+  if (/^task_(no1|crew)(_|$)/.test(r.kind || "")) return null;
   const f = Number(r.value_float) || 0; if (f) return f;
   const i = Number(r.value_int) || 0; if (i) return i;
   return ZERO_TITLE.test(r.title || "") ? 0 : null;
@@ -18720,7 +18987,7 @@ function frame() {
   if (!renderer.xr.isPresenting) tickBody(dt);
   tickRooms();
   tickDressing();
-  { const aft = curDeck === 8 && player.position.z > CZ1 - (TOP ? 30 : 12); for (const g of wingCells) g.visible = aft; }
+  { const aft = curDeck === 8 && player.position.z > CZ1 - (TOP ? 30 : 12); for (const g of wingCells) g.visible = aft; wingShow(aft); }
   tickCrew(t, dt);
   { const seen = crewRoomsSeen(), arb = curDeck === 8 && (!seen || seen.has("Arboretum")); for (const o of arbOnly) o.visible = arb; }
   // doors part for anyone within a couple of metres, crew included
@@ -18853,8 +19120,8 @@ function setSync(s) { $("#sync").textContent = s; }
   deckEvStart();
   // a hook for the headless screenshot harness: hand it the handles it needs
   window.__deck = { get inChart() { return inside; }, chartEnter, chartLeave, chartUse, chartFly, chartHere, chartStoreTest: { migrate: chartMigrate, places: chartPlaces, lay: chartLay, get: chartGet, scope: chartScope,
-                                      use: st => { chartStore = st; }, chart, CHART_OLD }, atlasVia, takeRows, deckCells, doors, batchDeck, socialSeen, patchLive, patchScopes, patchScope, propByName, propList, patchFogs, tickers, skyNow: () => SKIES[skyAt].id, patchIdle: () => patchQueue(() => {}), patchAll, patchObjs, placeByName, archSees, deckApi, DECK_API_DOC, openArchitect, paintArch, patchSkipped,
-                    lightSpots, ROOM_FILL, NIGHT, onBridge, aftHidden, aftObjects, aftHide, aftShow, roomRects, roomsHidden, roomObjects, roomMerges, roomHide, roomShow, lmExport, lmStats, lmMeshes, LIGHTMAP, nightWatch, nightTick, watchAt, setNightClock, blocks, zones, pinnable, modelPlaces, NOPATCH, crew: () => crew, mats: { M, MX }, aoStats, blinkHold(on) { crewBlinkHold = !!on; }, READ_CLIP, SHIFT_CLIP, msdTex, padFace, padTexture, engOf, engSlug, sitAim: () => aimSeat && (sitDown(aimSeat), true), sitDown, standUp, jump, crouch, walkPace, tickBody, EYE, CROUCH_EYE, body: () => ({ seated: !!seated, crouched, aimSeat: !!aimSeat, eye: camera.position.y, jumpY }), seats: () => pinnable.filter(m => m.userData.seat), THREE, scene, player, camera, place, rows, carry, pinHere, rebuildPads, updateAim, renderer, composer, gtao, bloom, lights, openConsole, openMenu, holoHere, holoRun, holoGenerate, holoFind, holoJobs, openHolo, get aimHolo() { return aimHolo; }, talk, openTalk, endTalk, closeSheets, openVOrders, applyTop, roomNamed, flashHint, personaOf, talkId, say, sayStop, crewAimed, get aimCrew() { return aimCrew; }, dict, dictFake(w) { dictWin = w; }, dictStart, dictEnd, get seated() { return seated; }, chart, chartLoad, chartAim, get active() { return active; }, get aimStar() { return aimStar; }, mediaLoad, mediaAssets, mediaRows, mediaPlaying, activate, padObjs, get aimPad() { return aimPad; },
+                                      use: st => { chartStore = st; }, chart, CHART_OLD }, atlasVia, atlasArrays, atlasParts, takeRows, deckCells, doors, batchDeck, socialSeen, patchLive, patchScopes, patchScope, propByName, propList, patchFogs, tickers, skyNow: () => SKIES[skyAt].id, patchIdle: () => patchQueue(() => {}), patchAll, patchObjs, placeByName, archSees, deckApi, DECK_API_DOC, openArchitect, paintArch, patchSkipped,
+                    lightSpots, ROOM_FILL, NIGHT, onBridge, aftHidden, aftObjects, aftHide, aftShow, roomRects, roomsHidden, roomObjects, roomMerges, roomHide, roomShow, bridgeMerges, bridgePages, WingPart, wingParts, wingShow, get wingOn() { return wingOn; }, lmExport, lmStats, lmMeshes, LIGHTMAP, nightWatch, nightTick, watchAt, setNightClock, blocks, zones, pinnable, modelPlaces, NOPATCH, crew: () => crew, mats: { M, MX }, aoStats, blinkHold(on) { crewBlinkHold = !!on; }, READ_CLIP, SHIFT_CLIP, msdTex, padFace, padTexture, engOf, engSlug, sitAim: () => aimSeat && (sitDown(aimSeat), true), sitDown, standUp, jump, crouch, walkPace, tickBody, EYE, CROUCH_EYE, body: () => ({ seated: !!seated, crouched, aimSeat: !!aimSeat, eye: camera.position.y, jumpY }), seats: () => pinnable.filter(m => m.userData.seat), THREE, scene, player, camera, place, rows, carry, pinHere, rebuildPads, updateAim, renderer, composer, gtao, bloom, lights, openConsole, openMenu, holoHere, holoRun, holoGenerate, holoFind, holoJobs, openHolo, get aimHolo() { return aimHolo; }, talk, openTalk, endTalk, closeSheets, openVOrders, applyTop, roomNamed, flashHint, personaOf, talkId, say, sayStop, crewAimed, get aimCrew() { return aimCrew; }, dict, dictFake(w) { dictWin = w; }, dictStart, dictEnd, get seated() { return seated; }, chart, chartLoad, chartAim, get active() { return active; }, get aimStar() { return aimStar; }, mediaLoad, mediaAssets, mediaRows, mediaPlaying, activate, padObjs, get aimPad() { return aimPad; },
                     setTone, M, setView(x, z, a, p) { player.position.set(x, 0, z); yaw = a; pitch = p || 0; },
                     aimInfo: () => ({ aim: !!aim, pad: aimPad && aimPad.userData.entryId, stack: aimStack && aimStack.userData.entryId }), aimHit: () => aim, deskAt: () => deskAt, pileOf, takePad, PILE_STEP, primary, throwPad, thrown, held, crew, walkable,
                     walkCrew, crewStep, roomSeats, workSpots, ROOM_CREW, DECK_ROOM_CREW, ROOM_CREW_NEAR, roomPid, planDeck, buildRoom, unbuildRoom, homeCrew, crewReady: () => crewReal, modelsIn: () => modelsIn, modelsReady: () => modelsDone && !modelsBusy, placeModels, dressing, tickDressing, DRESSING, DRESS_R, dressGroup, dressOrder, dressCut, hideStandin,

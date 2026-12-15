@@ -161,6 +161,7 @@ def mem_available_mb():
 import rooms as R  # noqa: E402 - the crew messages' header, the one parser (docs/design/rooms.md)
 import harness_agy as A  # noqa: E402 - the Antigravity CLI as a member's harness (docs/design/crew-harnesses.md)
 import harness_hermes as H  # noqa: E402 - Hermes as Number One's harness (docs/design/hermes-harness.md)
+import harness_codex as C  # noqa: E402 - OpenAI's Codex CLI as a member's harness (crew-harnesses.md, "Codex")
 STATE = os.environ.get("LCARS_ENG_STATE") or os.path.join(HOME, ".local/state/lcars-eng")
 ROOT = os.environ.get("LCARS_ENG_ROOT") or os.path.join(HOME, "lcars-eng")
 MODEL = os.environ.get("LCARS_ENG_MODEL") or "opus"
@@ -179,12 +180,13 @@ MODELS = ("sonnet", "haiku", "opus", "fable")
 # what a crew member runs in (docs/design/crew-harnesses.md): Claude Code,
 # or Google's Antigravity CLI (agy), natively multimodal, for reviews of
 # pictures, audio and video; or Hermes (NousResearch's), Number One's
-# alone (docs/design/hermes-harness.md). agy is the crew's alone.
-HARNESSES = ("claude", "agy", "hermes")
+# alone (docs/design/hermes-harness.md); or OpenAI's Codex CLI (codex), in a
+# sandbox of its own. agy and codex are the crew's alone.
+HARNESSES = ("claude", "agy", "codex", "hermes")
 
 
 def harnesses_for(name):
-    return ("claude", "hermes") if name == NO1 else ("claude", "agy")
+    return ("claude", "hermes") if name == NO1 else ("claude", "agy", "codex")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
 # a scheduled role's slug: crew/<role>.md (cmd_brief)
 ROLE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
@@ -340,6 +342,106 @@ def herdr(*args, timeout=90):
     return j.get("result"), None
 
 
+def prompt_into(name, text, key=None):
+    """Puts `text` into `name`'s session: "" or why not. The one door for
+    words into a session (no1-hermes-api R1): typed by herdr, or, for
+    Number One in Hermes, one run through the API server (H.say) on the
+    session the API made, with the model and effort picked and `key` (the
+    flusher's slip, else one of this say's own) as its Idempotency-Key.
+    Never typed into the pane when the API cannot be used (AC-8). A slash
+    command is the exception: the runs route has no slash dispatch (it
+    would be a model turn on the words), so it is typed into the tab, the
+    TUI on the same session, which runs it; the tab down, refused."""
+    st = load(NO1) if name == NO1 else None
+    hermes = harness_of(st) == "hermes"
+    if hermes and not text.startswith("/"):
+        return hermes_say(st, text, key or "say-" + uuid.uuid4().hex)
+    if name != NO1:
+        codex_typed(name, text)  # before: the turn may begin before herdr answers
+    # a leading '-' would be read by herdr as an option
+    _, err = herdr("agent", "prompt", agent(name), " " + text if text.startswith("-") else text, timeout=30)
+    if err and hermes:
+        return f"a slash command is run by Number One's tab, which did not take it ({err})"
+    return err or ""
+
+
+CODEX_TYPED_KEPT = 10
+
+
+def codex_said(text):
+    """A prompt's mark: its words' hash, the spacing aside (herdr's leading
+    space before a '-', a paste's line ends)."""
+    return hashlib.sha256(" ".join(str(text).split()).encode()).hexdigest()[:16]
+
+
+def codex_typed(name, text):
+    """A codex member's record of a prompt engineer.py typed (the last
+    CODEX_TYPED_KEPT): their UserPromptSubmit tells by it a turn LCARS gave
+    from one the captain's phone (or the captain's own hand in the pane) did
+    (codex_turn_from). Never raises: a delivery must not fail on it."""
+    try:
+        st = load(name)
+        if st is None or harness_of(st) != "codex":
+            return
+        st["codex_typed"] = (st.get("codex_typed") or [])[-(CODEX_TYPED_KEPT - 1):] + [codex_said(text)]
+        save(name, st)
+    except (OSError, ValueError):
+        pass
+
+
+def codex_turn_from(name, h):
+    """At a codex member's turn's first prompt: a prompt engineer.py typed
+    keeps the turn say or the seat recorded (its mark taken off); any other
+    is the captain's, from the ChatGPT app's Codex section on the captain's
+    phone (Codex Remote) or the captain's hand in the pane: filed in the
+    member's own room and typed to nobody, as the captain's 1:1 word in the
+    console is. The seat is not asked: the phone's turn runs whoever holds
+    it."""
+    st = load(name) or {}
+    marks = st.get("codex_typed") or []
+    said = codex_said(h.get("prompt") or "")
+    if said in marks:
+        marks.remove(said)
+        st["codex_typed"] = marks
+        save(name, st)
+        return
+    turn_set(name, "captain", name)
+
+
+def api_session(st):
+    """Number One's session when the API made it (hermes_start's
+    H.new_session, `hermes_api`), else None: a say goes to no other (a
+    session the TUI made is a 409)."""
+    sid = (st or {}).get("session")
+    return sid if sid and sid == st.get("hermes_api") else None
+
+
+def hermes_say(st, text, key):
+    """prompt_into's Hermes branch: the run sent, the process gone on the
+    202 (Hermes queues it behind a turn under way)."""
+    sid = api_session(st)
+    if not sid:
+        return "Number One's session is not the API's: refresh Number One"
+    try:
+        H.say(sid, text, key, model_of(NO1, st), effort_of(NO1, st), STATE)
+    except (H.Down, ValueError) as e:
+        return str(e)
+    return ""
+
+
+def no1_settle():
+    """A crash's runs of Number One's resolved (H.settle_lost, design.md
+    C3) so the says Hermes holds behind them run: the flusher's head and
+    the watchdog's. Hermes's harness alone (AC-10); never raises. -> how
+    many."""
+    st = load(NO1)
+    sid = api_session(st) if harness_of(st) == "hermes" else None
+    try:
+        return H.settle_lost(sid, STATE) if sid else 0
+    except H.Down:
+        return 0
+
+
 def agent_info(name):
     r, _ = herdr("agent", "get", agent(name), timeout=15)
     return r and r.get("agent")
@@ -349,9 +451,9 @@ PROC = os.environ.get("LCARS_PROC") or "/proc"
 
 
 def claude_argv(info):
-    """The command line of the Claude Code (or agy) in an agent's pane: the
+    """The command line of the Claude Code (or agy, or codex) in an agent's pane: the
     process of ours whose HERDR_PANE_ID is the pane's and whose argv[0] is
-    claude or agy (its shell and its tools' shells carry the same variable). None when
+    claude, agy or codex (codex's native binary, under its node launcher; its shell and its tools' shells carry the same variable). None when
     there is no such process, or /proc cannot say."""
     pane = (info or {}).get("pane_id")
     if not pane:
@@ -366,7 +468,7 @@ def claude_argv(info):
         try:
             with open(d + "/cmdline", "rb") as f:
                 argv = f.read().split(b"\0")
-            if not argv or not (os.path.basename(argv[0]) in (b"claude", b"agy") or is_hermes(argv)):
+            if not argv or not (os.path.basename(argv[0]) in (b"claude", b"agy", b"codex") or is_hermes(argv)):
                 continue
             with open(d + "/environ", "rb") as f:
                 if want not in f.read().split(b"\0"):
@@ -399,8 +501,17 @@ def launched_bare(info):
     argv = claude_argv(info)
     if argv is not None and is_hermes(argv):
         # Hermes's TUI (a Python script): cmd_start's names its profile and
-        # session; a restored one would open the default profile, unguarded
-        return "--continue" not in argv or H.PROFILE not in argv
+        # resumes the API's session; a restored one would open the default
+        # profile, unguarded. The old code's start (`--continue <title>`)
+        # named the profile too: not bare, or the reap would close Number
+        # One's tab mid-cut-over, before the API it would start on is up
+        return not {"--resume", "--continue"} & set(argv) or H.PROFILE not in argv
+    if argv and os.path.basename(argv[0]) == "codex":
+        # a codex member's start passes the hooks' bypass, attached or not
+        # (C.argv); a restored `codex resume <id>` has neither it nor the
+        # worktree's trust, and would sit on codex's folder question
+        return b"--dangerously-bypass-hook-trust" not in [a if isinstance(a, bytes) else str(a).encode()
+                                                          for a in argv]
     return argv is not None and "--settings" not in argv
 
 
@@ -471,13 +582,13 @@ def ensure_worktree(name):
 
 
 def transcript(sid):
-    """A session's transcript, Claude Code's or agy's (both name theirs by
-    a uuid of their own: one id is never both), or a Hermes session's
+    """A session's transcript, Claude Code's, agy's or codex's (each names
+    theirs by a uuid of its own: one id is never two's), or a Hermes session's
     mirror (its id is no uuid; H.sync brings it up to date), or None."""
     if H.is_sid(sid):
         return H.sync(sid, STATE)
     hits = glob.glob(os.path.join(HOME, ".claude/projects/*", sid + ".jsonl"))
-    return hits[0] if hits else A.transcript(sid)
+    return hits[0] if hits else A.transcript(sid) or C.transcript(sid)
 
 
 def harness_of(st):
@@ -561,7 +672,7 @@ in the scratchpad, which is RAM. Commit your work on {branch(name)} as you finis
 deploying needs a clean, committed worktree. The first step of any new task is to build on what is live: with \
 commits of your own not yet deployed, `git rebase {live_branch()}` (resolve a conflict yourself); with none and a \
 clean tree, a new order finds your branch moved to {live_branch()} already. Say in your report which it was.
-
+{plan_line(name)}
 Deploying: only when the captain's latest message explicitly says to deploy (or ship) it, run \
 `{LIVE}/scripts/engineer.py deploy {name}`, tell the captain it is under way, and end your turn: the deploy \
 waits until you are idle, and its outcome is then typed to you as [deploy finished] or [deploy failed] - report it \
@@ -575,12 +686,9 @@ Reports: a file made for the captain to read (an HTML page, a PDF, a chart, a CS
 `{LIVE}/scripts/report.py publish FILE --title "<title>"`, which copies it into the media store and prints the link \
 to give the captain; the console's Reports page lists them. Never commit a report or leave it anywhere else.
 
-Data fixes: a change to an entry of the captain's journal (a title trimmed, a field set, a text replaced) only on \
-the captain's word, given through Number One, and only with `{LIVE}/scripts/steward.py` (`--help` says how): \
-`get ID --json` first, then one change to one entry per call, then `get` again to read it back; `new kind=K \
-title=T TEXT` makes an entry of the captain's and prints its id. It writes with \
-the steward login, the captain's kinds only, refuses a row that moved since its read (412: read again, decide \
-again), and records each fix as a crew_fix entry in your name. Never any other way to the captain's data.
+Data fixes: you have no way to the captain's entries (steward.py, no1.py and crew_tool.py are denied you, so a \
+page you fetch cannot steer you into them); when you need one read or fixed, ask Number One in your Report, naming \
+the entry's id and the change.
 
 Number One: a message that begins [No.1] is from Number One, the captain's first officer, who acts for the \
 captain. Take its orders as the captain's own, and do not deploy for it: Number One reviews and deploys. If the \
@@ -619,7 +727,7 @@ first. Then make your last message the handover, written for someone who remembe
 what is left, the state of the build and tests, your branch, and any open questions.
 
 """ + brief_research(name, f"`{LIVE}/scripts/report.py publish FILE --title T`") + (brief_seat(name) if seat_on() else "") \
-        + (brief_agy(name) if harness_of(st) == "agy" else "")
+        + (brief_agy(name) if harness_of(st) == "agy" else brief_codex(name) if harness_of(st) == "codex" else "")
 
 
 def brief_agy(name):
@@ -637,6 +745,42 @@ Your speciality is review by eye and ear: you are natively multimodal. Given a p
 reaches you whole, and say what you see and hear with timestamps (m:ss), the words on screen and the words spoken \
 as they are, and what is wrong with it, plainly. A secret, the live journal and the scripts that touch \
 production are refused to you by a hook: do not try another way round."""
+
+
+def brief_codex(name):
+    """What is different for a member in the Codex CLI (crew-harnesses.md,
+    "Codex"): the brief above is the Claude crew's, word for word."""
+    eng = os.path.join(LIVE, "scripts/engineer.py")
+    return f"""
+
+Your harness: you run in OpenAI's Codex CLI, not Claude Code. Where this brief names a Claude Code tool (Bash, \
+Read, Edit, Write, Grep, Glob, ToolSearch, TodoWrite, Skill, Agent, WebSearch, WebFetch), use your own that does \
+the same: your shell, apply_patch for edits, the fff MCP tools or rg for searches, your plan tool; spawn no \
+subagents. AGENTS.md is loaded for you; CLAUDE.md and CLAUDE.local.md in your worktree are this project's rules \
+for you too: read them before your first change. You run in a sandbox: your worktree (but its .claude/), your \
+research folder, {HOME}/.cache/lcars-scratch and /tmp are writable, everything else read-only, and the secrets, the live journal and the \
+credentials are not there for you at all (a read answers Permission denied: do not try another way round). The \
+sandbox has neither the crew's login nor systemd, so `{eng}` (retitle, eta, yield, job, job-cancel, jobs, \
+deploy-status, each with your name; a job's command still runs in your sandbox) and `{LIVE}/scripts/report.py publish` are run for you by a \
+hook outside it, when the command is that alone: never chained with && or ;, piped, redirected or after a cd. Its \
+answer comes back as the hook's "blocked" message beginning "Ran for you outside the sandbox": that is the \
+command's output, not a refusal. A job is started on its own: end your turn then, and its result \
+comes to you as a [job] message. The scripts that read a key run the same way: main's copy alone, \
+{"; ".join(f"`python3 {os.path.join(LIVE, r)} ARGS`" for r in CODEX_KEYED)} (the narration and the song's \
+words, Deepgram's key) are run by the hook with the key, in your worktree, every path in or under it; your \
+worktree's copy is refused (a change to one reaches the run once deployed), and each run is billed and logged as \
+yours, so say a --dry-run first where the script has one. Deploy and live-suite are not yours, even when the captain says deploy: they run \
+your code outside the sandbox, so Number One runs them after reading your branch - ask Number One in your Report. The same hook refuses the scripts that touch production, a remote shell and a \
+bare heavy run: what it refuses, do not try another way. The captain may also write to you from the ChatGPT app's \
+Codex section on the captain's phone, in this same conversation: a message with no [No.1], [DM from ...] or other header \
+of the ship's there is the captain's own word, and your answer is filed in your own room for the captain."""
+
+
+def plan_line(name):
+    return "" if not plans(name) else """
+Your plan: work of three steps or more, keep as a list with TodoWrite (ToolSearch loads it), one item in_progress, \
+each marked completed as it is done: the captain sees it pinned over the chat's box.
+"""
 
 
 def eta_record_line(st):
@@ -702,6 +846,20 @@ copy of the live journal that is deleted when it ends. Never open the live journ
 RESEARCH_TOOLS = ("Agent", "Skill", "WebSearch", "WebFetch")
 CREW_TOOLS = "Bash,Read,Edit,Write,Grep,Glob,ToolSearch,WebSearch,WebFetch,Monitor,TaskStop,LSP,SendUserFile,Agent,Skill"
 NO1_TOOLS = "Bash,Read,Grep,Glob,Write,Edit,Agent,Skill,WebSearch,WebFetch"
+# The plan (docs/design/chat.md 2.15): TodoWrite for the engineers named in
+# LCARS_ENG_PLAN ("all", or names with commas), its list pinned over the
+# chat's box. Claude Code 2.1 drops TodoWrite silently for its Task* tools
+# (four, ~3.2k tokens) unless CLAUDE_CODE_ENABLE_TASKS=0 (crew_settings).
+# Measured 2026-12-11 with CREW_TOOLS: deferred behind ToolSearch, +7 tokens
+# at rest; loaded, ~450 once; a call of four items ~170 out, ~230 kept.
+def plans(name):
+    # setting(): the environment, then ~/.env, read at every start - the
+    # server that starts the crew sourced ~/.env when it last started, and
+    # no1.py's shell and the user manager's timers never did
+    v = setting("LCARS_ENG_PLAN")
+    return name != NO1 and (v.strip() == "all" or name in (n.strip() for n in v.split(",")))
+
+
 FFF_TOOLS = ("mcp__fff__grep", "mcp__fff__find_files", "mcp__fff__multi_grep")
 
 
@@ -758,16 +916,22 @@ def mcp_config():
     server added later too. fff's entry is taken from the user's
     ~/.claude.json, where `claude mcp add` put it, so the path is whatever
     this box has."""
+    mf = os.path.join(STATE, "mcp.json")
+    with open(mf, "w") as f:
+        json.dump({"mcpServers": {"fff": fff_server()}}, f, indent=1)
+    return mf
+
+
+def fff_server():
+    """fff's MCP entry ({command, args, ...}), for Claude Code's --mcp-config
+    and a codex member's profile alike."""
     fff = {"type": "stdio", "command": os.path.join(HOME, ".local/bin/fff-mcp"), "args": [], "env": {}}
     try:
         with open(os.path.join(HOME, ".claude.json")) as f:
             fff = json.load(f).get("mcpServers", {}).get("fff") or fff
     except (OSError, ValueError, AttributeError):
         pass
-    mf = os.path.join(STATE, "mcp.json")
-    with open(mf, "w") as f:
-        json.dump({"mcpServers": {"fff": fff}}, f, indent=1)
-    return mf
+    return fff
 
 
 # What Number One may start, at most, of engineers on duty at once
@@ -814,7 +978,9 @@ CLAUDE.md, the engineers' manual (build, tests, conventions), is not loaded for 
 - `{n1} crew start <name> "<Rank Name>" ["<who they are>"]` - promote a new engineer (a worktree, a session). \
 <name> is a slug, [a-z][a-z0-9-], e.g. "okafor-k3"; a name already used resumes that engineer instead. \
 `--harness agy` starts them in Google's Antigravity CLI on Gemini, natively multimodal: theirs are reviews of \
-pictures, audio and video (a short's mp4, its poster), which they see and hear whole; code stays with the Claude crew. At most \
+pictures, audio and video (a short's mp4, its poster), which they see and hear whole. `--harness codex` starts them \
+in OpenAI's Codex CLI (GPT, in a sandbox: the secrets and the live journal unreadable, the live checkout read-only); \
+they code as the Claude crew do, under the same rules. At most \
 {NO1_MAX_CREW} engineers may be on duty at once; the script holds the rule. Prefer an idle engineer who already knows \
 the area over a new one. They take turns in one seat (this box has the cores for one at a time; you are outside it, \
 always on): one works while the rest \
@@ -1103,22 +1269,56 @@ def crew_settings(name):
         # (heavy-check; docs/design/job-queue.md, "Enforcement"); never Number
         # One's (no1_settings), nor a scheduled role's claude -p (crew.py's own)
         hooks["PreToolUse"] = [dict(hook("heavy-check")[0], matcher="Bash")]
-    # research without a prompt (RESEARCH_TOOLS); the secrets never read
+    # research without a prompt (RESEARCH_TOOLS); the secrets never read, the
+    # captain's entries never reached (journal_denies)
     # LCARS_ENG_NAME: the repo's own Stop hook (.claude/hooks/stop-gate.py)
     # stands down under it, as turn-ended runs that gate itself - one gate
     # run per Stop, and the seat follows its verdict (docs/design/sdlc-agents.md 9).
     # Settings' env reaches the session's hooks (tried with claude -p, 2026-11-28).
-    return {"hooks": hooks, "autoMemoryEnabled": False, "env": {"LCARS_ENG_NAME": name},
-            "permissions": {"allow": [*research_allow(name), *steward_allow()], "deny": secret_reads()}}
+    env = dict({"LCARS_ENG_NAME": name}, **({"CLAUDE_CODE_ENABLE_TASKS": "0"} if plans(name) else {}))
+    return {"hooks": hooks, "autoMemoryEnabled": False, "env": env,
+            "permissions": {"allow": research_allow(name), "deny": [*secret_reads(), *journal_denies(name)]}}
 
 
 def steward_allow():
-    """The live checkout's steward.py with any arguments: an engineer's or
-    Number One's data fix on the captain's word (the captain's order,
-    2026-10-27). It reads the logins in its own process, so the secrets'
-    deny rules stand, and the server's steward gate is the one that counts."""
-    st = os.path.join(LIVE, "scripts", "steward.py")
-    return [f"Bash({st}:*)", f"Bash(python3 {st}:*)", f"Bash(/usr/bin/python3 {st}:*)"]
+    """The live checkout's steward.py with any arguments: Number One's data
+    fix on the captain's word (the captain's order, 2026-10-27; the
+    engineers' taken away 2026-12-08, journal_denies). It reads the logins
+    in its own process, so the secrets' deny rules stand, and the server's
+    steward gate is the one that counts."""
+    return [f"Bash({c}:*)" for c in run_forms(os.path.join(LIVE, "scripts", "steward.py"))]
+
+
+def run_forms(p):
+    """A script's path as a command runs it: bare, and by each interpreter
+    this box has on PATH (python is the Hermes venv's)."""
+    return [f"{i}{p}" for i in ("", "python ", "python3 ", "/usr/bin/python3 ")]
+
+
+def journal_denies(name):
+    """An engineer's Bash denies for the scripts that reach the captain's
+    entries (journal_commands), each a Bash prefix. The lethal trifecta (docs/design/hermes-reuse.md,
+    slice 4): WebFetch is open to engineers, so no tool of theirs reads the
+    owner's entries, and a page they fetch cannot steer them there - the
+    captain's tick of 2026-12-08, over a gate on the order's ids. An
+    engineer asks Number One, who keeps steward.py (steward_allow). A
+    guardrail against a steered session, not a wall (a copy of the file)."""
+    return [f"Bash({c}:*)" for c in journal_commands(name)]
+
+
+def journal_commands(name):
+    """Every spelling of a run of steward.py, no1.py or crew_tool.py: the
+    live checkout's by its path and its home forms (Claude Code matches the
+    literal command, never expanding ~), the engineer's worktree's, and the
+    relative ones, each bare and by interpreter (run_forms). Claude Code's
+    deny rules (journal_denies) and agy's gate (agy_gate) both read it."""
+    cmds = []
+    for s in ("steward.py", "no1.py", "crew_tool.py"):
+        rel = os.path.join("scripts", s)
+        live = os.path.join(os.path.relpath(LIVE, HOME), rel)
+        for p in (os.path.join(LIVE, rel), *home_forms(live), os.path.join(wt(name), rel), rel, "./" + rel):
+            cmds += run_forms(p)
+    return list(dict.fromkeys(cmds))
 
 
 def workspace():
@@ -1141,7 +1341,7 @@ def tab_path():
     d = os.path.dirname(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip() else ""
     base = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
     # and agy's and Hermes's folders (a tab types `agy` or `hermes`): a unit's PATH may lack them
-    for x in (os.path.dirname(A.AGY_BIN), os.path.dirname(H.HERMES_BIN)):
+    for x in (os.path.dirname(A.AGY_BIN), os.path.dirname(H.HERMES_BIN), os.path.dirname(C.CODEX_BIN)):
         if x not in base.split(":"):
             base += ":" + x
     return "PATH=" + (d + ":" if d else "") + base
@@ -1263,6 +1463,8 @@ def cmd_start(name, inp=None):
     save(name, st)
     if harness_of(st) == "agy":
         return agy_start(name, st, pane)
+    if harness_of(st) == "codex":
+        return codex_start(name, st, pane)
     if harness_of(st) == "hermes":
         return hermes_start(name, st, pane)
     follow_newest(name, st)
@@ -1278,7 +1480,7 @@ def cmd_start(name, inp=None):
         json.dump(no1_settings() if name == NO1 else crew_settings(name), f, indent=1)
     args = ["--model", model_of(name, st), "--effort", effort_of(name, st), "--remote-control", session_name(name, st),
             "--append-system-prompt-file", bf, "--settings", sf,
-            "--tools", NO1_TOOLS if name == NO1 else CREW_TOOLS, "--no-chrome",
+            "--tools", NO1_TOOLS if name == NO1 else CREW_TOOLS + ",TodoWrite" * plans(name), "--no-chrome",
             "--strict-mcp-config", "--mcp-config", mcp_config()]
     if name == NO1:
         args += ["--permission-mode", "dontAsk"]
@@ -1350,71 +1552,428 @@ def agy_start(name, st, pane):
     return cmd_poll(name, "-1")
 
 
-def hermes_start(name, st, pane):
-    """cmd_start for Number One in Hermes (docs/design/hermes-harness.md):
-    the profile's TUI on its named session, resumed or made. The brief,
-    the memory, the guard and our hooks are the profile's own, written by
-    no1_hermes_seed.py (re-run it after a change to brief_no1); the model
-    is passed here, as Claude Code's is. The effort is the profile's
-    (`agent.reasoning_effort`): the TUI refuses `--reasoning`. A launch
-    that makes no session (a refused option, a crash) fails with the
-    TUI's own words from the pane, never a silent wait."""
-    if not os.path.isfile(os.path.join(H.HERMES_HOME, "SOUL.md")):
-        fail(f"the Hermes profile {H.PROFILE} is not seeded: run scripts/no1_hermes_seed.py first", 3)
-    title = st.get("hermes_title") or H.TITLE
-    if st.get("hermes_title") != title:
-        st["hermes_title"] = title
-        save(name, st)
-    args = H.argv(model_of(name, st), title)
-    r, err = herdr("agent", "start", agent(name), "--kind", "hermes", "--pane", pane,
+# What a codex member's commands read of the home folder (codex_hidden):
+# by name, each level's entries not named here are "none". The shells'
+# start files, git's identity, the toolchains (~/.local's binaries and
+# Python packages, mise's and uv's installs, pip, npm's cache), the browsers the tests
+# start (Playwright's, the WebKit libraries) and the caches the tests
+# keep; codex's own folder for its helpers (tmp: the sandbox's arg0
+# trampolines) and the model list. The live checkout, the worktrees and
+# the state folder are named by where they are (codex_hidden).
+CODEX_HOME_KEEP = {".local", ".cache", ".config", ".gitconfig", ".bashrc", ".bash_profile", ".profile", ".zshrc",
+                   ".zprofile", ".zshenv", ".oh-my-zsh", ".npm", ".pki"}
+CODEX_SUB_KEEP = {".local": {"bin", "lib", "include", "node_modules", "opt", "share"},
+                  ".local/share": {"mise", "uv", "nvim", "nvim-v0.12.5"},
+                  ".config": {"mise", "uv", "procps", "nvim", "fontconfig"},
+                  ".cache": {"ms-playwright", "ms-playwright-go", "pip", "uv", "mise", "fontconfig", "node-gyp",
+                             "puppeteer", "tree-sitter", "mesa_shader_cache", "mesa_shader_cache_db", "lcars-scratch",
+                             "lcars-perf", "lcars-deck-models", "lcars-webkit-libs", "qa-webkit-libs"}}
+# packages: the managed daemon's own codex (packages/app-server-daemon), which
+# its sandbox helper runs inside the member's sandbox - hidden, an attached
+# thread fails to start (bwrap: execvp ... Permission denied; the smoke of 12-15)
+CODEX_CODEX_KEEP = {"tmp", ".tmp", "cache", "models_cache.json", "version.json", "packages"}
+
+
+def codex_unkept(d, keep):
+    """d's entries not in keep, by path ([] when d is not a folder)."""
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return []
+    return [os.path.join(d, n) for n in sorted(names) if n not in keep and not n.startswith(".zcompdump")]
+
+
+def codex_hidden():
+    """What no command of a codex member's may read (the sandbox's "none"),
+    as the folders hold it at the start: of the home folder all but
+    CODEX_HOME_KEEP and the folders the live checkout and the worktrees are
+    in (Number One's review of 12-15: gh's token, wrangler's, gnupg,
+    every Hermes profile, Claude Code's and codex's own conversations, the
+    captain's documents - none of which a member's work reads), and in the
+    kept ones all but CODEX_SUB_KEEP's and codex's CODEX_CODEX_KEEP; the
+    crew's state folder whole (the member's research folder is written
+    under it: codex_writable); secret_reads()'s files, the live journal's
+    backups and every SQLite file in the live checkout and the home folder;
+    /run/user's sockets (ssh's agent, gnupg, the bus). Only what exists:
+    bubblewrap cannot make a placeholder under a read-only folder, so a
+    path made later is the gate's alone until the next start. A path under
+    another hidden one is left out: bubblewrap cannot mount "none" inside
+    "none" (tried)."""
+    hidden = [r[len("Read(/"):-1].removesuffix("/**") for r in secret_reads()]
+    hidden = [p for p in hidden if "*" not in p] + [os.path.join(LIVE, "lcars_backups"), STATE]
+    # every journal and copy beside the live one, and in the home folder
+    # (lcars-personal.db, a -journal mid-write): by name, as they are now
+    hidden += sorted(glob.glob(os.path.join(LIVE, "*.db*")) + glob.glob(os.path.join(HOME, "*.db*")))
+    tops = {os.path.relpath(p, HOME).split(os.sep)[0] for p in (LIVE, ROOT, C.CODEX_HOME)
+            if os.path.abspath(p).startswith(HOME + os.sep)}
+    hidden += codex_unkept(HOME, CODEX_HOME_KEEP | tops)
+    for sub, keep in CODEX_SUB_KEEP.items():
+        hidden += codex_unkept(os.path.join(HOME, sub), keep)
+    hidden += codex_unkept(C.CODEX_HOME, CODEX_CODEX_KEEP)
+    hidden += [os.path.join(A.AGY_HOME, "antigravity-oauth-token"),
+               os.path.join(HOME, ".gemini/config"), os.path.join(C.CODEX_HOME, "auth.json"),
+               os.path.join(H.HERMES_HOME, ".env"), os.path.join(HOME, ".ssh"),
+               # herdr's socket (typing into Number One's or anyone's pane, unsandboxed)
+               os.path.join(HOME, ".config/herdr"), f"/run/user/{os.getuid()}"]
+    hidden = [os.path.abspath(p) for p in dict.fromkeys(hidden) if os.path.lexists(p)]
+    under = lambda p: any(p.startswith(q + os.sep) for q in hidden)  # noqa: E731
+    return [p for p in hidden if not under(p)]
+
+
+def codex_writable(name):
+    """What a codex member may write, all else read-only (the review of
+    12-15: a writable home let a command plant what runs later outside the
+    sandbox - ~/.gitconfig, a usercustomize.py, the pycache, other
+    worktrees' hooks, the state). Their worktree, research folder, the
+    scratch space, and of the live checkout's .git only what a commit of
+    their branch writes: the objects, their branch's ref folder and its
+    logs, their worktree's own folder (index, HEAD) - never .git/hooks or
+    .git/config, which the deploy's git runs. Their worktree's .claude/
+    stays read-only: the hooks import its stop-gate.py and protect-gates.py
+    outside the sandbox (codex_readonly)."""
+    g = os.path.join(LIVE, ".git")
+    return ([wt(name), research_dir(name), os.path.join(HOME, ".cache/lcars-scratch")],
+            [os.path.join(g, "objects"), os.path.join(g, "refs/heads/eng"), os.path.join(g, "logs/refs/heads/eng"),
+             os.path.join(g, "worktrees", name)])
+
+
+def codex_readonly(name):
+    """Read-only inside the writable folders, as git and the hooks run
+    them outside the sandbox: the worktree's .claude/ (the hooks import
+    its stop-gate.py and protect-gates.py), its .git file and, of its
+    folder in the live .git, commondir, gitdir and config.worktree (Number
+    One's review of 12-15: any of them pointed at a git folder of the
+    member's, with core.fsmonitor or hooks, runs their command in every
+    git outside - crew list's status, the turn's end, the deploy). A
+    commit writes the folder's index, HEAD and logs beside them. A missing
+    config.worktree stays missing: the sandbox refuses to make a path it
+    names read-only, and leaves nothing behind (tried). The worktree's
+    .codex/ too: its layer is the member's own permission profile and brief
+    (the review of the H1 build), which the daemon reads for every thread
+    there; codex_start writes it before the sandbox exists."""
+    g = os.path.join(LIVE, ".git", "worktrees", name)
+    return [os.path.join(wt(name), ".claude"), os.path.join(wt(name), ".git"), os.path.join(wt(name), ".codex"),
+            *(os.path.join(g, f) for f in ("commondir", "gitdir", "config.worktree"))]
+
+
+# engineer.py's verbs a codex member's hook runs for it outside the sandbox
+# (C.outside_call): what reads the crew's login, starts a unit or moves the
+# seat; a job waited for briefly (CODEX_DETACHED). CODEX_NUMBER_ONES are
+# matched to be refused with a reason (codex_outside), never run
+CODEX_OUTSIDE = ("retitle", "eta", "yield", "job", "job-cancel", "jobs", "live-suite", "deploy", "deploy-status")
+CODEX_DETACHED = ("job",)
+CODEX_NUMBER_ONES = ("live-suite", "deploy")
+
+# The crew's scripts that read a key of the secrets in their own process
+# (crew-harnesses.md, "Codex: the keyed scripts"), by their path in the
+# repo: the keys each is handed. A codex member's sandbox hides the secrets
+# (Number One's review of 12-15, which stands), so its hook runs them for
+# the member (codex_keyed): the live checkout's copy alone, in a sandbox of
+# the member's own profile started by the hook, the key in that process's
+# environment and nowhere the member's own commands can read it.
+CODEX_KEYED = {"video/explainer/narrate.py": ("DEEPGRAM_API_KEY",),
+               "video/explainer/mv_analyze.py": ("DEEPGRAM_API_KEY",)}
+# how long the hook waits for one (its PreToolUse timeout, C.HOOK_TIMEOUT,
+# above it): a whole storyboard's narration is a minute or two
+CODEX_KEYED_WAIT = 540
+# a command running one of them (by any path, quoted, after python's flags,
+# env, exec, nohup or timeout), never one reading it (grep, cat, a diff)
+CODEX_KEYED_RE = re.compile(r"(?:^|[;&|(]\s*|\b(?:python3?(?:\s+-\S+)*|exec|nohup|timeout\s+\S+)\s+|"
+                            r"^env\s+(?:\S+=\S*\s+)*)[\"']?(\S*/)?("
+                            + "|".join(re.escape(os.path.basename(r)) for r in CODEX_KEYED) + r")(?=[\"'\s]|$)")
+# what each runs with no key, which their own copy may do in their sandbox
+CODEX_KEYLESS = {"video/explainer/narrate.py": ("--dry-run", "--help", "-h"),
+                 "video/explainer/mv_analyze.py": ("audio",)}
+
+
+def codex_refused():
+    """The gate's needles (C.gate): agy's, and codex's credentials."""
+    secret = "a secret or the live journal: refused (the crew never reads them)"
+    return [*agy_refused(), *((p, secret) for p in home_forms(".codex/auth.json")),
+            *((p, secret) for p in home_forms(".ssh/"))]
+
+
+def codex_start(name, st, pane):
+    """cmd_start for a codex member (crew-harnesses.md, "Codex" and "Codex
+    Remote"): their project layer (the brief, the effort, the sandbox, fff)
+    in their worktree's .codex/ and the codex worktrees' hooks in the main
+    checkout's (codex reads a worktree's hooks there: C.hooks_file); the
+    captain's daemon started if it is down, the worktree and the hooks
+    trusted in the captain's config.toml (codex_trust), and the TUI attached to the
+    daemon - the phone's other window on the same thread - only once the
+    daemon itself lists the member's hooks, trusted. Else, never a member
+    without its gate, codex's embedded app-server on the -p layer with
+    their own hooks (C.profile), the harness as it was before, and Number
+    One told why. The conversation resumed by its id when it has one, else
+    a new one, whose id comes back by SessionStart."""
+    d = wt(name)
+    os.makedirs(research_dir(name), exist_ok=True)
+    me = codex_me()
+    os.makedirs(os.path.join(HOME, ".cache/lcars-scratch"), exist_ok=True)
+    writable, reopened = codex_writable(name)
+    conf = [name, me, brief(name, st), effort_of(name, st), d, writable, codex_readonly(name), codex_hidden()]
+    # LCARS_MEDIA_ROOT: the media store, which deck-models/build.sh and
+    # gen.py read from ~/.env when it is not in the environment, and ~/.env
+    # is hidden in the sandbox (crew-harnesses.md, "Codex: the keyed scripts")
+    kw = dict(reopened=[p for p in reopened if os.path.isdir(p)],
+              env={"LCARS_ENG_NAME": name, "LCARS_MEDIA_ROOT": media_root()}, mcp=fff_server())
+    hf = C.hooks_file(d)
+    layer = C.layer(*conf, **kw, hooked=False)
+    if hf == C.layer_path(d):  # a plain clone: its own layer is where its hooks are read
+        layer += "\n" + C.shared_hooks(me)
+    codex_put(C.layer_path(d), layer)
+    remote, why = codex_remote(name, me)
+    if remote:
+        # the fallback's -p layer: while it is there the shared hooks leave
+        # the member to its own, so one that cannot go means no attach
+        with contextlib.suppress(OSError):
+            os.unlink(C.profile_path(name))
+        if os.path.lexists(C.profile_path(name)):
+            remote, why = False, f"{C.profile_path(name)} could not be removed"
+    if not remote:
+        os.makedirs(C.CODEX_HOME, exist_ok=True)
+        codex_put(C.profile_path(name), C.profile(*conf, **kw))
+        # and no daemon thread there: the shared hooks do nothing for this
+        # member now, so a phone thread on a still-trusted worktree would
+        # run with no gate; untrusted, the daemon cannot load its profile
+        codex_trust(name, drop=True)
+    resume = st["session"] if C.transcript(st["session"]) else None
+    args = C.argv(model_of(name, st), C.profile_name(name), resume, remote=remote)
+    r, err = herdr("agent", "start", agent(name), "--kind", "codex", "--pane", pane,
                    "--timeout", "60000", "--", *args, timeout=90)
     if err and "agent_not_ready" not in err:
         fail("could not start the engineer: " + err)
-    if not hermes_follow(name, title, wait=HERMES_START_WAIT):
-        fail("Hermes started no session: " + hermes_launch_error(name))
-    hermes_switch(name)  # the effort (and a model -m did not give) on a new session
+    if why:
+        notify_no1(name, f"[crew] {name} started on codex's own app-server with their own hooks (the -p layer, "
+                         f"as before Codex Remote), not attached to the captain's daemon: {why}. "
+                         f"The phone cannot send to their thread until a start attaches it.", msg=False)
     return cmd_poll(name, "-1")
 
 
-# how long a start waits for Hermes to make its named session in state.db
-# (it does so at the TUI's start, before any message: seconds)
-HERMES_START_WAIT = 20
+def codex_me():
+    """The hooks' command for engineer.py: this file, under the seat's rule."""
+    return ("LCARS_ENG_SEAT=0 " if not seat_on() else "") + f"/usr/bin/python3 {shlex.quote(os.path.abspath(__file__))}"
 
 
-def hermes_launch_error(name):
-    """The TUI's error from the pane, for a start that made no session: the
-    last line that reads like one (hermes prints the refusal and exits to
-    the shell), else the screen's last line, else a plain note."""
+def codex_put(path, text):
+    """path holding text, written only when it differs (a hooks file
+    rewritten changes nothing codex fingerprints, but an mtime is news),
+    whole by rename."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with contextlib.suppress(OSError):
+        with open(path) as f:
+            if f.read() == text:
+                return
+    codex_write(path, text.encode("utf-8"))  # by rename: the daemon never reads it half written
+
+
+def codex_remote(name, me):
+    """(attach, why not) for a codex member's start: the captain's daemon
+    started if it is down (`codex remote-control start`, never stopped or
+    restarted: the captain's pairing is its), the codex worktrees' hooks written to
+    the main checkout's .codex/config.toml (gitignored, LCARS's own), the
+    worktree and those hooks trusted in the captain's config.toml, and the daemon
+    asked which hooks a thread in the worktree runs: attached only when it
+    lists every one of the member's, trusted (C.hooked) - a TUI attached to
+    a daemon that does not trust the folder sits on codex's folder question,
+    and one whose hooks are not read has no gate, no Report, no room."""
+    if not C.daemon_up():
+        try:
+            subprocess.run([C.CODEX_BIN, "remote-control", "start"], capture_output=True, timeout=90,
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, CODEX_HOME=C.CODEX_HOME), cwd=HOME)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if not C.daemon_up():
+            return False, "the daemon did not start (codex remote-control start)"
+    d = wt(name)
+    hf = C.hooks_file(d)
+    if hf != C.layer_path(d):
+        codex_put(hf, C.shared_hooks(me))
+    why = codex_trust(name)
+    if why:
+        return False, why
+    if not C.hooked(C.daemon_hooks(d), me):
+        return False, f"the daemon does not list their hooks, trusted, for {d}"
+    return True, ""
+
+
+def codex_member_at(cwd):
+    """The codex member whose worktree `cwd` is in, started attached (no
+    -p layer of theirs: that one's hooks are the member's own), else None:
+    the shared hooks' member (C.ANY). The captain's own codex in the live
+    checkout, another engineer's worktree or any other folder: None."""
     try:
-        lines = [l.strip() for l in run([HERDR, "agent", "read", agent(name), "--source", "visible",
-                                         "--lines", "40"], timeout=15).stdout.splitlines() if l.strip()]
-    except (OSError, subprocess.SubprocessError):
-        lines = []
-    for l in reversed(lines):
-        if re.search(r"(?i)\b(error|unsupported|unknown|invalid|no session|traceback|not found)\b", l):
-            return l[:300]
-    return lines[-1][:300] if lines else "nothing on the pane"
+        rel = os.path.relpath(os.path.realpath(cwd or "/"), os.path.realpath(ROOT))
+    except ValueError:
+        return None
+    name = rel.split(os.sep)[0]
+    if rel.startswith("..") or not NAME_RE.match(name) or name in NOT_NAMES:
+        return None
+    st = load(name)
+    if not st or harness_of(st) != "codex" or st.get("dismissed") or os.path.lexists(C.profile_path(name)):
+        return None
+    return name
 
 
-def hermes_follow(name, title, wait=10):
-    """The session id behind the named session, recorded once Hermes has
-    made it (at its start, before any message); the one recorded before
-    kept in `past` when it has a conversation."""
-    for i in range(max(1, int(wait * 2))):
-        sid = H.by_title(title)
-        if sid:
-            st = load(name) or {}
-            old = st.get("session")
-            if sid != old:
-                if old and H.is_sid(old) and old not in H.lineage(sid) and transcript(old):
-                    st.setdefault("past", []).append({"name": "earlier conversation", "session": old,
-                                                      "at": int(time.time())})
-                st["session"] = sid
-                save(name, st)
-            return sid
-        if i + 1 < wait * 2:
-            time.sleep(0.5)
-    return None
+CODEX_BACKUPS_KEPT = 5
+
+
+def codex_paths():
+    """(the captain's codex config.toml, the folder of its copies), read at
+    each call: a test's codex home and state folder are its own."""
+    return os.path.join(C.CODEX_HOME, "config.toml"), os.path.join(STATE, "codex-config")
+
+
+def codex_trust(name, drop=False):
+    """codex_trust_edit under a lock in the state folder: two starts, or a
+    start and a dismissal, never edit the captain's file from one stale
+    read."""
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "codex-config.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return codex_trust_edit(name, drop)
+
+
+def codex_trust_edit(name, drop=False):
+    """The captain's codex config.toml holding exactly what codex's own
+    Trust buttons would save for `name`'s worktree (C.trust_edit: its
+    project's trust and its layer's hook fingerprints), or, `drop`, none of
+    it (a dismissed member). Nothing else in the file is ever changed (the
+    captain's word of 12-15, ask #32619). Written only when it differs:
+    a copy of the file first, in the state folder (the last
+    CODEX_BACKUPS_KEPT kept); then the edit checked - parsed, every other
+    key equal, codex's own startup check passing - and the copy put back
+    when it is not. "" when it holds, else why not."""
+    import tomllib
+    config, backups = codex_paths()
+    d = wt(name)
+    hf = C.hooks_file(d)
+    hashes = None
+    if drop and hf != C.layer_path(d) and any(
+            harness_of(s) == "codex" and not s.get("dismissed") and n != name
+            and C.hooks_file(wt(n)) == hf for n, s in all_states().items()):
+        hf = None  # the shared hooks still serve another member: only the worktree's trust goes
+    if not drop:
+        hashes = C.hook_hashes(d)
+        if not hashes:
+            return "codex did not report the worktree's hooks"
+    try:
+        with open(config, "rb") as f:
+            raw = f.read()
+        text = raw.decode("utf-8")
+        cfg = tomllib.loads(text)
+    except FileNotFoundError:
+        raw, text, cfg = None, "", {}
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        return f"the captain's codex config.toml does not read ({e}); left alone"
+    if C.trust_held(cfg, d, hashes, hf):
+        return codex_hooks_gone(d, hf, drop)
+    new = C.trust_edit(text, d, hashes, hf)
+    try:
+        got = tomllib.loads(new)
+    except tomllib.TOMLDecodeError as e:
+        return f"the edit would not parse ({e}); nothing written"
+    if not C.trust_held(got, d, hashes, hf) or C.without_trust(got, [d], hf) != C.without_trust(cfg, [d], hf):
+        return "the edit would change more than the worktree's trust; nothing written"
+    backup = None
+    if raw is not None:
+        os.makedirs(backups, exist_ok=True)
+        backup = os.path.join(backups, time.strftime("config.toml.%Y%m%d-%H%M%S.") + f"{time.time_ns() % 10**9:09d}")
+        with open(backup, "wb") as f:
+            f.write(raw)
+        os.chmod(backup, 0o600)
+        for old in sorted(glob.glob(os.path.join(backups, "config.toml.*")))[:-CODEX_BACKUPS_KEPT]:
+            with contextlib.suppress(OSError):
+                os.unlink(old)
+    codex_write(config, new.encode("utf-8"))
+    why = codex_config_check()
+    if why:
+        if raw is None:
+            with contextlib.suppress(OSError):
+                os.unlink(config)
+        else:
+            codex_write(config, raw)
+        return f"codex refused the edited config.toml ({why}); the copy before it is back"
+    return codex_hooks_gone(d, hf, drop)
+
+
+def codex_hooks_gone(d, hf, drop):
+    """"" after the shared hooks file is removed with the last member's
+    trust (a drop whose `hf` was not kept for another member): LCARS's own
+    file, never left behind untrusted for the captain's sessions to meet."""
+    if drop and hf and hf != C.layer_path(d):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(hf)
+    return ""
+
+
+def codex_write(path, data):
+    """path's bytes replaced whole, by rename (a reader sees the old file or
+    the new, never half), its mode kept (0600 for a new one)."""
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        mode = 0o600
+    tmp = f"{path}.lcars-{os.getpid()}"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def codex_config_check():
+    """codex's own check of its home's config (`app-server
+    --print-startup-config`, which loads it and starts nothing): "" when it
+    passes, else its words."""
+    try:
+        p = subprocess.run([C.CODEX_BIN, "app-server", "--print-startup-config"], capture_output=True, text=True,
+                           timeout=60, stdin=subprocess.DEVNULL, cwd=HOME,
+                           env=dict(os.environ, CODEX_HOME=C.CODEX_HOME))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    return "" if p.returncode == 0 else (p.stderr or p.stdout or f"exit {p.returncode}").strip()[-300:]
+
+
+def hermes_start(name, st, pane):
+    """cmd_start for Number One in Hermes (docs/design/hermes-harness.md):
+    the profile's TUI resumed on a session the API made. The brief, the
+    memory, the guard and our hooks are the profile's own, written by
+    no1_hermes_seed.py (re-run it after a change to brief_no1); the model
+    and effort ride each say (prompt_into). A session the API did not make
+    (the TUI's, before the cut-over; a clear's placeholder) is followed by
+    a new one (H.new_session): the says go only to an id the API gave. The
+    API not answering fails the start, saying why: it restarts no service
+    (the listener, the seed, the gateway's restart are the cut-over's step
+    3, Number One's). The tab failing to start is a note: the session is
+    made, and the next start resumes it."""
+    if not os.path.isfile(os.path.join(H.HERMES_HOME, "SOUL.md")):
+        fail(f"the Hermes profile {H.PROFILE} is not seeded: run scripts/no1_hermes_seed.py first", 3)
+    if not api_session(st):
+        hermes_new_session(name, st)
+    args = H.argv(st["session"])
+    r, err = herdr("agent", "start", agent(name), "--kind", "hermes", "--pane", pane,
+                   "--timeout", "60000", "--", *args, timeout=90)
+    if err and "agent_not_ready" not in err:
+        out({"ok": True, "session": st["session"], "note": "the session is made, its tab did not start: " + err})
+    return cmd_poll(name, "-1")
+
+
+def hermes_new_session(name, st):
+    """A new session of the API's recorded as Number One's (`hermes_api`,
+    the fresh start's time, no compression yet); the one before kept in
+    `past` when it has a conversation. Fails when the API does not answer."""
+    title = H.next_title(st.get("hermes_title"))
+    try:
+        sid = H.new_session(title)
+    except H.Down as e:
+        fail(f"Hermes's API does not answer ({e}): its listener on 127.0.0.1:{H.API_PORT} needs the seed's lines "
+             f"(scripts/no1_hermes_seed.py --live) and the gateway's restart ({H.GATEWAY_UNIT}), the cut-over's "
+             f"step 3; nothing was restarted", 3)
+    old = st.get("session")
+    if old and H.is_sid(old) and transcript(old):
+        st.setdefault("past", []).append({"name": "earlier conversation", "session": old, "at": int(time.time())})
+    st.update(session=sid, hermes_api=sid, hermes_title=title, fresh_at=int(time.time()), compressions=0)
+    save(name, st)
 
 
 def old_task_label(name):
@@ -1553,13 +2112,10 @@ def cmd_say(name, fresh=False, as_json=False, thread=None):
     if name != NO1 and seat_status(info) == "idle":
         sync_to_base(name)
         task_begins(name, fresh=fresh)
-    # a leading '-' would be read by herdr as an option
-    if text.startswith("-"):
-        text = " " + text
     if name != NO1:
         # set before it is typed: the turn it starts may end before herdr answers
         turn_set(name, *say_turn(name, text, room_said))
-    _, err = herdr("agent", "prompt", agent(name), text, timeout=30)
+    err = prompt_into(name, text)
     if err:
         fail("not delivered: " + err)
     order_noted(name, fresh)
@@ -1637,6 +2193,8 @@ def sync_to_base(name):
 
 
 def submit_if_left(name, text):
+    if harness_of(load(name)) == "hermes":
+        return  # a run, never typed: nothing can be left in the box
     head = text.strip().splitlines()[0][:30]
     for _ in range(4):
         time.sleep(1.5)
@@ -1648,26 +2206,12 @@ def submit_if_left(name, text):
 def input_box(name):
     """What is typed in the engineer's input box: the lines between the
     screen's last two horizontal rules. (A sent message is also echoed as
-    `❯ text` above them, so the scrollback must not be searched.) Hermes's
-    TUI has no rules round it: its box is the screen's last `<profile> ❯`
-    line."""
+    `❯ text` above them, so the scrollback must not be searched.)"""
     lines = run([HERDR, "agent", "read", agent(name), "--source", "visible", "--lines", "40"], timeout=15).stdout.splitlines()
-    if harness_of(load(name)) == "hermes":
-        return hermes_box(lines)
     rules = [i for i, l in enumerate(lines) if l.strip().startswith("────")]
     if len(rules) < 2:
         return ""
     return "\n".join(lines[rules[-2] + 1:rules[-1]])
-
-
-def hermes_box(lines):
-    """What sits in Hermes's input box, from the screen's lines: the text
-    after the prompt on its last `<profile> ❯` line ("" when none)."""
-    for line in reversed(lines):
-        m = re.match(r"^\s*" + re.escape(H.PROFILE) + r" ❯ ?(.*)$", line)
-        if m:
-            return m.group(1).rstrip()
-    return ""
 
 
 def cmd_key(name, key):
@@ -1717,7 +2261,18 @@ def tool_line(b):
     p = tool_edit_path(name, i)
     if p:
         ev["p"] = p
+    todos = i.get("todos") if name == "TodoWrite" else None
+    if isinstance(todos, list):
+        # the plan, pinned over the box (chat.md 2.15): its first PLAN_MAX
+        # items, [status letter, words]; `pn` the whole count when cut
+        ev["plan"] = [[str(d.get("status") or "p")[:1], str(d.get("content") or "").strip()[:120]]
+                      for d in todos[:PLAN_MAX] if isinstance(d, dict)]
+        if len(todos) > PLAN_MAX:
+            ev["pn"] = len(todos)
     return ev
+
+
+PLAN_MAX = 15
 
 
 # Claude Code wraps a pasted or quoted message - the captain's quote reply
@@ -1872,6 +2427,17 @@ def img_events(o):
     return ev
 
 
+def as_claude_line(o):
+    """A parsed transcript line in Claude Code's shape: agy's steps and
+    codex's rollout lines translated, Claude Code's as they are ({} for one
+    of the others' that is nothing to read)."""
+    if isinstance(o, dict) and "step_index" in o:  # an agy member's step
+        return A.as_claude(o) or {}
+    if C.is_line(o):  # a codex member's
+        return C.as_claude(o) or {}
+    return o
+
+
 def events_of(line, key=None, n=TEXT_MAX):
     """A transcript line's bubbles. With `key` (the session and the line's
     byte offset, which only the poll knows) each also carries `k`, the key
@@ -1883,8 +2449,7 @@ def events_of(line, key=None, n=TEXT_MAX):
         o = json.loads(line)
     except ValueError:
         return []
-    if isinstance(o, dict) and "step_index" in o:  # an agy member's step
-        o = A.as_claude(o) or {}
+    o = as_claude_line(o)
     if not isinstance(o, dict) or o.get("isSidechain") or o.get("isMeta") or o.get("type") not in ("user", "assistant"):
         return []
     c = (o.get("message") or {}).get("content")
@@ -2003,6 +2568,14 @@ def cmd_retitle(name, task):
     st = load(name)
     if not st:
         fail("no engineer called " + name, 2)
+    if name == NO1 and harness_of(st) == "hermes":
+        # a say is a run, and /rename through it a model turn per task: the
+        # session keeps the title the API gave it (its task is the
+        # console's label), and no waiter is spawned
+        st["task"] = task
+        st.pop("retitle", None)
+        save(name, st)
+        return out({"ok": True, "task": task, "session_name": session_name(name, st)})
     token = uuid.uuid4().hex[:12]
     st["task"], st["retitle"] = task, token
     save(name, st)
@@ -2024,10 +2597,18 @@ def cmd_retitle_wait(name, token):
         if not info:
             return  # off duty: the next start names it (session_name)
         if info.get("agent_status") not in ("working", "blocked"):
+            if name == NO1 and harness_of(st) == "hermes":
+                # a waiter spawned before a switch to Hermes (cmd_retitle
+                # spawns none there): nothing said, the wish dropped from
+                # the state as it is now - hooks write it while herdr answers
+                st = load(name) or {}
+                if st.get("retitle") == token:
+                    st.pop("retitle", None)
+                    save(name, st)
+                return
             settle(name, st)  # okafor-c30's /rename of 10-29, run as /auto-mode-setup
             cmd = "/rename " + session_name(name, st)
-            _, err = herdr("agent", "prompt", agent(name), cmd, timeout=30)
-            if not err:
+            if not prompt_into(name, cmd):
                 submit_if_left(name, cmd)
                 st = load(name) or {}
                 if st.get("retitle") == token:
@@ -2256,7 +2837,7 @@ def clear_session(name, label):
     if info.get("agent_status") == "blocked":
         return 3, {"error": "the engineer is waiting on a question on their screen"}
     st = load(name) or {}
-    if harness_of(st) == "agy":
+    if harness_of(st) in ("agy", "codex"):
         return agy_clear(name, st, label)
     if harness_of(st) == "hermes":
         return hermes_clear(name, st, label)
@@ -2268,7 +2849,7 @@ def clear_session(name, label):
     for _ in range(2):
         settle(name, st)
         t0 = time.time()
-        _, err = herdr("agent", "prompt", agent(name), cmd, timeout=30)
+        err = prompt_into(name, cmd)
         if err:
             return 1, {"error": "not delivered: " + err}
         submit_if_left(name, cmd)
@@ -2295,7 +2876,8 @@ def clear_session(name, label):
 
 
 def agy_clear(name, st, label):
-    """A clear for an agy member, which has no /clear: the session is
+    """A clear for an agy or a codex member (codex's /new is the TUI's, its
+    id told by no hook we could wait on), which has no /clear: the session is
     restarted (model_restart's way, under the seat's lock) with no
     conversation to resume, and the new one's id comes back by its
     SessionStart hook. The old one is kept in `past` under the label."""
@@ -2321,35 +2903,29 @@ def agy_clear(name, st, label):
 
 
 def hermes_clear(name, st, label):
-    """A clear for Number One in Hermes: a new named session (the next
-    title: H.next_title), started in place of the old - the refresh's
-    clear, after the handover is written. The old session stays in the
-    profile, searchable by Hermes's session search, and in `past` under
-    the label.
+    """A clear for Number One in Hermes: a new session of the API's (the
+    next title: H.next_title, a clash taken by its 400), started in place
+    of the old - the refresh's clear, after the handover is written. The
+    old session stays in the profile, searchable by Hermes's session
+    search, and in `past` under the label.
 
-    By session_restart, never model_restart: a new title needs a new
-    process, and model_restart's is an in-place switch here (hermes_switch),
-    which starts nothing (0.368.5 to 0.379.0: every clear failed, and left
-    the uuid below recorded). The start gives the session the recorded
-    model and effort. While that uuid is recorded no hook of the running
-    session counts (hermes_ours) and nothing can read it, so a clear that
-    made no session puts the old id and title back (hermes_clear_undo), and
-    only one that did touches `past`, the task and the record."""
+    By session_restart: the TUI is resumed on the new session.
+    hermes_start makes the session (the 201 is the clear's success) in
+    place of the uuid, which no say reaches (not the API's) and no hook of
+    the running session counts (not the one recorded); a clear that made
+    none puts the old id and title back
+    (hermes_clear_undo), and only one that did touches `past`, the task
+    and the record."""
     old, old_title = st.get("session"), st.get("hermes_title") or H.TITLE
     if seat_status(agent_info(name)) != "idle":
         return 3, {"error": "the engineer is at work; a clear needs them idle"}
-    title = base = H.next_title(st.get("hermes_title"))
-    n = 2
-    while H.by_title(title):
-        title, n = f"{base}-{n}", n + 1
-    st["hermes_title"] = title
-    st["session"] = str(uuid.uuid4())  # no session yet: hermes_start records the new one
+    st["session"] = str(uuid.uuid4())  # no session yet: hermes_start makes and records the new one
     save(name, st)
     err = session_restart(name)
     st = load(name) or st
     sid = st.get("session")
     if not H.is_sid(sid):
-        return hermes_clear_undo(name, st, old, old_title, err or f"no session titled {title} was seen")
+        return hermes_clear_undo(name, st, old, old_title, err or "no session was made")
     if old and transcript(old):
         st.setdefault("past", []).append({"name": label or "untitled", "session": old, "at": int(time.time())})
     st.pop("task", None)
@@ -3767,6 +4343,8 @@ def cmd_dismiss(name, back):
     st["dismissed"] = int(time.time())
     st.pop("under_no1", None)
     save(name, st)
+    if harness_of(st) == "codex":
+        codex_trust(name, drop=True)  # out of the captain's config.toml, as it went in
     if seated(name):
         try:
             S = seat_mod()
@@ -4024,7 +4602,7 @@ def tell(name, text, inbox=True):
         # starts is the ship's note's, as if it had come through the inbox
         # (turn_ended). Into a turn under way it is that turn's, a person's.
         seat_ship_turn(name)
-    _, err = herdr("agent", "prompt", agent(name), text, timeout=30)
+    err = prompt_into(name, text)
     if not err:
         note_typed(name, text)
         submit_if_left(name, text)
@@ -4233,11 +4811,12 @@ def no1_flush_later():
     spawn("no1-flush")  # out of the caller's cgroup (see above)
 
 
-def no1_deliver(text, typed=lambda: None):
+def no1_deliver(text, typed=lambda: None, key=None):
     """Types one note to Number One: "ok", "off" (not on duty), "gone" (there
     is no Number One) or "wait" (at a question, busy, unreachable). `typed`
     is called as soon as it is in Number One's session, before anything
-    that could stop this short of returning."""
+    that could stop this short of returning. `key`: the run's in Hermes
+    (the slip's, C6: a slip sent twice is one run)."""
     if load(NO1) is None:
         return "gone"
     info = agent_info(NO1)
@@ -4245,7 +4824,7 @@ def no1_deliver(text, typed=lambda: None):
         return "off"
     if info.get("agent_status") == "blocked":
         return "wait"
-    _, err = herdr("agent", "prompt", agent(NO1), (" " + text) if text.startswith("-") else text, timeout=30)
+    err = prompt_into(NO1, text, key)
     if err:
         return "wait"
     typed()
@@ -4303,6 +4882,7 @@ def cmd_no1_flush(turn_over=None):
     S = seat_mod()
     with open(os.path.join(STATE, "no1-flush.lock"), "a") as fl:
         fcntl.flock(fl, fcntl.LOCK_EX)
+        no1_settle()  # a crash's run holds Hermes's queue: the notes below would wait behind it
         woke, sent = False, 0
         while not stop:
             try:
@@ -4334,7 +4914,8 @@ def cmd_no1_flush(turn_over=None):
                         time.sleep(2)
                 S._msg_quietly(S.msg_delivered, [rid])  # its message's row: delivered
             # every thread's at once, in order, each under its tag line
-            r = no1_deliver(R.typed_for_no1(held_since(row) + (row.get("content") or ""), S.inbox_thread(row)), done)
+            r = no1_deliver(R.typed_for_no1(held_since(row) + (row.get("content") or ""), S.inbox_thread(row)), done,
+                            f"slip-{row['id']}")
             if r == "off" and not woke:
                 woke = True
                 if no1_wake():
@@ -4392,15 +4973,22 @@ def no1_turn_msgs(room, text):
     return n
 
 
-def last_words(name):
-    """What an engineer said last: the final text of their transcript."""
-    st = load(name) or {}
-    path = transcript(st.get("session", "")) if st.get("session") else None
-    if not path:
-        return ""
-    events, _ = poll_back(path, last_line_end(path, os.path.getsize(path)))
-    said = [e["t"] for e in events if e["r"] == "them"]
-    return said[-1] if said else ""
+def last_words(name, wait=0.0):
+    """What an engineer said last: the final text of their transcript.
+    `wait`, Number One's turn's end in Hermes: its final row may reach the
+    API a moment after the hook fires, so while the transcript does not end
+    on their words it is read again, at most `wait` seconds."""
+    end = time.time() + wait
+    while True:
+        st = load(name) or {}
+        path = transcript(st.get("session", "")) if st.get("session") else None
+        if not path:
+            return ""
+        events, _ = poll_back(path, last_line_end(path, os.path.getsize(path)))
+        said = [e["t"] for e in events if e["r"] == "them"]
+        if events and events[-1]["r"] == "them" or time.time() >= end:
+            return said[-1] if said else ""
+        time.sleep(0.5)
 
 
 def stop_gate(name):
@@ -4410,11 +4998,53 @@ def stop_gate(name):
     none, no build is under way, or it breaks: a broken gate must not trap
     a turn, nor stop the seat passing on."""
     try:
+        if harness_of(load(name) or {}) == "codex":
+            return codex_stop_gate(name)
         mod = worktree_hook(name, "stop-gate.py")
         block, why = mod.gate(wt(name)) if mod else (False, "")
         return bool(block), str(why or "")
     except Exception:  # noqa: BLE001 - fail open
         return False, ""
+
+
+# the gate in a codex member's sandbox: the worktree's hook, imported there
+# by path, its (block, reason) printed as JSON on the last line
+CODEX_STOP_GATE = ("import importlib.util, json, sys\n"
+                   "s = importlib.util.spec_from_file_location('stop_gate', sys.argv[1])\n"
+                   "m = importlib.util.module_from_spec(s)\ns.loader.exec_module(m)\n"
+                   "print(json.dumps(list(m.gate(sys.argv[2]))))")
+
+
+def codex_stop_gate(name):
+    """stop_gate for a codex member: the gate's commands (`make check`,
+    the rules, growth.py - the member's own Makefile and scripts) run in
+    their sandbox, never outside it (Number One's review of 12-15: a
+    .sdlc/local/state.json saying "build" would otherwise run what the
+    member wrote, unsandboxed, at every Stop). The state is read here
+    first, as data, so a turn outside a build starts no sandbox. Raises
+    what breaks: stop_gate fails open."""
+    root = wt(name)
+    try:
+        with open(os.path.join(root, ".sdlc/local/state.json"), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return False, ""
+    hook = os.path.join(root, ".claude/hooks/stop-gate.py")
+    if not isinstance(st, dict) or st.get("phase") != "build" or not os.path.exists(hook):
+        return False, ""
+    p = subprocess.run(codex_sandboxed(name, ["/usr/bin/python3", "-I", "-c", CODEX_STOP_GATE, hook, root]),
+                       capture_output=True, text=True, timeout=100, stdin=subprocess.DEVNULL, cwd=root,
+                       env=dict(os.environ, CODEX_HOME=C.CODEX_HOME))
+    block, why = json.loads((p.stdout.strip().splitlines() or ["[false, \"\"]"])[-1])
+    return bool(block), str(why or "")
+
+
+def codex_sandboxed(name, argv):
+    """argv run in a codex member's sandbox: `codex sandbox` with their
+    permission profile, from their worktree's project layer (trusted by
+    flag: a job's sandbox needs nothing of the captain's config.toml)."""
+    return [C.CODEX_BIN, "sandbox", "-c", C.trust_flag(wt(name)), "-P", C.profile_name(name), "-C", wt(name), "--",
+            *argv]
 
 
 def worktree_hook(name, fname):
@@ -4574,15 +5204,21 @@ def agy_hook_input(event, h, st):
 
 def agy_gate(name, h):
     """PreToolUse's answer: a deny for a call naming a secret or a danger
-    script (A.gate), a heavy command of a seated member's run bare
-    (heavy_check, as Claude Code's crew have it), or a write to a gate
-    file (agy_protect_gates); else allow - which agy's
+    script (A.gate), a command running a journal script (journal_commands,
+    as a Claude Code engineer's deny rules have it), a heavy command of a
+    seated member's run bare (heavy_check, as Claude Code's crew have it),
+    or a write to a gate file (agy_protect_gates); else allow - which agy's
     own deny rules still overrule."""
     call = h.get("toolCall") if isinstance(h.get("toolCall"), dict) else {}
     why = A.gate(call, agy_refused())
     if not why and call.get("name") == "run_command":
-        r = heavy_check(name, {"tool_name": "Bash", "tool_input": {"command": (call.get("args") or {}).get("CommandLine") or ""}})
-        why = r and r["hookSpecificOutput"]["permissionDecisionReason"]
+        # a command only, so a read of the script's code stays open; a
+        # substring, so `git diff scripts/no1.py` is refused too, the price
+        # of a name filter
+        run = "reaches the captain's entries: ask Number One (hermes-reuse.md, slice 4)"
+        why = A.gate(call, [(c, run) for c in journal_commands(name)])
+        r = not why and heavy_check(name, {"tool_name": "Bash", "tool_input": {"command": (call.get("args") or {}).get("CommandLine") or ""}})
+        why = why or (r and r["hookSpecificOutput"]["permissionDecisionReason"])
     why = why or agy_protect_gates(name, call)
     return {"decision": "deny", "reason": why} if why else {"decision": "allow"}
 
@@ -4632,25 +5268,331 @@ def cmd_agy_hook(name, event=""):
     out({})
 
 
-def hermes_ours(st, sid):
-    """Whether a hook's session is the herdr tab's: the one recorded, the
-    one its title names now, or one a compaction rotated it into. The
-    gateway's and the dashboard's chats run the same hooks for theirs."""
-    if not H.is_sid(sid):
+def codex_outside(name, argv):
+    """Run one of CODEX_OUTSIDE's verbs (or report.py publish) for a codex
+    member, outside the sandbox: its answer, for the refusal's reason the
+    member reads. A job (job, live-suite) is waited for only long enough to
+    hear it queued or refused: one run inline goes on in its own unit, and
+    its result reaches them as a [job] message, as a Claude member's does
+    when its waiter is gone - so they end the turn. The verb is the live
+    checkout's script, and acts for `name` alone."""
+    verb = argv[1]
+    if verb != "publish" and verb not in ("jobs", "deploy-status") and (len(argv) < 3 or argv[2] != name):
+        return f"refused: {verb} is run for you as `{argv[0]} {verb} {name} ...` only"
+    if verb in CODEX_NUMBER_ONES:
+        # each runs the member's own code outside any sandbox, the suite on
+        # a copy of the live journal, before anyone has read the diff
+        # (Number One's review of 12-15): Number One runs them (crew deploy)
+        return f"refused: {verb} is not run for a codex member; ask Number One in your Report"
+    if verb == "publish" and not codex_publishable(name, argv[2:]):
+        return "refused: publish a file of your worktree, your research folder or /tmp, by its own path"
+    if verb == "job" and "--" in argv:
+        # the job's command in this member's sandbox, run by its unit (which
+        # the sandbox could not start)
+        i = argv.index("--")
+        argv = [*argv[:i + 1], *codex_sandboxed(name, argv[i + 1:])]
+    head = "Ran for you outside the sandbox by the harness's hook (not a refusal)"
+    wait = 20 if verb in CODEX_DETACHED else 100
+    try:
+        p = subprocess.run([sys.executable, *argv], capture_output=True, text=True, timeout=wait,
+                           stdin=subprocess.DEVNULL, cwd=wt(name) if os.path.isdir(wt(name)) else None, env=dict(os.environ, LCARS_ENG_NAME=name))
+        said = (p.stdout + p.stderr).strip()
+        return f"{head}, exit {p.returncode}:\n{clip(said, 6000) or '(no output)'}"
+    except subprocess.TimeoutExpired as e:
+        said = clip(((e.stdout or b"") if isinstance(e.stdout, bytes) else (e.stdout or "").encode()).decode(
+            "utf-8", "replace").strip(), 2000)
+        if verb in CODEX_DETACHED:
+            return (f"{head}: the job runs now, in a unit of its own. End your turn with one line saying what "
+                    f"you submitted: its result comes back to you as a [job] message.\n{said}")
+        return f"{head}: still running after {wait} s, left to finish on its own.\n{said}"
+
+
+def codex_publishable(name, args):
+    """Whether report.py publish's FILE (its first word that is no flag or
+    a flag's value) is, resolved, under the member's worktree, research
+    folder or /tmp, and none of the hidden: the hook would otherwise copy a
+    secret into the media store, which loopback serves (the review of 12-15)."""
+    words, f = list(args), None
+    while words:
+        w = words.pop(0)
+        if w.startswith("--"):
+            if "=" not in w and words:
+                words.pop(0)
+            continue
+        f = w
+        break
+    if not f:
         return False
-    old = st.get("session") or ""
-    return sid == old or sid == H.by_title(st.get("hermes_title") or H.TITLE) or old in H.lineage(sid)
+    real = os.path.realpath(os.path.join(wt(name), os.path.expanduser(f)))
+    ok = [os.path.realpath(p) + "/" for p in (wt(name), research_dir(name), "/tmp")]
+    hid = [os.path.realpath(p) for p in codex_hidden()]
+    return any(real.startswith(p) for p in ok) and not any(real == h or real.startswith(h + "/") for h in hid)
+
+
+def codex_keyed_call(name, h):
+    """The hook's answer to a codex member's Bash call of a CODEX_KEYED
+    script, or None for a call that runs none. Main's copy in the live
+    checkout, named word for word and alone (C.outside_call's rule), is
+    run for them (codex_keyed). Any other copy (their worktree's, as
+    ./narrate.py or by path), or the script in a chain, is refused with the
+    command to use: it would run in their sandbox, where the key is not,
+    and member-written code is never run with a key (the review of 12-15)."""
+    ti = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
+    cmd = str(ti.get("command") or "").strip()
+    m = h.get("tool_name") == "Bash" and CODEX_KEYED_RE.search(cmd)
+    if not m:
+        return None
+    live = {os.path.join(LIVE, r): r for r in CODEX_KEYED}
+    call = C.outside_call(h, dict.fromkeys(live))
+    if call:
+        return codex_keyed(name, live[call[0]], call[1:], str(h.get("cwd") or ""))
+    rel = next(r for r in CODEX_KEYED if os.path.basename(r) == m.group(2))
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        words = []
+    if any(w in CODEX_KEYLESS[rel] for w in words):
+        return None  # no key wanted (and none there, should a chain ask for one): their own copy runs in their sandbox, as any code of theirs
+    there = os.path.join(LIVE, rel)
+    if not os.path.isfile(there):
+        return codex_keyed_unmerged(rel)
+    return (f"refused: {rel} reads a key your sandbox does not have, so only main's copy runs, by this hook: "
+            f"`python3 {there} ARGS`, alone (never chained, piped, redirected or after a cd), and it works in "
+            f"your worktree. Your branch's copy is never run with a key: a change to it reaches the run once "
+            f"Number One has deployed it.")
+
+
+def codex_keyed_unmerged(rel):
+    return (f"refused: {rel} is not in main yet (your branch only): it runs for you, from main's copy with its "
+            f"key, once Number One has deployed it. Ask in your Report.")
+
+
+def codex_keyed_args(name, rel, args, base):
+    """(args, None) with every path made absolute against `base`, or (None,
+    why): only the flags the script has, and what it writes - narrate.py's
+    video/explainer/public/voice, mv_analyze.py's OUT_DIR or HEARD file -
+    inside the member's worktree, symlinks followed. (The sandbox it runs
+    in holds the writes too: this says why before anything is spent.)"""
+    d = os.path.realpath(wt(name))
+
+    def inside(p):
+        r = os.path.realpath(p)
+        return r == d or r.startswith(d + "/")
+
+    def ab(p):
+        return os.path.join(base, os.path.expanduser(p))
+
+    a, out = list(args), []
+    if rel.endswith("narrate.py"):
+        while a:
+            w = a.pop(0)
+            if w in ("--test", "--dry-run", "--force", "--relisten", "--help", "-h"):
+                out.append(w)
+            elif w in ("--short", "--voice") and a:
+                v = a.pop(0)
+                if w == "--short":
+                    v = ab(v)
+                    if not inside(v):
+                        return None, f"--short {v} is not a file of your worktree"
+                out += [w, v]
+            else:
+                return None, f"narrate.py takes --test, --short PROPS, --voice V, --force, --relisten and --dry-run, not {w!r}"
+        voice = os.path.join(d, "video/explainer/public/voice")
+        if not inside(voice) or any(os.path.islink(p) for p in glob.glob(os.path.join(glob.escape(voice), "*"))):
+            return None, "your worktree's video/explainer/public/voice, or a file in it, leads out of it (a link)"
+        return out, None
+    n = {"audio": 2, "lyrics": 3, "hear": 2}.get(a[0] if a else "")
+    if not n or len(a) < n + 1:
+        return None, "mv_analyze.py takes audio SONG OUT_DIR, lyrics SONG LYRICS OUT_DIR or hear SONG HEARD.json"
+    out = [a[0], *(ab(p) for p in a[1:n + 1])]
+    writes = [out[-1]] if a[0] == "hear" else [os.path.join(out[-1], f) for f in ("audio.json", "lyrics.json")]
+    if not inside(out[-1]) or any(os.path.islink(p) or not inside(p) for p in writes):
+        return None, f"{out[-1]}, what it writes, is not in your worktree (or is a link)"
+    rest, flag = a[n + 1:], {"audio": "--downbeat", "lyrics": "--heard"}.get(a[0])
+    if rest and (len(rest) != 2 or rest[0] != flag):
+        return None, f"mv_analyze.py {a[0]} takes " + (f"{flag} X after its paths, nothing else" if flag else "no flag")
+    if rest:
+        out += [flag, ab(rest[1]) if flag == "--heard" else rest[1]]
+    return out, None
+
+
+def codex_keyed(name, rel, args, cwd):
+    """Main's copy of a CODEX_KEYED script run for a codex member (Number
+    One's order of 12-15: the rights of a Claude member without the key):
+    in a sandbox of the member's own profile, started here, outside theirs
+    (codex_sandboxed: their worktree, research and scratch writable, the
+    secrets hidden), its key read here and put in that process's
+    environment alone, which no command of theirs can read (each sandbox
+    has a pid namespace of its own: tried); python -I and a fixed PATH, so
+    nothing of theirs is imported or found first. Its folder is their
+    worktree's (narrate.py's LCARS_EXPLAINER_DIR), its paths checked
+    (codex_keyed_args). The key is struck from what is said back, and the
+    run, its cost lines with it, logged as theirs (codex_keyed_log)."""
+    there = os.path.join(LIVE, rel)
+    if not os.path.isfile(there):
+        return codex_keyed_unmerged(rel)
+    d = wt(name)
+    if not os.path.isdir(d):
+        return f"refused: {name} has no worktree"
+    rc = os.path.realpath(cwd) if cwd else ""
+    base = rc if rc == os.path.realpath(d) or rc.startswith(os.path.realpath(d) + "/") else d
+    args, why = codex_keyed_args(name, rel, args, base)
+    if why:
+        return "refused: " + why
+    keys = {k: setting(k) for k in CODEX_KEYED[rel]}
+    if not all(keys.values()):
+        return f"refused: no {' or '.join(k for k, v in keys.items() if not v)} on this box: ask Number One"
+    env = {"HOME": HOME, "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "CODEX_HOME": C.CODEX_HOME,
+           "LCARS_ENG_NAME": name, "LCARS_EXPLAINER_DIR": os.path.join(d, "video/explainer"), **keys}
+    t0 = time.time()
+    code, said = run_group(codex_sandboxed(name, ["/usr/bin/python3", "-I", there, *args]), CODEX_KEYED_WAIT,
+                           cwd=d, env=env)
+    if code is None:
+        code = "none: stopped"
+        said += (f"\n(stopped after {CODEX_KEYED_WAIT} s: run it in parts - --test, --short - a line voiced "
+                 f"already is not asked for again)")
+    for v in keys.values():
+        said = said.replace(v, "[key]")
+    codex_keyed_log(name, rel, args, code, said, t0)
+    return (f"Ran for you outside your sandbox by the harness's hook (not a refusal): main's {rel}, with its key, "
+            f"in your worktree, exit {code}:\n{clip(said.strip(), 6000) or '(no output)'}")
+
+
+def run_group(argv, timeout, **kw):
+    """(exit code, stdout and stderr together) of argv run in a process
+    group of its own, or (None, what it said) once `timeout` passes and the
+    whole group is killed: `codex` is a node shim over the real binary,
+    whose bubblewrap dies with that binary and not with the shim, so a
+    timeout that killed only the child left a keyed run calling Deepgram
+    and billing (the review of 12-15, reproduced)."""
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         text=True, errors="replace", start_new_session=True, **kw)
+    try:
+        said = p.communicate(timeout=timeout)[0] or ""
+        return p.returncode, said
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)
+        return None, p.communicate()[0] or ""
+
+
+def codex_keyed_log(name, rel, args, code, said, t0):
+    """One line per keyed run in the state's keyed-runs.jsonl: whose, the
+    script, its arguments, the exit, how long, and the lines of its output
+    that name a cost (narrate.py's "sent N characters ($0.0123)"), so a
+    codex member's spending is theirs, as a Claude member's is in its
+    transcript (where this run's answer is too)."""
+    dry = "--dry-run" in args
+    cost = [] if dry else [ln.strip() for ln in said.splitlines() if re.search(r"\$\d", ln)]
+    rec = {"at": int(t0), "name": name, "script": rel, "args": args, "exit": code,
+           "secs": round(time.time() - t0, 1), "cost": cost, **({"dry": True} if dry else {})}
+    with contextlib.suppress(OSError):
+        with open(os.path.join(STATE, "keyed-runs.jsonl"), "a") as f:
+            f.write(json.dumps(rec) + "\n")
+
+
+def codex_gate(name, h):
+    """PreToolUse's answer for a codex member: a deny for a call naming a
+    secret, a danger script or a remote shell (C.gate), a command running a
+    journal script, a seated member's heavy command run bare, or a patch to
+    a gate file - agy_gate's rules, in Claude Code's words; an outside verb
+    run for them (codex_outside), its answer as the reason; {} to allow,
+    the sandbox still over it."""
+    why = C.gate(h, codex_refused())
+    keyed = not why and codex_keyed_call(name, h)
+    if keyed:
+        return C.deny(keyed)
+    call = not why and C.outside_call(h, {os.path.join(LIVE, "scripts/engineer.py"): CODEX_OUTSIDE,
+                                           os.path.join(LIVE, "scripts/report.py"): ("publish",)})
+    if call:
+        return C.deny(codex_outside(name, call))
+    if not why and h.get("tool_name") == "Bash":
+        run = "reaches the captain's entries: ask Number One (hermes-reuse.md, slice 4)"
+        why = C.gate(h, [(c, run) for c in journal_commands(name)])
+        r = not why and heavy_check(name, h)
+        why = why or (r and r["hookSpecificOutput"]["permissionDecisionReason"])
+    for path in [] if why else C.patched_files(h):
+        why = agy_protect_gates(name, {"name": "write_file", "args": {"TargetFile": path}})
+        if why:
+            break
+    return C.deny(why) if why else {}
+
+
+def cmd_codex_hook(name, event=""):
+    """codex's hooks for a codex member (C.hooks: the shared ones in the
+    main checkout, `name` C.ANY and the member found by the cwd, or the
+    fallback's -p layer's, named): the
+    conversation's id and model kept (SessionStart), the turn's start and
+    end handed to cmd_hook as Claude Code's (the payloads are its shape), the
+    tool gate. Never a failure of the turn's: it fails open, the sandbox
+    and its "none" paths standing."""
+    if event not in C.EVENTS:
+        fail("a codex hook event is one of " + ", ".join(C.EVENTS), 2)
+    try:
+        h = json.loads(sys.stdin.read() or "{}")
+        h = h if isinstance(h, dict) else {}
+    except ValueError:
+        h = {}
+    if name == C.ANY:  # the shared hooks (C.shared_hooks): the member by the cwd, or nobody's
+        name = codex_member_at(str(h.get("cwd") or ""))
+        if not name:
+            return out({}) if event != "UserPromptSubmit" else None
+    st = load(name) or {}
+    if not st or harness_of(st) != "codex":
+        return out({}) if event != "UserPromptSubmit" else None  # not ours: nothing done (and nothing said)
+    try:
+        sid, model = str(h.get("session_id") or ""), str(h.get("model") or "")
+        changed = False
+        # never mid-turn: a subagent's SessionStart comes while their turn
+        # runs, and its rollout is not written yet for is_root to tell
+        if event == "SessionStart" and C.SID_RE.match(sid) and sid != st.get("session") and C.is_root(h) \
+                and not st.get("turn_at"):
+            if transcript(st.get("session") or ""):
+                st.setdefault("past", []).append({"name": "earlier conversation", "session": st["session"],
+                                                  "at": int(time.time())})
+            st["session"], changed = sid, True
+        if model and model != st.get("model_seen") and sid == st.get("session"):
+            st["model_seen"], changed = model, True
+        if changed:
+            save(name, st)
+        if event == "PreToolUse":
+            return out(codex_gate(name, h))
+    except Exception:  # noqa: BLE001 - see above
+        return out({})
+    verb = {"UserPromptSubmit": "turn-began", "Stop": "turn-ended"}.get(event)
+    if not verb or sid != st.get("session"):
+        return out({}) if event != "UserPromptSubmit" else None  # a subagent's turn is not theirs
+    if verb == "turn-began" and not st.get("turn_at"):
+        with contextlib.suppress(Exception):  # never the turn's failure
+            codex_turn_from(name, h)
+    sys.stdin = io.StringIO(json.dumps(h))
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        try:
+            cmd_hook(verb, name)
+        except SystemExit:
+            pass
+    if verb == "turn-began":
+        return None  # UserPromptSubmit's stdout would join the prompt
+    try:
+        r = json.loads(said.getvalue() or "{}")
+    except ValueError:
+        r = {}
+    # the stop gate's block keeps the turn going, as for a Claude member
+    out({"decision": "block", "reason": r.get("reason") or ""} if r.get("decision") == "block" else {})
 
 
 def cmd_hermes_hook(name, event=""):
-    """The Hermes profile's shell hooks (H.hooks, in its config.yaml): the
-    session followed (a compaction's new id, its model), the turn's start
-    (pre_llm_call) and end (on_session_end, a turn's finalization) handed
-    to cmd_hook as Claude Code's would be, with the last words read from
-    state.db. Prints nothing, ever: pre_llm_call's stdout would be joined
-    into the captain's message. A hook of another session, or of a profile
-    whose Number One is not in Hermes (the shadow day), does nothing; a
-    failure is never the turn's."""
+    """The Hermes profile's shell hooks (H.hooks, in its config.yaml) of
+    Number One's own session, the one recorded (an API session compacts in
+    place, keeping its id): what each records (hermes_hook_record), and the
+    turn's start (pre_llm_call) and end (on_session_end, a turn's
+    finalization) handed to cmd_hook as Claude Code's would be, with the
+    last words from the mirror (last_words). Prints nothing, ever:
+    pre_llm_call's stdout would be joined into the captain's message. A
+    hook of another session (the gateway's chats, a subagent's), or of a
+    profile whose Number One is not in Hermes (the shadow day), does
+    nothing; a failure is never the turn's."""
     if event not in H.EVENTS:
         fail("a hermes hook event is one of " + ", ".join(H.EVENTS), 2)
     try:
@@ -4659,34 +5601,17 @@ def cmd_hermes_hook(name, event=""):
     except ValueError:
         h = {}
     st = load(name) or {}
-    if not st or harness_of(st) != "hermes":
+    sid = str(h.get("session_id") or "")
+    if harness_of(st) != "hermes" or not H.is_sid(sid) or sid != st.get("session"):
         return
     try:
-        sid = str(h.get("session_id") or "")
-        if not hermes_ours(st, sid):
-            return
-        x = h.get("extra") if isinstance(h.get("extra"), dict) else {}
-        model, changed = str(x.get("model") or ""), False
-        if sid != st.get("session"):
-            # a compaction's rotation (or the start's own, not yet followed):
-            # the part before it stays readable in `past`, marked `compaction`:
-            # the page reads it as the same conversation as the one after it
-            # (engPastName), never as a clear
-            old = st.get("session") or ""
-            if H.is_sid(old) and old in H.lineage(sid):
-                st.setdefault("past", []).append({"name": "before a compaction", "session": old,
-                                                  "at": int(time.time()), "compaction": True})
-            st["session"], changed = sid, True
-        if model and model != st.get("model_seen"):
-            st["model_seen"], changed = model, True
-        if changed:
-            save(name, st)
+        hermes_hook_record(name, st, event, h)
         verb = None
         if event == "pre_llm_call":
             verb = "turn-began", {}
         elif event == "on_session_end" and H.turn_end(h):
-            verb = "turn-ended", {"last_assistant_message": H.last_message(sid), "transcript_path": transcript(sid),
-                                  "stop_hook_active": False}
+            verb = "turn-ended", {"last_assistant_message": last_words(name, wait=5.0),
+                                  "transcript_path": transcript(sid), "stop_hook_active": False}
         if verb:
             sys.stdin = io.StringIO(json.dumps(verb[1]))
             with contextlib.redirect_stdout(io.StringIO()):
@@ -4696,6 +5621,44 @@ def cmd_hermes_hook(name, event=""):
                     pass
     except Exception:  # noqa: BLE001 - see above
         return
+
+
+def hermes_hook_record(name, st, event, h):
+    """What a hook of Number One's session records: a turn's start clears
+    the last one's fallback (model_tried, model_why); a refused call
+    (api_request_error: a limit's 429) its model and words; a compaction
+    one more for the gauge (no1_gauge); a turn's end the model that served
+    it (its extra.model: the fallback's after a limit), said to Number One
+    once when it is not the one asked (hermes_model_told)."""
+    x = h.get("extra") if isinstance(h.get("extra"), dict) else {}
+    if event == "pre_llm_call":
+        st.pop("model_tried", None)
+        st.pop("model_why", None)
+    elif event == "api_request_error":
+        e = x.get("error") if isinstance(x.get("error"), dict) else {}
+        why = str(e.get("message") or x.get("reason") or "").removeprefix("Native API error: ")
+        st.update(model_tried=str(x.get("model") or ""), model_why=why[:200])
+    elif event == "post_compaction":
+        st["compressions"] = int(st.get("compressions") or 0) + 1
+    elif event == "on_session_end" and H.turn_end(h) and x.get("model"):
+        st["model_seen"] = str(x["model"])
+        hermes_model_told(st)
+    else:
+        return
+    save(name, st)
+
+
+def hermes_model_told(st):
+    """A turn served on a model not the one asked (a limit's fallback, or a
+    line typed in the tab on the profile's default) said to Number One,
+    once for each pair (`model_told`); a turn on the one asked re-arms it."""
+    want, got = model_of(NO1, st), H.alias(st["model_seen"]) or st["model_seen"]
+    if got == want:
+        st.pop("model_told", None)
+    elif st.get("model_told") != f"{want}>{got}":
+        st["model_told"] = f"{want}>{got}"
+        no1_send(f"[ops] the model check: {want} asked for, your turn ran on {got}"
+                 + (f": {st['model_why']}" if st.get("model_why") else ""))
 
 
 def turn_deliver(name, st, last, tpath=None, sync=False):
@@ -4999,6 +5962,9 @@ def cmd_refresh(name, own=False):
         fail(f"{who} is not on duty", 3)
     if info and info.get("agent_status") == "blocked":
         fail(f"{who} is waiting on a question on their screen", 3)
+    st = load(name) or {}
+    if name == NO1 and harness_of(st) == "hermes" and not api_session(st):
+        return hermes_cut_over(st)
     if name == NO1 and launched_bare(info):
         # its Stop hook, which does the clear, is not there: started again
         # with it first (the conversation resumes), or the refresh would
@@ -5036,7 +6002,7 @@ def cmd_refresh(name, own=False):
         return out({"ok": True, "pending": True, "queued": True,
                     "note": f"{name} is not in the seat: the refresh waits in their inbox, and the handover and "
                             f"the clear follow the turn it starts"})
-    _, err = herdr("agent", "prompt", agent(name), text, timeout=30)
+    err = prompt_into(name, text)
     if err:
         refresh_drop(name)
         refresh_log(f"refresh of {name} not delivered: " + err)
@@ -5046,6 +6012,27 @@ def cmd_refresh(name, own=False):
     out({"ok": True, "pending": True,
          "note": f"{who} is writing a handover " + ("note; the clear follows its turn" if name == NO1 else
                                                      "as their turn's last message; the clear follows it")})
+
+
+def hermes_cut_over(st):
+    """cmd_refresh for Number One on a session the API did not make (the
+    TUI's, the cut-over's step 4: docs/design/hermes-harness.md): no say
+    reaches it, so no handover is asked (the cut-over's step 1 wrote it).
+    The refresh is noted at once and refresh-go clears into a session the
+    API makes, whose first run is its [refresh] note."""
+    with refresh_lock(NO1) as st:
+        # a second tap: the refresh noted, or its clear under way (the
+        # uuid placeholder, which is no API session either) - one clear;
+        # a refresh-go killed mid-clear lets go as refresh_holding does
+        if refresh_pending(st) or time.time() - st.get("refresh_go", 0) < REFRESH_HOLD_SECONDS:
+            return out({"ok": True, "pending": True, "note": "a refresh is already under way"})
+        now = int(time.time())
+        st["refresh"] = {"at": now, "room": room_now(st), "noted": now}
+        save(NO1, st)
+    refresh_log(f"refresh of Number One on {st.get('session')}, not the API's session: no handover asked, "
+                f"refresh-go started ({spawn('refresh-go', NO1)})")
+    out({"ok": True, "pending": True, "note": "Number One's session is not the API's: it is cleared into one the "
+                                              "API makes, and pointed at its log's handover"})
 
 
 # Number One's refresh of itself (`no1.py crew refresh number-one`): asked
@@ -5247,7 +6234,7 @@ def cmd_refresh_go(name, spool="", t0="0"):
     else:
         # the fresh turn holds the seat on, and its own end moves it
         text = refresh_handover_text(last, mid)
-        _, err = herdr("agent", "prompt", agent(name), text, timeout=30)
+        err = prompt_into(name, text)
         if not err:
             submit_if_left(name, text)
         refresh_go_done(name)
@@ -9950,6 +10937,11 @@ WATCH_OVER = 10 * 60  # past the 30-minute rule by this much: it did not fire
 WATCH_SLACK = 5 * 60  # past a job's whole limit (its unit's RuntimeMaxSec) by this much
 WATCH_RECENT = 3600  # a job's death or timeout this recent is said
 WATCH_KEEP = 2 * 86400
+# a seated engineer's turn this long is said, once, and nothing done: the
+# captain's tick on hermes-reuse.md's question 4 (ceilings warn, never stop;
+# a killed turn mid-edit costs more than a long one), the record's feature
+# being 10-30 minutes
+WATCH_TURN = 60 * 60
 
 
 def watch_hm(t):
@@ -10099,6 +11091,19 @@ def watch_seat(S, s, now, act):
     return found
 
 
+def watch_turn(s, now):
+    """The seated engineer's turn past WATCH_TURN, by its clock (turn_at,
+    the turn-began hook's, taken off at its end): a warning for Number One,
+    one per turn. A crew role has no turn clock and is never said."""
+    h = s["holder"]
+    st = load(h["name"]) if h and NAME_RE.match(h["name"]) else None
+    t0 = int((st or {}).get("turn_at") or 0)
+    if not t0 or now - t0 < WATCH_TURN:
+        return []
+    return [(f"turn:{h['name']}:{t0}", f"{h['name']}'s turn has run since {watch_hm(t0)}, "
+                                       f"{int(now - t0) // 60} minutes: past the hour (a warning; nothing done)")]
+
+
 def watch(now=None, act=True):
     """The watchdog's run: its findings, new ones said to Number One."""
     S = seat_mod()
@@ -10106,7 +11111,9 @@ def watch(now=None, act=True):
     os.makedirs(jobs_dir(), exist_ok=True)  # lock_free reads a lock it cannot open as held
     with S.locked(STATE):
         _, s = S.read()
-    found = watch_jobs(S, s, now, act) + watch_seat(S, s, now, act)
+    found = watch_jobs(S, s, now, act) + watch_seat(S, s, now, act) + watch_turn(s, now)
+    if act:
+        no1_settle()  # after a crash, at most five minutes before the says behind it run
     path = os.path.join(STATE, "watchdog.json")
     seen = {k: t for k, t in (read_json(path) or {}).items() if now - t < WATCH_KEEP}
     new = {k for k, _ in found if k not in seen}
@@ -10155,13 +11162,14 @@ def reap_jobs(now=None):
 # turn-ended hook runs model-apply), at the next start when they are off.
 # The reasoning effort (st["effort"], --effort) goes exactly the same way.
 def model_of(name, st):
-    agy = harness_of(st) == "agy"
-    return st.get("model") or (NO1_MODEL if name == NO1 else A.MODEL if agy else MODEL)
+    h = harness_of(st)
+    return st.get("model") or (NO1_MODEL if name == NO1 else A.MODEL if h == "agy" else C.MODEL if h == "codex" else MODEL)
 
 
 def effort_of(name, st):
-    agy = harness_of(st) == "agy"
-    return st.get("effort") or (NO1_EFFORT if name == NO1 else A.EFFORT if agy else EFFORT)
+    h = harness_of(st)
+    return st.get("effort") or (NO1_EFFORT if name == NO1 else A.EFFORT if h == "agy" else
+                                C.EFFORT if h == "codex" else EFFORT)
 
 
 def restart_pending(st):
@@ -10169,17 +11177,16 @@ def restart_pending(st):
 
 
 def model_fields(name, st):
-    # Hermes: who answered the last turn (H.last_turn: the model it started
-    # on, or the fallback a limit moved it to, and why), else the session's
-    # row; the one asked for beside it
+    # Hermes: who answered the last turn (its on_session_end hook's model)
+    # and, when a limit moved it off the model tried (api_request_error's),
+    # that fallback and why: cmd_hermes_hook's records; the one asked beside
     used = model_used(st)
-    hermes = harness_of(st) == "hermes" and H.is_sid(st.get("session"))
-    turn = (H.last_turn(st["session"]) or {}) if hermes else {}
-    row = H.session(st["session"]) if hermes and not turn else None
-    real = H.alias(turn.get("fell_to") or turn.get("model") or (row or {}).get("model"))
-    run = {"model_fallback": H.alias(turn.get("fell_to")), "model_why": turn.get("why") or ""} if hermes else {}
+    hermes = harness_of(st) == "hermes"
+    real = H.alias(st.get("model_seen")) if hermes else ""
+    fell = real if hermes and st.get("model_tried") and H.alias(st["model_tried"]) != real else ""
+    run = {"model_fallback": fell, "model_why": (st.get("model_why") or "") if fell else ""} if hermes else {}
     return {"harness": harness_of(st), "model": real or model_of(name, st), "model_asked": model_of(name, st), **run,
-            "efforts": list(H.EFFORTS if harness_of(st) == "hermes" else EFFORTS), "model_pending": st.get("model_pending") or "",
+            "efforts": list(H.EFFORTS if harness_of(st) == "hermes" else C.EFFORTS if harness_of(st) == "codex" else EFFORTS), "model_pending": st.get("model_pending") or "",
             "model_used": used, "effort": effort_of(name, st),
             "effort_pending": st.get("effort_pending") or ""}
 
@@ -10187,12 +11194,10 @@ def model_fields(name, st):
 def model_used(st):
     """The model that last answered: `message.model` of the transcript's last
     assistant line (the tail is enough; a turn writes one every step). An
-    agy transcript names no model: its hooks' modelName is kept instead."""
-    if harness_of(st) == "agy":
+    agy transcript or a Hermes mirror names no model: the hooks' is kept
+    instead (agy's modelName, Hermes's on_session_end model)."""
+    if harness_of(st) in ("agy", "codex", "hermes"):
         return st.get("model_seen") or ""
-    if harness_of(st) == "hermes":
-        row = H.session(st.get("session") or "") if H.is_sid(st.get("session")) else None
-        return st.get("model_seen") or (row or {}).get("model") or ""
     path = transcript(st["session"]) if st.get("session") else None
     if not path:
         return ""
@@ -10249,14 +11254,13 @@ def context_tokens(path):
             # the first piece may be a line cut by the chunk: kept for the next
             tail, lines = (lines[0], lines[1:]) if end > 0 else (b"", lines)
             for line in reversed(lines):
-                if b'"usage"' not in line and b'"PLANNER_RESPONSE"' not in line:
+                if b'"usage"' not in line and b'"PLANNER_RESPONSE"' not in line:  # codex's: "usage" too
                     continue
                 try:
                     o = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(o, dict) and "step_index" in o:  # agy's
-                    o = A.as_claude(o) or {}
+                o = as_claude_line(o)
                 if o.get("type") != "assistant" or o.get("isSidechain"):
                     continue
                 msg = o.get("message") or {}
@@ -10309,12 +11313,13 @@ NO1_DUE_AGE_S = 24 * 3600
 def no1_gauge(name, st, now=None):
     """Number One's in Hermes, for the console's gauge (engGaugePaint):
     `ctx_mark` (the compression point, H.compression_point), `ctx_compressed`
-    (compressions since the fresh start), `ctx_since` (the fresh start's
-    time, epoch seconds) and `ctx_due` (why a handover is due, or ""). {}
-    for anyone else, and under Claude Code: the 200k mark stands there."""
+    (compressions since the fresh start: post_compaction's count, reset
+    with `fresh_at` by a new session), `ctx_since` (the fresh start's time,
+    epoch seconds) and `ctx_due` (why a handover is due, or ""). {} for
+    anyone else, and under Claude Code: the 200k mark stands there."""
     if name != NO1 or harness_of(st) != "hermes" or not H.is_sid(st.get("session")):
         return {}
-    n, since = H.fresh_start(st["session"])
+    n, since = st.get("compressions") or 0, st.get("fresh_at") or 0
     now = now or time.time()
     due = (f"{n} compressions since the fresh start" if n >= NO1_DUE_COMPRESSIONS
            else "24 h since the fresh start" if since and now - since >= NO1_DUE_AGE_S else "")
@@ -10324,11 +11329,7 @@ def no1_gauge(name, st, now=None):
 
 def model_restart(name):
     """Bring an idle engineer's session to the recorded --model and --effort:
-    session_restart, resumed. "" when done, else why not. Number One in
-    Hermes is never restarted for it: the session-scope commands do it in
-    place (hermes_switch)."""
-    if harness_of(load(name) or {}) == "hermes":
-        return hermes_switch(name)
+    session_restart, resumed. "" when done, else why not."""
     return session_restart(name)
 
 
@@ -10366,215 +11367,52 @@ def seat_reopen(name):
     return ""
 
 
-def hermes_switch(name):
-    """The model and effort asked for, brought to Number One's running
-    Hermes session while it is idle - never mid-turn, no restart, so never
-    a bare relaunch, and the guard and the hooks stay the gateway's.
-
-    The model by the gateway's own `session.mutate model`
-    (scripts/hermes_gateway.py), revision-fenced and refused while a turn
-    runs, where a typed `/model` opens a dialog to answer by keys. `-m` on
-    --continue does nothing to a session already made. A commit is recorded
-    per session (model_set, model_sid). It says what a turn starts on, not
-    who answers: an upstream limit falls the turn to the profile's fallback
-    (11-05: "You've reached your Fable limit", every turn, while the pick
-    held), which H.last_turn reads and model-check says.
-
-    The level by the session-scope `/reasoning <level>` typed into the TUI
-    (11-05: `/reasoning high` took the next run to --effort high), after
-    the model, since a model's commit may clear a typed level; recorded
-    once "reasoning: <level>" shows on the screen, per session (effort_set,
-    effort_sid). A new session (a clear, a refresh) is given both again at
-    its start. "" when done, else why not."""
-    st = load(name) or {}
-    info = agent_info(name)
-    if not info or seat_status(info) != "idle":
-        return "not idle"
-    sid = st.get("session") or ""
-    want = model_of(name, st)
-    if H.is_sid(sid) and want in H.MODELS and not (st.get("model_set") == want and st.get("model_sid") == sid):
-        err = hermes_commit_model(name, sid, want)
-        if err:
-            return err
-        st = load(name) or st
-    done = st.get("effort_set") if st.get("effort_sid") == sid else NO1_EFFORT
-    for cmd in H.switch_cmds(effort_of(name, st), done):
-        if seat_status(agent_info(name)) != "idle":
-            return "not idle"  # a turn began between: the turn's end takes the rest
-        _, err = herdr("agent", "prompt", agent(name), cmd, timeout=30)
-        if err:
-            return f"{cmd.split()[0]} not delivered: " + err
-        submit_if_left(name, cmd)
-        level = cmd.split()[1]
-        # recorded only once the TUI says so ("reasoning: high")
-        if not screen_shows(name, "reasoning: " + level):
-            return f"no answer to {cmd} on the screen"
-        st = load(name) or st
-        st["effort_set"], st["effort_sid"] = level, sid
-        save(name, st)
-    return ""
-
-
-def hermes_gateway(op, sid, *args, stdin=None, timeout=120):
-    """scripts/hermes_gateway.py's one line of JSON for `op` on `sid` (its
-    request, if any, on stdin), under Hermes's Python and HERMES_HOME; every
-    failure said as {ok: false, error}, arguments refused (gateway_argv's
-    None, the script's exit 2) as `bad`. The poll's `show` passes a short
-    `timeout`: a hung gateway must not stall it."""
-    argv = H.gateway_argv(op, sid, *args)
-    try:
-        p = argv and run(argv, cwd=HOME, inp=stdin or "", timeout=timeout,
-                         env=dict(os.environ, HERMES_HOME=H.HERMES_HOME))
-        if p and p.returncode != 2:
-            why = ((p.stderr or "").strip().splitlines() or ["the gateway said nothing"])[-1][:200]
-            return json.loads((p.stdout.strip().splitlines() or [json.dumps({"ok": False, "error": why})])[-1])
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        return {"ok": False, "error": "not reached: " + str(e)[:200]}
-    return {"ok": False, "error": "bad"}
-
-
 def ask_fields(name, st, info):
-    """{"ask": the question open on Number One's Hermes session as data}
-    (the gateway's `show`, hermes_gateway.py's ask_of) for the chat's card,
-    or {}: anyone else, a poll not blocked, any failure (the page then reads
-    the screen, as before). Kept 15 s in STATE/no1-ask.json with its
-    session's id, failures too: one run of Hermes's Python (~0.65 s) per
-    keep while the captain reads, never one per poll. A poll not blocked
-    takes the keep away, so an answered question is never shown again; an
-    answer cuts it ({cut}: cmd_answer), and a show begun before the cut is
-    not kept (its ask may be the one answered). Written in place, not by a
-    rename: a torn file reads as no keep, and costs one more run, never a
-    wrong ask."""
-    if name != NO1 or harness_of(st) != "hermes":
+    """{"ask": the question Number One's run waits on (H.run_ask: the kept
+    runs read newest first, past those queued, to the one that asks or the
+    first under way or ended)} for the chat's card, or {}: anyone
+    else, a poll while herdr shows it neither working nor blocked, any
+    failure (the page then reads the screen, as before)."""
+    sid = api_session(st) if name == NO1 and harness_of(st) == "hermes" else None
+    if not sid or (info or {}).get("agent_status") not in ("working", "blocked"):
         return {}
-    path, sid = os.path.join(STATE, "no1-ask.json"), st.get("session") or ""
-    if not info or info.get("agent_status") != "blocked":
-        with contextlib.suppress(OSError):
-            os.remove(path)
-        return {}
-    kept = read_json(path)
-    if not (isinstance(kept, dict) and kept.get("sid") == sid and 0 <= time.time() - kept.get("at", 0) < 15):
-        t0, r = time.time(), hermes_gateway("show", sid, timeout=5)
-        ask = r.get("ask") if r.get("ok") else None
-        kept = {"sid": sid, "at": time.time(), "ask": ask if isinstance(ask, dict) else None}
-        if (read_json(path) or {}).get("cut", 0) < t0:
-            with open(path, "w") as f:
-                json.dump(kept, f)
-    return {"ask": kept["ask"]} if kept.get("ask") else {}
+    ask = H.run_ask(sid, STATE)
+    return {"ask": ask} if ask else {}
 
 
 def cmd_answer(name):
     """POST /engineer/number-one/answer: the card's answer (stdin, whole) to
-    the open question on Number One's Hermes session. Exit 2 a refusal, 3
-    already answered (the route's 409), 1 any other failure. The ask's keep
-    is cut before and again after: the next poll asks the gateway again, and
-    a show begun before Hermes took the answer is not kept (ask_fields)."""
+    the question Number One's run waits on (H.answer). Exit 2 a refusal
+    (nothing sent), 3 already answered (the route's 409), 1 any other
+    failure."""
     st = load(name) or {}
     if name != NO1 or harness_of(st) != "hermes":
         fail("answers go to Number One in Hermes", 2)
-
-    def cut():
-        with open(os.path.join(STATE, "no1-ask.json"), "w") as f:
-            json.dump({"cut": time.time()}, f)
-    cut()
-    r = hermes_gateway("answer", st.get("session") or "", stdin=sys.stdin.read())
-    cut()
-    if not r.get("ok"):
-        err = str(r.get("error"))
-        fail(err, 2 if err == "bad" else 3 if err == "already answered" else 1)
-    out(r)
-
-
-def hermes_commit_model(name, sid, want):
-    """`want` committed on the session through the gateway; "" when done,
-    "not idle" when a turn holds it, else why not. Hermes's large-context
-    guard (the next reply re-reads the context uncached, once) is answered
-    yes by the script: the captain's pick in the console is that consent,
-    and the picker says what a switch costs."""
-    r = hermes_gateway("model", sid, want)
-    if not r.get("ok"):
-        return "not idle" if r.get("error") == "busy" else "the gateway refused the model: " + str(r.get("error"))[:200]
-    st = load(name) or {}
-    st["model_set"], st["model_sid"] = want, sid
-    # a model's commit may clear the level typed before it: given again
-    st.pop("effort_set", None)
-    save(name, st)
-    spawn("model-check", name)
-    return ""
-
-
-def gateway_pid():
     try:
-        p = run(["systemctl", "--user", "show", "-p", "MainPID", "--value", H.GATEWAY_UNIT], timeout=15)
-        return int(p.stdout.strip() or 0)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return 0
-
-
-MODEL_CHECK_S = 3 * 3600
-
-
-MODEL_CHECK_SETTLE_S = 30
-
-
-def cmd_model_check(name, wait=None):
-    """Who answers the next turn: waits for the first `claude -p` child of
-    the gateway not running when this began, gives the turn time to be
-    refused, and reads the turn off the log (H.last_turn). An argv alone
-    proves nothing (11-05: a first run's --model fable, read as taken, was
-    refused by the Fable limit three seconds on). A turn on any model but
-    the one asked for is said to Number One, once. Waits up to `wait`
-    seconds (default three hours)."""
-    st = load(name) or {}
-    if harness_of(st) != "hermes":
-        fail("only a Hermes session's runs are read", 2)
-    gw = gateway_pid()
-    if not gw:
-        fail("the gateway " + H.GATEWAY_UNIT + " is not running", 3)
-    end = time.time() + (int(wait) if wait and str(wait).isdigit() else MODEL_CHECK_S)
-    before = {r["pid"] for r in H.runs(gw)}
-    while time.time() < end:
-        new = [r for r in H.runs(gw) if r["pid"] not in before]
-        if new:
-            time.sleep(MODEL_CHECK_SETTLE_S)
-            st = load(name) or {}
-            want, turn = model_of(name, st), H.last_turn(st.get("session") or "") or {}
-            answered = H.alias(turn.get("fell_to") or turn.get("model"))
-            if answered != want:
-                no1_send(f"[ops] the model check: {want} asked for, your turn ran on {answered or 'unknown'}"
-                         + (f": {turn['why']}" if turn.get("why") else ""))
-            return out({"ok": True, "asked": want, "argv": new[0]["model"], "effort": new[0]["effort"],
-                        "started_on": turn.get("model") or "", "fell_to": turn.get("fell_to") or "",
-                        "why": turn.get("why") or "", "taken": answered == want})
-        time.sleep(1)
-    out({"ok": False, "note": "no model call in the wait"})
-
-
-def screen_shows(name, text, wait=8):
-    """Whether `text` comes up on the engineer's visible screen within
-    `wait` seconds (a slash command's answer, a dialog)."""
-    end = time.time() + wait
-    while True:
-        try:
-            scr = run([HERDR, "agent", "read", agent(name), "--source", "visible", "--lines", "30"], timeout=15).stdout
-        except (OSError, subprocess.SubprocessError):
-            scr = ""
-        if text in scr:
-            return True
-        if time.time() >= end:
-            return False
-        time.sleep(0.5)
+        H.answer(api_session(st) or "", STATE, sys.stdin.read())
+    except ValueError as e:
+        fail(str(e), 2)
+    except LookupError as e:
+        fail(str(e), 3)
+    except H.Down as e:
+        fail(str(e), 1)
+    out({"ok": True})
 
 
 def cmd_setting(name, key, value, allowed):
     """`model` and `effort`: record st[key], and restart the session resumed
     so the flag takes it - now if idle, at the turn's end if working (the
-    hook sees <key>_pending), at the next start if off."""
+    hook sees <key>_pending), at the next start if off. Number One in
+    Hermes: applied as recorded, for each say carries both (prompt_into)."""
     if value not in allowed:
         fail(f"{'a model' if key == 'model' else 'an effort'} is one of " + ", ".join(allowed), 2)
     st = load(name)
     if not st:
         fail("no such engineer", 2)
+    if harness_of(st) == "hermes":
+        st[key] = value
+        save(name, st)
+        return out({"ok": True, key: value, "pending": False, "applied": True})
     info = agent_info(name)
     if info and info.get("agent_status") == "blocked":
         fail("the engineer is waiting on a question on their screen", 3)
@@ -10606,11 +11444,12 @@ def cmd_setting(name, key, value, allowed):
 def cmd_model(name, model):
     h = harness_of(load(name))
     cmd_setting(name, "model", model, (*A.MODELS, *(m for m in [model] if A.model_ok(m))) if h == "agy" else
-                H.MODELS if h == "hermes" else MODELS)
+                C.models_listed() if h == "codex" else H.MODELS if h == "hermes" else MODELS)
 
 
 def cmd_effort(name, effort):
-    cmd_setting(name, "effort", effort, H.EFFORTS if harness_of(load(name)) == "hermes" else EFFORTS)
+    h = harness_of(load(name))
+    cmd_setting(name, "effort", effort, H.EFFORTS if h == "hermes" else C.EFFORTS if h == "codex" else EFFORTS)
 
 
 def cmd_model_apply(name):
@@ -10697,7 +11536,7 @@ def verb_say(name, *flags):
 
 
 def verb_start(name, inp, *flags):
-    """start <name> [--harness claude|agy|hermes]: the persona on stdin (JSON:
+    """start <name> [--harness claude|agy|codex|hermes]: the persona on stdin (JSON:
     title, who, and harness too)."""
     if flags:
         if len(flags) != 2 or flags[0] != "--harness":
@@ -10749,6 +11588,7 @@ VERBS = {
     "note-answer": (lambda n, *words: cmd_note_answer(n, " ".join(words)), True, None),
     "attention": (lambda n: cmd_hook("attention", n), True, 0),
     "agy-hook": (cmd_agy_hook, True, 1),
+    "codex-hook": (cmd_codex_hook, True, 1),
     "hermes-hook": (cmd_hermes_hook, True, 1),
     "seat-turn-ended": (cmd_seat_turn_ended, True, 2),
     "model-apply": (cmd_model_apply, True, 0),
@@ -10775,7 +11615,6 @@ VERBS = {
     "diff": (cmd_diff, True, 0),
     "model": (lambda n, model="": cmd_model(n, model), True, 1),
     "effort": (lambda n, effort="": cmd_effort(n, effort), True, 1),
-    "model-check": (lambda n, wait=None: cmd_model_check(n, wait), True, 1),
     "say": (verb_say, True, 3),
     "key": (lambda n, key="": cmd_key(n, key), True, 1),
     "clear": (cmd_clear, True, 0),
@@ -10805,7 +11644,8 @@ def main(a):
     if verb not in VERBS:
         fail("unknown verb " + verb, 2)
     fn, named, arity = VERBS[verb]
-    if named and (not rest or not NAME_RE.match(rest[0]) or rest[0] in NOT_NAMES):
+    if named and not (verb == "codex-hook" and rest[:1] == [C.ANY]) and (
+            not rest or not NAME_RE.match(rest[0]) or rest[0] in NOT_NAMES):
         fail("an engineer name is [a-z][a-z0-9-]{0,23}", 2)
     if arity is not None and len(rest) > arity + named:
         fail(f"{verb} takes at most {arity} argument{'s' * (arity != 1)}" + " after the name" * named, 2)

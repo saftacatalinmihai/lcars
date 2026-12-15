@@ -1,45 +1,55 @@
 """Hermes (NousResearch's agent harness) as Number One's harness, beside
-Claude Code (docs/design/hermes-harness.md, slice 2). Number One's alone:
-the profile `no1` (scripts/no1_hermes_seed.py) holds its brief (SOUL.md),
-memory, skills, the guard and the hooks that call engineer.py. Functions
-with no state of their own but the mirror files below: engineer.py starts,
-types and reads, and calls these with what it knows.
+Claude Code (docs/design/hermes-harness.md, slices 2 and 6). Number One's
+alone: the profile `no1` (scripts/no1_hermes_seed.py) holds its brief
+(SOUL.md), memory, skills, the guard, the hooks that call engineer.py and
+the API server's lines. Functions with no state of their own but the files
+beside the mirrors: engineer.py starts, says and reads, and calls these
+with what it knows.
 
-What Hermes gives, as tried on 0.22.6 (2026-11-03):
-- a named session: `hermes -p no1 chat --tui --continue <title>
-  --create-if-missing` resumes the session titled so, or makes it (titles
-  are unique in the profile's state.db); herdr starts it as kind `hermes`;
-- the conversation in the profile's state.db (SQLite, WAL): `sessions`
-  (id, title, model, parent_session_id when a compaction rotates the id -
-  and when a delegate_task subagent, a branch or a /new reset is made from
-  it: CONTINUES tells the compaction's child apart) and `messages` (one row per user, assistant and tool message, appended
-  in id order; an assistant row's tool calls as OpenAI-style JSON);
+What Hermes gives, as used on 0.22.6 (slice 6, ADR 0008):
+- the profile gateway's API server on 127.0.0.1 (a bearer key in the
+  profile's .env): a session made by POST /api/sessions, a say a run
+  (POST /v1/runs, the model and the level on each), the conversation's
+  active rows (GET .../messages), a run's open question and its answer
+  (/v1/runs/<id>, .../approval, .../clarify); herdr's tab is the TUI
+  attached to that session (`--resume <id>`), for the captain to watch;
 - shell hooks in the profile's config.yaml: `pre_llm_call` once per turn
   before the loop (its stdout is joined into the user message: we print
   nothing), `on_session_end` at each turn's finalization (with turn_id;
-  the exits send a reduced shape without it), `on_session_start`. There is
-  no `agent_end`: on_session_end is the turn's end. stdin is
-  {hook_event_name, session_id, cwd, extra: {...}}. The gateway and the
-  dashboard's chat run the same hooks for their own sessions, which are
-  not the herdr tab's and are told apart by the session's title.
-- no per-message usage in state.db (messages.token_count is NULL, the
-  sessions row holds lifetime totals): the context gauge is the
-  `post_api_request` hook's instead (no1_hermes_ctx.py, context_tokens).
+  the exits send a reduced shape without it), `on_session_start`,
+  `api_request_error` (a refused call: a fallback's why) and
+  `post_compaction` (an API session compacts in place, its id kept). There
+  is no `agent_end`: on_session_end is the turn's end. stdin is
+  {hook_event_name, session_id, cwd, extra: {...}}. The gateway's other
+  chats run the same hooks for their own sessions: engineer.py takes only
+  the recorded session's;
+- the profile's state.db (SQLite, WAL), read only for what the API does
+  not give: a streamed reply's row already written (live) and the
+  researchers, delegate_task's child sessions (delegations);
+- no per-message usage: the context gauge is the `post_api_request`
+  hook's (no1_hermes_ctx.py, context_tokens).
 
 The poll reads Claude Code's transcripts as JSON lines by byte offset, so a
-Hermes session is mirrored into one (sync): each new row of state.db, in id
-order, appended as Claude Code's line, and the last id taken kept beside
-it. The mirror only grows, so the poll's offsets hold.
+Hermes session is mirrored into one (sync): each new active row, in id
+order, appended as Claude Code's line, the last id taken kept beside it.
+The mirror only grows, so the poll's offsets hold.
 """
 
 import fcntl
 import glob
 import hashlib
+import http.client
 import json
 import os
 import re
 import sqlite3
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter
+
+from journal_api import env_file_value
 
 HOME = os.path.expanduser("~")
 PROFILE = os.environ.get("LCARS_HERMES_PROFILE") or "no1"
@@ -51,16 +61,17 @@ HERMES_BIN = os.environ.get("LCARS_HERMES_BIN") or os.path.join(HOME, ".local/bi
 TITLE = "number-one"
 # what `model` takes: the plugin's (claude-subscription-directsdk)
 MODELS = ("fable", "opus", "sonnet", "haiku")
-# what the session-scope `/reasoning <level>` takes and the plugin sends on
-# as claude's --effort (directsdk.py clamps to these; Hermes's own "ultra"
+# what a say's `model_options.reasoning_effort` takes and the plugin sends
+# on as claude's --effort (directsdk.py clamps to these; Hermes's own "ultra"
 # would be clamped, so it is not offered)
 EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
-EVENTS = ("pre_llm_call", "on_session_start", "on_session_end")
+# api_request_error: a model call refused (a 429's fallback, its words);
+# post_compaction: an API session compacts in place, its id kept
+EVENTS = ("pre_llm_call", "on_session_start", "on_session_end", "api_request_error", "post_compaction")
 # the context gauge's hook, after each model call (no1_hermes_ctx.py)
 CTX_EVENT = "post_api_request"
 UUID_RE = re.compile(r"^[0-9a-f-]{36}$")
 SID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{5,127}$")
-SYNC_ROWS = 5000
 
 
 def is_sid(sid):
@@ -93,197 +104,10 @@ def alias(model):
     return next((a for a in MODELS if a in m), "")
 
 
-def switch_cmds(want_effort, effort_set):
-    """The session-scope slash command that brings a running session to
-    the level asked for: `/reasoning` only when the level asked was not yet
-    set on it, never anything else (a word outside the list is no
-    command). The model goes by the gateway instead (gateway_argv): no
-    dialog to answer, and nothing typed for it."""
-    return ["/reasoning " + want_effort] if want_effort in EFFORTS and want_effort != effort_set else []
-
-
-# The gateway that runs the profile's turns (hermes-harness.md, slice 2):
-# its `claude -p` children are the model calls. An argv says what was asked
-# of one call, not who answered: a call refused (429) is followed by the
-# fallback's, so the answer is last_turn's.
+# The profile's gateway (hermes-harness.md, slice 6): it runs the API
+# server Number One's says go through; named where a start says why the API
+# does not answer (engineer.py: its restart is the cut-over's, never ours).
 GATEWAY_UNIT = os.environ.get("LCARS_HERMES_GATEWAY_UNIT") or f"hermes-gateway-{PROFILE}"
-GATEWAY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hermes_gateway.py")
-
-
-def gateway_argv(op, sid, *args):
-    """scripts/hermes_gateway.py <op> <sid> [args] under Hermes's own Python
-    (the launcher's venv; cProfile runs a file, its numbers to /dev/null),
-    or None for a session id or an op it does not take."""
-    if op not in ("model", "show", "answer") or not is_sid(sid) or any(a not in MODELS for a in args):
-        return None
-    return [HERMES_BIN, "--run-module", "cProfile", "-o", os.devnull, GATEWAY_SCRIPT, op, sid, *args]
-
-
-TURN_RE = re.compile(r"conversation turn: session=(\S+) model=(\S+)")
-FELL_RE = re.compile(r"Fallback activated: (\S+) → (\S+)")
-LIMIT_RE = re.compile(r"You've reached your [^.]*limit")
-
-
-def last_turn(sid, home=None, tail=2 * 1024 * 1024):
-    """A session's last turn, from the tail of the profile's agent.log:
-    {model, fell_to, why} - the model the turn started on, the one a
-    fallback moved it to ("" when none did) and the upstream's words for
-    why. None when the tail holds no turn of it. The only record of who
-    answered: the sessions row and the usage table carry the fallback's
-    name with nothing saying it is one."""
-    try:
-        with open(os.path.join(home or HERMES_HOME, "logs", "agent.log"), "rb") as f:
-            f.seek(max(0, f.seek(0, 2) - tail))
-            lines = f.read().decode("utf-8", "replace").splitlines()
-    except OSError:
-        return None
-    turn, why = None, ""
-    for line in lines:
-        m = TURN_RE.search(line)
-        if m and m.group(1) == sid:
-            turn, why = {"model": m.group(2), "fell_to": "", "why": ""}, ""
-            continue
-        if turn is None:
-            continue
-        m = LIMIT_RE.search(line)
-        if m:
-            why = m.group(0)
-        m = FELL_RE.search(line)
-        if m and sid in line:
-            turn["fell_to"], turn["why"] = m.group(2), why
-    return turn
-
-
-def flag(args, name):
-    """`--name value` (or `--name=value`) of an argv, "" when absent."""
-    for i, a in enumerate(args):
-        if a == name and i + 1 < len(args):
-            return args[i + 1]
-        if a.startswith(name + "="):
-            return a[len(name) + 1:]
-    return ""
-
-
-def runs(gateway_pid, proc="/proc"):
-    """The gateway's model calls running now: each `claude -p` child of
-    `gateway_pid` as {pid, model, effort}, in pid order."""
-    found = []
-    try:
-        pids = sorted(int(d) for d in os.listdir(proc) if d.isdigit())
-    except OSError:
-        return found
-    for pid in pids:
-        try:
-            with open(os.path.join(proc, str(pid), "stat")) as f:
-                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
-            if ppid != gateway_pid:
-                continue
-            with open(os.path.join(proc, str(pid), "cmdline"), "rb") as f:
-                args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
-        except (OSError, ValueError, IndexError):
-            continue
-        if args and os.path.basename(args[0]) == "claude" and "-p" in args:
-            found.append({"pid": pid, "model": flag(args, "--model"), "effort": flag(args, "--effort")})
-    return found
-
-
-def session(sid, home=None):
-    """A session's row as a dict, or None."""
-    c = connect(home)
-    if not c:
-        return None
-    try:
-        r = c.execute("SELECT id, title, model, parent_session_id, started_at, ended_at, source FROM sessions "
-                      "WHERE id = ?", (sid,)).fetchone()
-        return dict(r) if r else None
-    except sqlite3.Error:
-        return None
-    finally:
-        c.close()
-
-
-# A child row that continues its parent through a compaction, as Hermes's
-# own forward step reads it (_CHAIN_STEP_SQL in hermes_state_compression.py,
-# 0.22.6): the parent ended with end_reason 'compression', and the child is
-# no fork - not marked _delegate_from (a delegate_task subagent, which is
-# also source 'subagent'), _branched_from (a branch) or _reset_from (/new)
-# in its model_config, and not a tool's session. Every child keeps
-# parent_session_id, and the subagents of a live session are its children
-# while it runs: when any child was followed as a compaction, the newest
-# subagent was taken for Number One, its hooks' turns filed as Number
-# One's (its JSON final answer in the room), Number One's own turns
-# dropped as another session's, and the poll's mirror and the context
-# gauge read the subagent's.
-_MC = "(CASE WHEN json_valid(child.model_config) THEN child.model_config ELSE '{}' END)"
-CONTINUES = ("parent.end_reason = 'compression' AND COALESCE(child.source, '') NOT IN ('subagent', 'tool')"
-             + "".join(f" AND json_extract({_MC}, '$.{m}') IS NULL"
-                       for m in ("_delegate_from", "_branched_from", "_reset_from")))
-
-
-def by_title(title, home=None):
-    """The session a title names now: the titled one, then its compaction's
-    continuation (CONTINUES: a compaction that rotates the id leaves the
-    old one as parent), followed down - never a subagent, branch or reset
-    child. Several continuations (a retried compaction): Hermes's order, a
-    compacted one first, then a live one, then the newest. None when there
-    is none."""
-    c = connect(home)
-    if not c:
-        return None
-    try:
-        r = c.execute("SELECT id FROM sessions WHERE title = ?", (title,)).fetchone()
-        sid = r and r["id"]
-        seen = set()
-        while sid and sid not in seen:
-            seen.add(sid)
-            k = c.execute("SELECT child.id FROM sessions parent JOIN sessions child "
-                          f"ON child.parent_session_id = parent.id WHERE parent.id = ? AND {CONTINUES} "
-                          "ORDER BY CASE WHEN child.end_reason = 'compression' THEN 0 "
-                          "WHEN child.ended_at IS NULL THEN 1 ELSE 2 END, child.started_at DESC, child.id DESC "
-                          "LIMIT 1", (sid,)).fetchone()
-            if not k:
-                break
-            sid = k["id"]
-        return sid
-    except sqlite3.Error:
-        return None
-    finally:
-        c.close()
-
-
-def lineage(sid, home=None, depth=50):
-    """A session's ancestors through compactions, nearest first: up while
-    each step is a compaction's (CONTINUES). A subagent's, a branch's or a
-    reset's parent is another conversation, never its ancestor here: the
-    hooks read `old in lineage(sid)` as "sid is old compacted"."""
-    c = connect(home)
-    if not c:
-        return []
-    out = []
-    try:
-        while sid and len(out) < depth:
-            r = c.execute("SELECT parent.id FROM sessions child JOIN sessions parent "
-                          f"ON parent.id = child.parent_session_id WHERE child.id = ? AND {CONTINUES}",
-                          (sid,)).fetchone()
-            sid = r and r["id"]
-            if sid:
-                out.append(sid)
-    except sqlite3.Error:
-        pass
-    finally:
-        c.close()
-    return out
-
-
-def fresh_start(sid, home=None):
-    """Where the conversation behind a session began: (compressions, the
-    started_at of its first session). Each compaction hop of its lineage
-    (CONTINUES) is one compression; the first session is the one that did
-    not begin as a compaction's child - a fresh start (a refresh's new named
-    session, a clear). (0, None) when the session is not in state.db."""
-    up = lineage(sid, home)
-    row = session(up[-1] if up else sid, home)
-    return len(up), (row or {}).get("started_at")
 
 
 # Hermes's own default for compression.threshold, a share of the window
@@ -330,12 +154,13 @@ def next_title(old, now=None):
     return f"{base}-{time.strftime('%Y%m%d-%H%M', time.gmtime(now or time.time()))}"
 
 
-def argv(model, title, profile=None):
-    """What follows `hermes` in herdr's `agent start --kind hermes`. No
-    effort: the TUI refuses `--reasoning` (hermes 0.22.6: "Unsupported
-    --tui options: --reasoning. No session was started."), so it is the
-    profile's `agent.reasoning_effort` (no1_hermes_seed.py)."""
-    return ["-p", profile or PROFILE, "chat", "--tui", "-m", model, "--continue", title, "--create-if-missing"]
+def argv(sid):
+    """What follows `hermes` in herdr's `agent start --kind hermes`: the TUI
+    attached to `sid`, a session the API made (new_session). No model: the
+    says carry theirs, a line typed in the tab runs on the profile's. No
+    effort: the TUI refuses `--reasoning` (hermes 0.22.6), so a typed line
+    runs at the profile's `agent.reasoning_effort` (no1_hermes_seed.py)."""
+    return ["-p", PROFILE, "chat", "--tui", "--resume", sid]
 
 
 def hooks(me, name, ctx=None):
@@ -369,10 +194,7 @@ def write_ctx(sid, state, rec):
     not at all (a reader never sees half a file)."""
     path = ctx_path(sid, state)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(rec, f)
-    os.replace(tmp, path)
+    write_whole(path, json.dumps(rec))
 
 
 def context_tokens(sid, state):
@@ -473,6 +295,12 @@ def tool_block(call):
             "input": {k: v for k, v in i.items() if isinstance(v, str) and v}}
 
 
+def calls_of(row):
+    """A row's tool calls (the API's: a list)."""
+    calls = row.get("tool_calls")
+    return [c for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
+
+
 def as_claude(row, model=""):
     """A messages row as Claude Code's transcript line (type,
     message.content, timestamp), or None for a tool's result or the system's."""
@@ -483,80 +311,467 @@ def as_claude(row, model=""):
     if role != "assistant":
         return None
     c = [{"type": "text", "text": text}] if text.strip() else []
-    try:
-        calls = json.loads(row.get("tool_calls") or "[]")
-    except (TypeError, ValueError):
-        calls = []
-    c += [tool_block(tc) for tc in calls if isinstance(tc, dict)] if isinstance(calls, list) else []
+    c += [tool_block(tc) for tc in calls_of(row)]
     return {"type": "assistant", "timestamp": at, "message": {"content": c, "model": model or ""}}
 
 
+KEYS_KEPT = 200
+
+
+def copy_key(row):
+    """A row's key across a compaction's copies (design.md, flow 3): a tool
+    result by its call's id, a tool call by its calls' ids (a prune rewrites
+    their payloads: Hermes's _stable_tool_key), anything else by role and
+    text - never the timestamp, which a copy's is new. Short, for `.pos`."""
+    if row.get("role") == "tool":
+        k = ["tool", row.get("tool_call_id")]
+    else:
+        ids = [c.get("id") or c.get("call_id") for c in calls_of(row)]
+        k = ["call", ids] if ids else [row.get("role"), row.get("content")]
+    return hashlib.sha1(json.dumps(k).encode()).hexdigest()[:16]
+
+
+def new_rows(rows, pos):
+    """The active rows (the API's, any order) to mirror after `pos` ({id,
+    keys}), and the pos after them. Above the last id taken, a hidden row
+    (a compaction's summary) skipped; when the row at that id is no longer
+    active, a compaction came since and repainted the tail as new rows: one
+    whose copy_key is a kept key's is its copy, each kept row matched once.
+    Active rows by id are otherwise append-only (Hermes 0.22.6, AC-1 line
+    n), so a word said twice with no compaction between is taken twice."""
+    # by id, each once: a turn writing between two pages (rows_since)
+    # shifts the window, and the next page begins with rows already held
+    rows = sorted({r["id"]: r for r in rows if isinstance(r, dict) and type(r.get("id")) is int}.values(),
+                  key=lambda r: r["id"])
+    last, left, out = pos["id"], Counter(pos["keys"]), []
+    compacted = all(r["id"] != last for r in rows)
+    for r in rows:
+        if r["id"] <= last or r.get("display_kind") == "hidden":
+            continue
+        if compacted and left[copy_key(r)] > 0:
+            left[copy_key(r)] -= 1
+            continue
+        out.append(r)
+    top = max([last] + [r["id"] for r in rows])
+    return out, {"id": top, "keys": (pos["keys"] + [copy_key(r) for r in out])[-KEYS_KEPT:]}
+
+
+def read_pos(path):
+    """A mirror's `.pos`: {id, keys}; a bare number (a mirror begun on
+    state.db, whose ids the API's are) is that id."""
+    try:
+        with open(path + ".pos") as f:
+            p = json.loads(f.read() or "0")
+    except (OSError, ValueError):
+        p = 0
+    if type(p) is int:
+        return {"id": p, "keys": []}
+    ok = isinstance(p, dict) and type(p.get("id")) is int and isinstance(p.get("keys"), list)
+    return p if ok else {"id": 0, "keys": []}
+
+
+def write_whole(path, text):
+    """A file written whole or not at all: a reader never sees half of it."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+# the active rows read per GET .../messages (Hermes's cap), and the pages a
+# sync reads back at most for the rows since the last id taken
+PAGE = 500
+PAGES = 10
+
+
+def rows_since(sid, last, home=None):
+    """The session's newest active rows, paged back (offset) while a page is
+    full and holds no row at or below `last` (the last id mirrored: more
+    than a page since, one long turn with no poll), at most PAGES pages; a
+    new mirror (`last` 0) takes the newest page alone. None when the answer
+    is another session's: Hermes resolves a session a compaction rotated
+    to its tip, whose rows are the tip's own mirror's (each row once, AC-4)."""
+    data, off = [], 0
+    while True:
+        q = f"/api/sessions/{sid}/messages?order=latest&limit={PAGE}" + (f"&offset={off}" if off else "")
+        s, o = api("GET", q, home=home)
+        if s != 200 or not isinstance(o, dict) or not isinstance(o.get("data"), list):
+            raise Down(f"GET .../messages answered {s}")
+        if o.get("session_id") not in (None, sid):
+            return None
+        data += o["data"]
+        ids = [r["id"] for r in o["data"] if isinstance(r, dict) and type(r.get("id")) is int]
+        off += PAGE
+        if not last or len(o["data"]) < PAGE or not ids or min(ids) <= last or off >= PAGE * PAGES:
+            return data
+
+
 def sync(sid, state, home=None):
-    """The session's mirror, brought up to date from state.db: its path, or
-    None (no such session, and no mirror kept). One writer at a time (a
-    lock beside it); a state.db that cannot be read leaves the mirror as it
-    was, still read."""
+    """The session's mirror, brought up to date from the API's active rows
+    (rows_since, new_rows): its path, or None (no such session, and no
+    mirror kept). One writer at a time (a lock beside it); the API not
+    usable (Down), or answering for another session, leaves the mirror as
+    it was, still read."""
     if not is_sid(sid):
         return None
     path = mirror_path(sid, state)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    c = connect(home)
-    if not c:
-        return path if os.path.isfile(path) else None
     try:
         with open(path + ".lock", "w") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            try:
-                with open(path + ".pos") as f:
-                    pos = int(f.read().strip() or 0)
-            except (OSError, ValueError):
-                pos = 0
-            s = c.execute("SELECT model FROM sessions WHERE id = ?", (sid,)).fetchone()
-            if not s and not os.path.isfile(path):
-                return None
-            model = (s and s["model"]) or ""
-            rows = c.execute("SELECT id, role, content, tool_calls, timestamp FROM messages WHERE session_id = ? "
-                             "AND id > ? ORDER BY id LIMIT ?", (sid, pos, SYNC_ROWS)).fetchall()
-            if rows or not os.path.isfile(path):
-                with open(path, "a", encoding="utf-8") as f:
-                    for r in rows:
-                        o = as_claude(dict(r), model)
-                        if o:
-                            f.write(json.dumps(o, ensure_ascii=False) + "\n")
-                if rows:
-                    with open(path + ".pos.tmp", "w") as f:
-                        f.write(str(rows[-1]["id"]))
-                    os.replace(path + ".pos.tmp", path + ".pos")
+            s, sess = api("GET", f"/api/sessions/{sid}", home=home)
+            if s != 200:
+                return path if os.path.isfile(path) else None
+            old = read_pos(path)
+            data = rows_since(sid, old["id"], home)
+            if data is None:
+                return path if os.path.isfile(path) else None
+            rows, pos = new_rows(data, old)
+            model = str(session_of(sess).get("model") or "")
+            with open(path, "a", encoding="utf-8") as f:
+                for r in rows:
+                    line = as_claude(r, model)
+                    if line:
+                        f.write(json.dumps(line, ensure_ascii=False) + "\n")
+            if pos != old:
+                write_whole(path + ".pos", json.dumps(pos))
         return path
-    except (sqlite3.Error, OSError):
+    except (Down, OSError):
         return path if os.path.isfile(path) else None
-    finally:
-        c.close()
 
 
-def last_message(sid, home=None, wait=5.0):
-    """The model's last words in a session: the newest assistant row with
-    text. At a turn's end the final row may land a moment after the hook
-    fires: while the newest row is not an assistant's with no tool calls
-    left, it is waited for, at most `wait` seconds."""
-    end = time.time() + wait
-    while True:
-        c = connect(home)
-        if not c:
-            return ""
+# ---- Hermes's API server, Number One's way in (no1-hermes-api, ADR 0008) ----
+# The profile's gateway listens on 127.0.0.1 (the seed's .env lines); a say
+# is a run (POST /v1/runs), the mirror reads .../messages, a question is the
+# newest run's pending_controls. Tested against a stand-in
+# ($LCARS_HERMES_API): nothing here starts or restarts a gateway.
+
+API_PORT = "8642"
+RUNS_KEPT = 20
+# a run's statuses that end it (gateway/platforms/api_server_run_idempotency.py,
+# 0.22.6); `unknown` is not one: a crash's, the session's queue held behind it
+DONE = ("completed", "failed", "cancelled", "interrupted")
+SKIP_NOTE = '\nReply "skip" to skip this question.'
+# loopback only, never through a proxy the environment names: the bearer goes nowhere else
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class Down(Exception):
+    """The API not usable: refused, no key, a 401, a 5xx, a shape not
+    known. Its words never hold the key."""
+
+
+def api_key(home=None):
+    """(API_SERVER_KEY or None, API_SERVER_PORT) from the profile's .env,
+    read in this process: the key is never put in an argv or an
+    environment passed on."""
+    env = os.path.join(home or HERMES_HOME, ".env")
+    return env_file_value("API_SERVER_KEY", env) or None, env_file_value("API_SERVER_PORT", env) or API_PORT
+
+
+def api(method, path, body=None, headers=None, home=None, timeout=10, tries=1):
+    """A bearer request to the API server -> (status, the JSON answer).
+    `tries` 2: a connection dropped is tried once more (the say, under the
+    same Idempotency-Key: one run either way). Down for no key, no
+    connection, a 401, a 5xx or an answer that is not JSON."""
+    key, port = api_key(home)
+    if not key:
+        raise Down("no API_SERVER_KEY in the profile's .env")
+    base = os.environ.get("LCARS_HERMES_API") or f"http://127.0.0.1:{port}"
+    if urllib.parse.urlsplit(base).hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise Down("the API is loopback only")
+    h = dict(headers or {}, Authorization="Bearer " + key)
+    if body is not None:
+        h["Content-Type"] = "application/json"
+    rq = urllib.request.Request(base.rstrip("/") + path, None if body is None else json.dumps(body).encode(), h,
+                                method=method)
+    for n in range(tries):
         try:
-            last = c.execute("SELECT role, tool_calls FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1",
-                             (sid,)).fetchone()
-            r = c.execute("SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' AND "
-                          "TRIM(COALESCE(content, '')) <> '' ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
-        except sqlite3.Error:
-            return ""
-        finally:
-            c.close()
-        done = last is not None and last["role"] == "assistant" and not (last["tool_calls"] or "").strip("[] ")
-        if done or time.time() >= end:
-            return (r["content"] if r else "").strip()
-        time.sleep(0.5)
+            with OPENER.open(rq, timeout=timeout) as r:
+                status, raw = r.status, r.read()
+            break
+        except urllib.error.HTTPError as e:
+            status, raw = e.code, e.read()
+            break
+        except (OSError, http.client.HTTPException) as e:
+            if n + 1 >= tries:
+                raise Down(f"the API on {base} does not answer ({type(e).__name__})") from None
+    if status == 401 or status >= 500:
+        raise Down(f"{method} {path.split('?')[0]} answered {status}")
+    try:
+        return status, json.loads(raw or b"null")
+    except ValueError:
+        raise Down(f"{method} {path.split('?')[0]} answered no JSON") from None
+
+
+def session_of(o):
+    """The session in an answer ({session: {...}}, or the row itself)."""
+    o = o if isinstance(o, dict) else {}
+    return o["session"] if isinstance(o.get("session"), dict) else o
+
+
+def new_session(title, home=None):
+    """A session of the API's (POST /api/sessions) titled `title`, or
+    title-2, -3 when the title is taken (a 400 invalid_title): its id. Down
+    unless the 201's session is the API's own (`source` api_server: a run
+    on a session another surface made is a 409)."""
+    for t in (title, title + "-2", title + "-3"):
+        s, o = api("POST", "/api/sessions", {"title": t}, home=home)
+        if s == 400 and ((o or {}).get("error") or {}).get("code") == "invalid_title":
+            continue
+        sess = session_of(o)
+        if s != 201 or sess.get("source") != "api_server" or not is_sid(str(sess.get("id") or "")):
+            raise Down(f"POST /api/sessions answered {s}, source {sess.get('source')}")
+        return sess["id"]
+    raise Down(f"POST /api/sessions: the title {title} and its next two taken")
+
+
+def runs_path(sid, state):
+    return mirror_path(sid, state) + ".runs.json"
+
+
+def kept_runs(sid, state):
+    """The runs said into a session, oldest first: [{run, key, at}]."""
+    try:
+        with open(runs_path(sid, state)) as f:
+            runs = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [r for r in runs if isinstance(r, dict) and isinstance(r.get("run"), str)] if isinstance(runs, list) else []
+
+
+def edit_beside(sid, state, path, fn):
+    """A file beside the mirror rewritten as the JSON of fn(), fn reading
+    it under the mirror's lock (a say and the flusher's settle_lost at once)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(mirror_path(sid, state) + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        write_whole(path, json.dumps(fn()))
+
+
+def edit_runs(sid, state, fn):
+    """The run record rewritten by `fn`, the RUNS_KEPT newest kept."""
+    edit_beside(sid, state, runs_path(sid, state), lambda: fn(kept_runs(sid, state))[-RUNS_KEPT:])
+
+
+# how long a say whose answer was lost keeps its body for its key's next
+# try: Hermes keeps a key 24 h
+UNANSWERED_S = 24 * 3600
+
+
+def unanswered(sid, state):
+    """The says into a session whose answer was lost: {key: {body, at}}."""
+    try:
+        with open(mirror_path(sid, state) + ".unanswered.json") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in d.items() if isinstance(v, dict) and isinstance(v.get("body"), dict)
+            and isinstance(v.get("at"), int)} if isinstance(d, dict) else {}
+
+
+def edit_unanswered(sid, state, fn):
+    """The lost answers' record rewritten by `fn`, those over a key's life
+    dropped, the RUNS_KEPT newest kept."""
+    def edited():
+        now = int(time.time())
+        d = sorted(fn(unanswered(sid, state)).items(), key=lambda kv: kv[1]["at"])
+        return dict([kv for kv in d if now - kv[1]["at"] < UNANSWERED_S][-RUNS_KEPT:])
+    edit_beside(sid, state, mirror_path(sid, state) + ".unanswered.json", edited)
+
+
+def say(sid, text, key, model, effort, state, home=None):
+    """Words into a session as one run (POST /v1/runs) on `model` at
+    `effort`, under `key` (Idempotency-Key: a say sent twice is one run,
+    Hermes keeps a key 24 h); queued by Hermes behind a running turn. A
+    model or effort off its list is a ValueError before any request. A 409
+    for the key (idempotency_key_conflict: said before with another body,
+    its answer lost and the resend's "held since" or pick changed) is that
+    run, said already: None, as one run per slip (C6), so the flusher ticks
+    it and goes on; any other 409 (a session the API did not make) is Down.
+    A try whose answer is lost (Down: it may have been admitted) keeps its
+    body (unanswered) for the key's next try, which sends it again whatever
+    it was given - the "held since" or the pick changed - so Hermes replays
+    the run it admitted and the run is kept (BUG-3); a key answered is let
+    go. The run is kept (kept_runs): its id, never the bearer, never the
+    text. -> the run's id."""
+    if model not in MODELS or effort not in EFFORTS or not is_sid(sid):
+        raise ValueError(f"a model is one of {', '.join(MODELS)}, an effort one of {', '.join(EFFORTS)}")
+    lost = unanswered(sid, state).get(key)
+    body = lost["body"] if lost else {"input": text, "session_id": sid, "model": model,
+                                      "model_options": {"reasoning_effort": effort}}
+    try:
+        s, o = api("POST", "/v1/runs", body, {"Idempotency-Key": key}, home=home, tries=2)
+    except Down:
+        edit_unanswered(sid, state, lambda d: dict(d, **{key: {"body": body, "at": int(time.time())}}))
+        raise
+    if lost:
+        edit_unanswered(sid, state, lambda d: {k: v for k, v in d.items() if k != key})
+    if s == 409 and ((o or {}).get("error") or {}).get("code") == "idempotency_key_conflict":
+        return None
+    if s == 409:
+        raise Down("not the API's session")
+    run = (o or {}).get("run_id") if isinstance(o, dict) else None
+    if s not in (200, 202) or not isinstance(run, str) or not ID_RE.match(run):
+        raise Down(f"POST /v1/runs answered {s}")
+    edit_runs(sid, state, lambda runs: [r for r in runs if r["run"] != run] + [{"run": run, "key": key,
+                                                                                 "at": int(time.time())}])
+    return run
+
+
+def asking_run(sid, state, home=None):
+    """(the id, the GET /v1/runs answer) of the newest kept run that waits
+    on a question, or (None, None). Read newest first, the kept record
+    (RUNS_KEPT) the bound: the says queued behind the run that asks (crew
+    notes keep coming while its turn waits on the answer), an ended one, or
+    one gone (a 404, expired) are passed over; the first with an open
+    control is it, and one under way with none, or one ended, ends the look
+    (a session's runs go one at a time, first in first out: none older
+    asks). Down when the API is not usable."""
+    for r in reversed(kept_runs(sid, state)):
+        s, o = api("GET", f"/v1/runs/{r['run']}", home=home)
+        o = o if s == 200 and isinstance(o, dict) else {}
+        pc = o.get("pending_controls")
+        if o.get("status") not in DONE and isinstance(pc, list) and pc and isinstance(pc[0], dict):
+            return r["run"], o
+        if o.get("status") == "running" or o.get("status") in DONE:
+            break
+    return None, None
+
+
+def run_ask(sid, state, home=None):
+    """The question the newest asking run waits on (asking_run), as the
+    poll's `ask` (the shapes of lcars-ui/test/hermes_asks.json): an approval
+    (approval_of), or a clarify's one open control as a one-question ask
+    (Hermes opens them one at a time), its id the run's. None for no such
+    run, a control of a shape not known, or the API down: the page's
+    screen card."""
+    try:
+        run, o = asking_run(sid, state, home)
+    except Down:
+        return None
+    c = o["pending_controls"][0] if run else {}
+    if c.get("kind") == "approval":
+        return approval_of(c)
+    if c.get("kind") != "clarify" or type(c.get("execution_generation")) is not int:
+        return None
+    text = c.get("question")
+    q = question_of({"qid": c.get("prompt_id"), "question": text.removesuffix(SKIP_NOTE) if isinstance(text, str)
+                     else text, "choices": c.get("choices"), "multi_select": c.get("multi_select")}, {})
+    return {"kind": "clarify", "id": run, "questions": [q]} if q else None
+
+
+def answer(sid, state, text, home=None):
+    """The page's answer (answer_ok: else ValueError, before any request)
+    posted to the run that asks (asking_run): an approval's {request_id,
+    execution_generation, choice}, a clarify's {request_id,
+    execution_generation, answer}, its generation the open control's, a
+    multi-select's list sent as a JSON array's text.
+    LookupError (stale: "already answered") when no run asks, its open
+    control is not the one answered (a clarify's id is its run's), or the
+    POST is a 404 or a 409; Down for the rest."""
+    b = answer_ok(text)
+    if b is None:
+        raise ValueError("an answer is a clarify's {kind, id, qid, answer} or an approval's {kind, id, gen, choice},"
+                         " its choice one of " + ", ".join(CHOICES) + " (never always)")
+    run, o = asking_run(sid, state, home)
+    clarify = b["kind"] == "clarify"
+    rid = b["qid"] if clarify else b["id"]
+    c = next((c for c in (o or {}).get("pending_controls") or [] if isinstance(c, dict)
+              and c.get("kind") == b["kind"] and c.get("prompt_id") == rid), None)
+    if not c or clarify and b["id"] != run or type(c.get("execution_generation")) is not int:
+        raise LookupError("already answered")
+    body = ({"request_id": rid, "execution_generation": c["execution_generation"], "answer": clarify_text(b["answer"])}
+            if clarify
+            else {"request_id": rid, "execution_generation": b["gen"], "choice": b["choice"]})
+    s, _ = api("POST", f"/v1/runs/{run}/{b['kind']}", body, home=home)
+    if s in (404, 409):
+        raise LookupError("already answered")
+    if s != 200:
+        raise Down(f"POST /v1/runs/{{run_id}}/{b['kind']} answered {s}")
+
+
+def clarify_text(a):
+    """A clarify's answer as Hermes takes it, a string alone (a list is a
+    400): a multi-select's picks as the JSON array its own TUI sends
+    (JSON.stringify), which clarify_tool's _clean_answer reads back as the
+    list - a comma join would be one label."""
+    return json.dumps(a, ensure_ascii=False, separators=(",", ":")) if isinstance(a, list) else a
+
+
+def settle_lost(sid, state, home=None):
+    """The kept runs settled after a gateway restart or crash (design.md,
+    C3): one Hermes holds `unknown` (a crash cut its turn; the session's
+    queue waits behind it) resolved by POST .../resolve-unknown, as
+    Hermes's own Discard, so the says queued behind it run; one ended, or
+    gone (a 404: expired), dropped from the record; one queued or running
+    kept. Nothing is ever said again. -> how many were resolved."""
+    n, gone = 0, set()
+    for r in kept_runs(sid, state):
+        s, o = api("GET", f"/v1/runs/{r['run']}", home=home)
+        o = o if s == 200 and isinstance(o, dict) else {}
+        if s == 404 or o.get("status") in DONE:
+            gone.add(r["run"])
+        elif o.get("status") == "unknown":
+            body = {"admission_id": o.get("admission_id"), "execution_generation": o.get("execution_generation")}
+            n += api("POST", f"/v1/runs/{r['run']}/resolve-unknown", body, home=home)[0] == 200
+    if gone:
+        edit_runs(sid, state, lambda runs: [r for r in runs if r["run"] not in gone])
+    return n
+
+
+# The question card's rules (no1-questions-in-chat): an approval's choices
+# the page may send, in the card's order, never "always" (the spec's H1: a
+# standing permission is given at the terminal)
+CHOICES = ("once", "session", "deny")
+REC = " (Recommended)"
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+
+
+def question_of(q, answers):
+    """A clarify question as the page draws it, or None for a shape not
+    known. Hermes puts "(Recommended)" on the first choice itself: taken off
+    the words, said as `rec`, so the card marks it and the answer sent is
+    the bare choice."""
+    if not isinstance(q, dict) or not isinstance(q.get("qid"), str) or not isinstance(q.get("question"), str):
+        return None
+    ch = q.get("choices") or []
+    if not isinstance(ch, list) or not all(isinstance(c, str) for c in ch):
+        return None
+    return {"qid": q["qid"], "text": q["question"],
+            "choices": [c[:-len(REC)] if c.endswith(REC) else c for c in ch],
+            "rec": bool(ch) and ch[0].endswith(REC), "multi": bool(q.get("multi_select")),
+            "done": q["qid"] in answers}
+
+
+def approval_of(p):
+    if not isinstance(p, dict) or p.get("kind") != "approval" or not isinstance(p.get("prompt_id"), str) \
+            or not isinstance(p.get("execution_generation"), int) or not isinstance(p.get("command"), str):
+        return None
+    offered = p.get("choices") if isinstance(p.get("choices"), list) else []
+    ch = [c for c in CHOICES if c in offered]
+    # none it knows (a renamed choice): None, the screen's card, never one with no button
+    return {"kind": "approval", "id": p["prompt_id"], "gen": p["execution_generation"],
+            "command": p["command"], "why": str(p.get("description") or ""), "choices": ch} if ch else None
+
+
+def answer_ok(text):
+    """The page's answer, its JSON checked before any request, or None: a
+    clarify's {kind, id, qid, answer} (a string, or a multi-select's list),
+    an approval's {kind, id, gen, choice}, the choice one of CHOICES."""
+    try:
+        b = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(b, dict) or not isinstance(b.get("id"), str) or not ID_RE.match(b["id"]):
+        return None
+    a = b.get("answer")
+    words = isinstance(a, str) or isinstance(a, list) and all(isinstance(x, str) for x in a)
+    if b.get("kind") == "clarify" and words and isinstance(b.get("qid"), str) and ID_RE.match(b["qid"]):
+        return b
+    if b.get("kind") == "approval" and b.get("choice") in CHOICES and type(b.get("gen")) is int:
+        return b
+    return None
 
 
 def turn_end(h):
@@ -605,10 +820,7 @@ def deleg_keep(rec, state):
     os.makedirs(d, exist_ok=True)
     if deleg_record(rec["id"], state) == rec:
         return
-    tmp = os.path.join(d, f".{rec['id']}.{os.getpid()}.tmp")
-    with open(tmp, "w") as f:
-        json.dump(rec, f, ensure_ascii=False)
-    os.replace(tmp, os.path.join(d, rec["id"] + ".json"))
+    write_whole(os.path.join(d, rec["id"] + ".json"), json.dumps(rec, ensure_ascii=False))
 
 
 def manifests(did, home=None):
